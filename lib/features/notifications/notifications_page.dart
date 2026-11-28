@@ -1,16 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/nostr/interactions.dart';
+import '../../core/nostr/live_subscription.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/note_engagement.dart';
 import '../../core/nostr/relay_service.dart';
+import '../../core/nostr/unread_inbox.dart';
 import '../../ui/render/note_card.dart';
 import '../../ui/render/thread_page.dart';
 import '../../ui/widgets/molstr_avatar.dart';
 import '../profile/user_profile_page.dart';
-import 'dart:async';
-
-import '../../core/nostr/live_subscription.dart';
 
 class NotificationsPage extends StatefulWidget {
   const NotificationsPage({
@@ -36,9 +37,69 @@ class _NotificationsPageState extends State<NotificationsPage> {
   bool _loading = false;
   bool _failed = false;
 
+  LiveSubscription? _live;
+  Timer? _debounce;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _load();
+      }
+    });
+    _startLive();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _live?.close();
+    super.dispose();
+  }
+
+  void _message(String text) {
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(text)),
+    );
+  }
+
+  void _startLive() {
+    final me = widget.pubkey;
+    if (me == null || widget.relays.isEmpty) {
+      return;
+    }
+
+    _live?.close();
+    _live = LiveSubscription(
+      relays: widget.relays,
+      filter: notificationLiveFilter(me),
+      onEvent: (event, _) {
+        if (event.pubkey != me && UnreadInbox.instance.activeDestination != 2) {
+          UnreadInbox.instance.incrementNotifications(me);
+        }
+        _scheduleReload();
+      },
+    )..start();
+  }
+
+  void _scheduleReload() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(seconds: 2), () {
+      if (mounted) {
+        _load();
+      }
+    });
+  }
+
   Future<void> _load() async {
     final pubkey = widget.pubkey;
-    if (pubkey == null || widget.relays.isEmpty) return;
+    if (pubkey == null || widget.relays.isEmpty) {
+      return;
+    }
 
     setState(() {
       _loading = true;
@@ -61,6 +122,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
     final profiles = <String, ProfileMetadata>{};
     final authors = events.map((event) => event.pubkey).toSet().take(50);
+
     if (authors.isNotEmpty) {
       final metadata = await widget.relayService.queryEvents(
         {
@@ -71,11 +133,16 @@ class _NotificationsPageState extends State<NotificationsPage> {
       );
       for (final event in metadata.events) {
         final profile = ProfileMetadata.fromKind0(event);
-        if (profile != null) profiles[profile.pubkey] = profile;
+        if (profile != null) {
+          profiles[profile.pubkey] = profile;
+        }
       }
     }
 
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
+
     setState(() {
       _events = events;
       _profiles = profiles;
@@ -102,51 +169,18 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
   String? _targetId(NostrEvent event) {
     for (final tag in event.tags.reversed) {
-      if (tag.length >= 2 && tag.first == 'e') return tag[1];
+      if (tag.length >= 2 && tag.first == 'e') {
+        return tag[1];
+      }
     }
     return null;
   }
 
-  LiveSubscription? _live;
-  Timer? _debounce;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _load();
-    });
-    _startLive();
-  }
-
-  void _startLive() {
-    final me = widget.pubkey;
-    if (me == null || widget.relays.isEmpty) return;
-    _live?.close();
-    _live = LiveSubscription(
-      relays: widget.relays,
-      filter: notificationLiveFilter(me),
-      onEvent: (_, __) => _scheduleReload(),
-    )..start();
-  }
-
-  void _scheduleReload() {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(seconds: 2), () {
-      if (mounted) _load();
-    });
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    _live?.close();
-    super.dispose();
-  }
-
-  void _open(NostrEvent event) {
+  Future<void> _open(NostrEvent event) async {
     final interactions = InteractionsScope.of(context);
-    if (interactions == null) return;
+    if (interactions == null) {
+      return;
+    }
 
     if (event.kind == 3) {
       Navigator.of(context).push(
@@ -161,13 +195,44 @@ class _NotificationsPageState extends State<NotificationsPage> {
       return;
     }
 
-    final target = _targetId(event);
-    if (target == null) return;
+    NostrEvent? target;
+
+    if (event.kind == 1) {
+      target = event;
+    } else {
+      final targetId = _targetId(event);
+      if (targetId == null) {
+        return;
+      }
+
+      final query = await widget.relayService.queryEvents(
+        {
+          'ids': [targetId],
+          'limit': 1,
+        },
+        widget.relays,
+      );
+
+      if (query.events.isNotEmpty) {
+        target = query.events.first;
+      }
+    }
+
+    final note = target;
+    if (note == null) {
+      _message('Original note was not found on your relays.');
+      return;
+    }
+
+    if (!mounted) {
+      return;
+    }
+
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ThreadPage(
-          parent: event.kind == 1 ? event : event,
-          parentProfile: _profiles[event.pubkey],
+          parent: note,
+          parentProfile: _profiles[note.pubkey],
           interactions: interactions,
           loadImages: widget.loadImages,
         ),
@@ -178,7 +243,9 @@ class _NotificationsPageState extends State<NotificationsPage> {
   @override
   Widget build(BuildContext context) {
     if (widget.pubkey == null) {
-      return const Center(child: Text('Connect a key to see notifications.'));
+      return const Center(
+        child: Text('Connect a key to see notifications.'),
+      );
     }
 
     return Column(
@@ -212,6 +279,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                     final profile = _profiles[event.pubkey];
                     final name =
                         profile?.bestName ?? shortNpub(event.authorNpub);
+
                     return ListTile(
                       leading: MolStrAvatar(
                         name: name,

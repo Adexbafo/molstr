@@ -36,7 +36,9 @@ class _ExportKeyPageState extends State<ExportKeyPage> {
   Future<void> _check() async {
     final identity = await widget.identityService.currentIdentity();
     final nsecHex = await widget.identityService.currentNsecHex();
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     setState(() {
       _loading = false;
       _hasLocalKey = nsecHex != null && identity != null;
@@ -52,8 +54,9 @@ class _ExportKeyPageState extends State<ExportKeyPage> {
   }
 
   Future<void> _setScreenshotBlock(bool on) async {
-    if (!Platform.isAndroid)
+    if (!Platform.isAndroid) {
       return; // desktop has no FLAG_SECURE equivalent here
+    }
     try {
       await _secureChannel.invokeMethod(
         on ? 'blockScreenshots' : 'allowScreenshots',
@@ -64,7 +67,9 @@ class _ExportKeyPageState extends State<ExportKeyPage> {
   }
 
   void _message(String text) {
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
@@ -87,7 +92,9 @@ class _ExportKeyPageState extends State<ExportKeyPage> {
 
   Future<void> _hide() async {
     await _setScreenshotBlock(false);
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     setState(() {
       _nsec = null;
       _revealed = false;

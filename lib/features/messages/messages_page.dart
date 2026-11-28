@@ -1,16 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/nostr/identity_service.dart';
+import '../../core/nostr/live_subscription.dart';
 import '../../core/nostr/nip19.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/private_messages.dart';
 import '../../core/nostr/relay_service.dart';
+import '../../core/nostr/unread_inbox.dart';
 import '../../ui/render/note_card.dart' show formatTimestamp;
 import '../../ui/widgets/molstr_avatar.dart';
 import 'chat_page.dart';
 import 'message_service.dart';
-import 'dart:async';
-import '../../core/nostr/live_subscription.dart';
 
 /// Turns what the user typed into a lowercase hex public key.
 ///
@@ -68,14 +70,20 @@ class MessagesPage extends StatefulWidget {
 
 class _MessagesPageState extends State<MessagesPage> {
   late final MessageService _service;
+
   List<Conversation> _conversations = const [];
   Map<String, ProfileMetadata> _profiles = const {};
   String _status = '';
   String? _error;
+
   LiveSubscription? _live;
   Timer? _debounce;
+
   bool _loading = false;
   bool _loadedOnce = false;
+
+  int _newestIncomingAt = 0;
+  bool _firstMessageLoad = true;
 
   @override
   void initState() {
@@ -84,29 +92,14 @@ class _MessagesPageState extends State<MessagesPage> {
       identityService: widget.identityService,
       relayService: widget.relayService,
     );
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _load();
+      if (mounted) {
+        _load();
+      }
     });
+
     _startLive();
-  }
-
-  void _startLive() {
-    final me = widget.pubkey;
-    if (me == null || widget.relays.isEmpty) return;
-    _live?.close();
-    _live = LiveSubscription(
-      relays: widget.relays,
-      filter: giftWrapLiveFilter(me),
-      onEvent: (_, __) => _scheduleReload(),
-    )..start();
-  }
-
-  /// Several events can arrive together. Reload once, after they settle.
-  void _scheduleReload() {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(seconds: 2), () {
-      if (mounted) _load();
-    });
   }
 
   @override
@@ -116,9 +109,76 @@ class _MessagesPageState extends State<MessagesPage> {
     super.dispose();
   }
 
+  void _startLive() {
+    final me = widget.pubkey;
+    if (me == null || widget.relays.isEmpty) {
+      return;
+    }
+
+    _live?.close();
+    _live = LiveSubscription(
+      relays: widget.relays,
+      filter: giftWrapLiveFilter(me),
+      onEvent: (_, __) => _scheduleReload(),
+    )..start();
+  }
+
+  void _scheduleReload() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(seconds: 2), () {
+      if (mounted) {
+        _load();
+      }
+    });
+  }
+
+  /// Counts only incoming messages that arrived after the first load.
+  /// Outgoing self-copies never increment the badge.
+  void _noteIncoming(List<PrivateMessage> messages, String me) {
+    final incoming = messages
+        .where(
+            (message) => message.senderPubkey.toLowerCase() != me.toLowerCase())
+        .toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+    if (incoming.isEmpty) {
+      _firstMessageLoad = false;
+      _newestIncomingAt = 0;
+      return;
+    }
+
+    final newest = incoming.first.createdAt;
+
+    if (_firstMessageLoad) {
+      _firstMessageLoad = false;
+      _newestIncomingAt = newest;
+      return;
+    }
+
+    if (UnreadInbox.instance.activeDestination == 3) {
+      _newestIncomingAt = newest;
+      UnreadInbox.instance.clearMessages(me);
+      return;
+    }
+
+    final fresh = incoming
+        .where((message) => message.createdAt > _newestIncomingAt)
+        .length;
+
+    if (fresh > 0) {
+      UnreadInbox.instance.addMessages(me, fresh);
+    }
+
+    if (newest > _newestIncomingAt) {
+      _newestIncomingAt = newest;
+    }
+  }
+
   Future<void> _load() async {
     final pubkey = widget.pubkey;
-    if (pubkey == null) return;
+    if (pubkey == null) {
+      return;
+    }
 
     if (widget.relays.isEmpty) {
       setState(() {
@@ -138,16 +198,24 @@ class _MessagesPageState extends State<MessagesPage> {
         pubkey: pubkey,
         relays: widget.relays,
         onStatus: (status) {
-          if (mounted) setState(() => _status = status);
+          if (mounted) {
+            setState(() => _status = status);
+          }
         },
       );
 
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
+
+      _noteIncoming(messages, pubkey);
 
       final partners = <String>{};
       for (final message in messages) {
         final partner = message.partnerFor(pubkey);
-        if (partner != null) partners.add(partner);
+        if (partner != null) {
+          partners.add(partner);
+        }
       }
 
       final profiles = <String, ProfileMetadata>{};
@@ -159,9 +227,12 @@ class _MessagesPageState extends State<MessagesPage> {
           },
           widget.relays,
         );
+
         for (final event in query.events) {
           final profile = ProfileMetadata.fromKind0(event);
-          if (profile == null) continue;
+          if (profile == null) {
+            continue;
+          }
           final existing = profiles[profile.pubkey];
           if (existing == null || profile.createdAt > existing.createdAt) {
             profiles[profile.pubkey] = profile;
@@ -169,7 +240,10 @@ class _MessagesPageState extends State<MessagesPage> {
         }
       }
 
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
+
       setState(() {
         _conversations = _service.conversationsFor(messages, pubkey);
         _profiles = profiles;
@@ -178,7 +252,9 @@ class _MessagesPageState extends State<MessagesPage> {
         _status = '';
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       setState(() {
         _loading = false;
         _loadedOnce = true;
@@ -211,20 +287,27 @@ class _MessagesPageState extends State<MessagesPage> {
       ),
     )
         .then((_) {
-      if (mounted) _load();
+      if (mounted) {
+        _load();
+      }
     });
   }
 
   Future<void> _startNewMessage() async {
     final me = widget.pubkey;
-    if (me == null) return;
+    if (me == null) {
+      return;
+    }
 
     final partner = await showDialog<String>(
       context: context,
       builder: (_) => _NewMessageDialog(myPubkey: me),
     );
 
-    if (partner == null || !mounted) return;
+    if (partner == null || !mounted) {
+      return;
+    }
+
     _openChat(partner);
   }
 
@@ -360,11 +443,9 @@ class _NewMessageDialogState extends State<_NewMessageDialog> {
   final _controller = TextEditingController();
   String? _error;
 
-  Timer? _poll;
-
   @override
   void dispose() {
-    _poll?.cancel();
+    _controller.dispose();
     super.dispose();
   }
 

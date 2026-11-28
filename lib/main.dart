@@ -4,22 +4,24 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/nostr/identity_service.dart';
+import 'core/nostr/interactions.dart';
 import 'core/nostr/relay_service.dart';
+import 'core/nostr/unread_inbox.dart';
+import 'features/composer/note_composer_page.dart';
 import 'features/donate/support_molstr.dart';
+import 'features/games/games_page.dart';
 import 'features/home/home_feed_page.dart';
+import 'features/messages/messages_page.dart';
+import 'features/notifications/notifications_page.dart';
 import 'features/onboarding/onboarding_page.dart';
 import 'features/profile/profile_page.dart';
-import 'features/settings/settings_page.dart';
-import 'ui/theme/app_theme.dart';
-import 'features/composer/note_composer_page.dart';
-import 'core/nostr/interactions.dart';
-import 'features/tools/tools_page.dart';
-import 'ui/widgets/account_switcher_sheet.dart';
-import 'features/notifications/notifications_page.dart';
-import 'features/messages/messages_page.dart';
 import 'features/settings/dm_relays_page.dart';
+import 'features/settings/settings_page.dart';
+import 'features/tools/tools_page.dart';
 import 'features/wallet/wallet_page.dart';
-import 'features/games/games_page.dart';
+import 'ui/theme/app_theme.dart';
+import 'ui/widgets/account_switcher_sheet.dart';
+import 'ui/widgets/nav_badge.dart';
 
 const _themeKey = 'appearance.theme';
 const _fontKey = 'appearance.font';
@@ -33,14 +35,18 @@ Future<void> main() async {
 
 T _readEnum<T extends Enum>(List<T> values, String? name, T fallback) {
   for (final v in values) {
-    if (v.name == name) return v;
+    if (v.name == name) {
+      return v;
+    }
   }
   return fallback;
 }
 
 class MolStrApp extends StatefulWidget {
   const MolStrApp({super.key, required this.preferences});
+
   final SharedPreferences preferences;
+
   @override
   State<MolStrApp> createState() => _MolStrAppState();
 }
@@ -56,27 +62,35 @@ class _MolStrAppState extends State<MolStrApp> {
   void initState() {
     super.initState();
     _relayService = RelayService(preferences: widget.preferences);
-    _preset = _readEnum(MolStrPreset.values,
-        widget.preferences.getString(_themeKey), MolStrPreset.nightInk);
-    _font = _readEnum(MolStrFont.values, widget.preferences.getString(_fontKey),
-        MolStrFont.system);
+    _preset = _readEnum(
+      MolStrPreset.values,
+      widget.preferences.getString(_themeKey),
+      MolStrPreset.nightInk,
+    );
+    _font = _readEnum(
+      MolStrFont.values,
+      widget.preferences.getString(_fontKey),
+      MolStrFont.system,
+    );
     _loadImages = widget.preferences.getBool(_imagesKey) ?? false;
     _relays = _relayService.loadRelays();
   }
 
-  Future<void> _savePermission(String key, String value) async {
+  Future<void> _savePreference(String key, String value) async {
     final saved = await widget.preferences.setString(key, value);
-    if (!saved) throw StateError('Could not save $key');
+    if (!saved) {
+      throw StateError('Could not save $key');
+    }
   }
 
   Future<void> _changePreset(MolStrPreset p) async {
     setState(() => _preset = p);
-    await _savePermission(_themeKey, p.name);
+    await _savePreference(_themeKey, p.name);
   }
 
   Future<void> _changeFont(MolStrFont f) async {
     setState(() => _font = f);
-    await _savePermission(_fontKey, f.name);
+    await _savePreference(_fontKey, f.name);
   }
 
   Future<void> _changeLoadImages(bool value) async {
@@ -180,6 +194,7 @@ class _MolStrShellState extends State<MolStrShell> {
     'Profile',
     'Settings',
   ];
+
   static const _icons = [
     Icons.home_outlined,
     Icons.sports_esports_outlined,
@@ -193,7 +208,52 @@ class _MolStrShellState extends State<MolStrShell> {
   @override
   void initState() {
     super.initState();
+    UnreadInbox.instance.addListener(_handleUnread);
+    UnreadInbox.instance.activeDestination = _index;
     _loadIdentity();
+  }
+
+  @override
+  void dispose() {
+    UnreadInbox.instance.removeListener(_handleUnread);
+    super.dispose();
+  }
+
+  void _handleUnread() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _selectTab(int index) {
+    setState(() => _index = index);
+    UnreadInbox.instance.activeDestination = index;
+
+    final me = _identity?.pubkey;
+    if (me == null) {
+      return;
+    }
+
+    if (index == 2) {
+      UnreadInbox.instance.clearNotifications(me);
+    }
+    if (index == 3) {
+      UnreadInbox.instance.clearMessages(me);
+    }
+  }
+
+  int _unreadFor(int index) {
+    final me = _identity?.pubkey;
+    if (me == null) {
+      return 0;
+    }
+    if (index == 2) {
+      return UnreadInbox.instance.notifications(me);
+    }
+    if (index == 3) {
+      return UnreadInbox.instance.messages(me);
+    }
+    return 0;
   }
 
   void _openTools() {
@@ -226,15 +286,21 @@ class _MolStrShellState extends State<MolStrShell> {
       _identityLoading = true;
       _identityError = null;
     });
+
     try {
       final identity = await _identityService.currentIdentity();
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       setState(() {
         _identity = identity;
         _identityLoading = false;
       });
+      UnreadInbox.instance.activeDestination = _index;
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       setState(() {
         _identity = null;
         _identityLoading = false;
@@ -250,7 +316,9 @@ class _MolStrShellState extends State<MolStrShell> {
       ),
     );
 
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     if (saved == true) {
       await _loadIdentity();
     }
@@ -266,6 +334,7 @@ class _MolStrShellState extends State<MolStrShell> {
         ),
       ),
     );
+
     if (published == true && mounted) {
       setState(() => _feedRefreshToken++);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -285,24 +354,34 @@ class _MolStrShellState extends State<MolStrShell> {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Remove')),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Remove'),
+          ),
         ],
       ),
     );
-    if (confirmed != true) return;
+
+    if (confirmed != true) {
+      return;
+    }
+
     try {
       await _identityService.deleteIdentity();
       await _loadIdentity();
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Local key removed.')),
       );
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Could not remove the local key.')),
       );
@@ -311,7 +390,9 @@ class _MolStrShellState extends State<MolStrShell> {
 
   void _openSupport() {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const SupportMolStrPage()),
+      MaterialPageRoute<void>(
+        builder: (_) => const SupportMolStrPage(),
+      ),
     );
   }
 
@@ -371,16 +452,24 @@ class _MolStrShellState extends State<MolStrShell> {
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
 
+    final interactions = Interactions(
+      identityService: _identityService,
+      relayService: widget.relayService,
+      relays: widget.relays,
+      preferences: widget.preferences,
+      canSign: _identity != null,
+    );
+
     final pages = IndexedStack(
       index: _index,
       children: [
         HomeFeedPage(
+          key: ValueKey(('home', _identity?.pubkey, widget.relays.join('\n'))),
           relays: widget.relays,
           relayService: widget.relayService,
-          onOpenRelaySettings: () => setState(() => _index = 6),
+          onOpenRelaySettings: () => _selectTab(6),
           loadImages: widget.loadImages,
           refreshToken: _feedRefreshToken,
-          key: ValueKey(('home', _identity?.pubkey, widget.relays.join('\n'))),
           viewerPubkey: _identity?.pubkey,
         ),
         GamesPage(
@@ -434,22 +523,18 @@ class _MolStrShellState extends State<MolStrShell> {
       ],
     );
 
-    final interactions = Interactions(
-      identityService: _identityService,
-      relayService: widget.relayService,
-      relays: widget.relays,
-      preferences: widget.preferences,
-      canSign: _identity != null,
-    );
-
     return InteractionsScope(
       interactions: interactions,
       child: Scaffold(
         appBar: AppBar(
           title: Row(
             children: [
-              SvgPicture.asset('assets/logo/molstr_icon.svg',
-                  width: 32, height: 32, semanticsLabel: 'MolStr logo'),
+              SvgPicture.asset(
+                'assets/logo/molstr_icon.svg',
+                width: 32,
+                height: 32,
+                semanticsLabel: 'MolStr logo',
+              ),
               const SizedBox(width: 12),
               Text('MolStr · ${_labels[_index]}'),
             ],
@@ -469,11 +554,16 @@ class _MolStrShellState extends State<MolStrShell> {
                     NavigationRail(
                       selectedIndex: _index,
                       labelType: NavigationRailLabelType.all,
-                      onDestinationSelected: (i) => setState(() => _index = i),
+                      onDestinationSelected: _selectTab,
                       destinations: [
                         for (var i = 0; i < _labels.length; i++)
                           NavigationRailDestination(
-                              icon: Icon(_icons[i]), label: Text(_labels[i])),
+                            icon: NavBadge(
+                              count: _unreadFor(i),
+                              child: Icon(_icons[i]),
+                            ),
+                            label: Text(_labels[i]),
+                          ),
                       ],
                     ),
                     const VerticalDivider(width: 1),
@@ -489,12 +579,16 @@ class _MolStrShellState extends State<MolStrShell> {
                 currentIndex: _index,
                 selectedFontSize: 10,
                 unselectedFontSize: 10,
-                onTap: (i) => setState(() => _index = i),
+                onTap: _selectTab,
                 items: [
                   for (var i = 0; i < _labels.length; i++)
                     BottomNavigationBarItem(
-                        icon: Icon(_icons[i]),
-                        label: i == 2 ? 'Alerts' : _labels[i]),
+                      icon: NavBadge(
+                        count: _unreadFor(i),
+                        child: Icon(_icons[i]),
+                      ),
+                      label: i == 2 ? 'Alerts' : _labels[i],
+                    ),
                 ],
               ),
         floatingActionButton: _index == 0
