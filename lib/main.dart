@@ -22,6 +22,7 @@ import 'features/wallet/wallet_page.dart';
 import 'ui/theme/app_theme.dart';
 import 'ui/widgets/account_switcher_sheet.dart';
 import 'ui/widgets/nav_badge.dart';
+import 'features/discover/discover_page.dart';
 
 const _themeKey = 'appearance.theme';
 const _fontKey = 'appearance.font';
@@ -193,6 +194,7 @@ class _MolStrShellState extends State<MolStrShell> {
     'Wallet',
     'Profile',
     'Settings',
+    'Discover',
   ];
 
   static const _icons = [
@@ -203,6 +205,7 @@ class _MolStrShellState extends State<MolStrShell> {
     Icons.account_balance_wallet_outlined,
     Icons.person_outline,
     Icons.settings_outlined,
+    Icons.explore_outlined,
   ];
 
   @override
@@ -519,6 +522,12 @@ class _MolStrShellState extends State<MolStrShell> {
           relayService: widget.relayService,
           preferences: widget.preferences,
           selectedRelays: widget.relays,
+        ),
+        DiscoverPage(
+          key: ValueKey(('discover', widget.relays.join('\n'))),
+          relayService: widget.relayService,
+          relays: widget.relays,
+          loadImages: widget.loadImages,
         ),
       ],
     );
