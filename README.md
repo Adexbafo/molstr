@@ -8,7 +8,10 @@ A lightweight, privacy-focused, decentralized Nostr client built with Flutter fo
 - **Privacy-First:** Minimal metadata leakage. No 3rd-party tracker SDKs.
 - **Nostr Games Showcase:** Dedicated discovery hub for games built on Nostr (NIP-89 kind 31990) with direct developer zapping and tipping.
 - **Payments:** Bitcoin Lightning zapping via Nostr Wallet Connect (NWC / NIP-47) + Monero tipping.
-- **Multiple Signers:** Amber support on Android; local keys and remote NIP-46 signers.
+- **Multiple Signers:** Local keys, Android NIP-55 via Amber, and cross-platform
+  NIP-46 bunkers. External signers keep private keys outside MolStr; bunker
+  connection URLs and client session keys stay in OS secure storage. Removing
+  one locally may not revoke access in the signer app.
 - **Identity:** NIP-05 profile verification support.
 
 ## Support MolStr

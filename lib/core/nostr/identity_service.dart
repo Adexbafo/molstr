@@ -1,21 +1,41 @@
+// ignore_for_file: experimental_member_use
+
 import 'dart:convert';
 import 'dart:math';
+import 'dart:io';
 
 import 'package:bip340/bip340.dart' as bip340;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:ndk/shared/nips/nip44/nip44.dart' as nip44;
 
+import 'amber_signer.dart';
+import 'bunker_session.dart';
 import 'nip19.dart';
 import 'nostr_event.dart';
 import 'note_pow.dart';
+
+enum IdentityType {
+  localKey,
+  amber,
+  bunker;
+
+  String get label => switch (this) {
+        IdentityType.localKey => 'Local key',
+        IdentityType.amber => 'Amber',
+        IdentityType.bunker => 'Remote signer',
+      };
+}
 
 class Identity {
   const Identity({
     required this.pubkey,
     required this.npub,
+    this.type = IdentityType.localKey,
   });
 
   final String pubkey;
   final String npub;
+  final IdentityType type;
 }
 
 class GeneratedIdentity {
@@ -33,11 +53,24 @@ class IdentityService {
   static const _activePubkeyStorageKey = 'molstr.active.pubkey';
   static const _accountsListStorageKey = 'molstr.accounts.list';
   static const _nsecPrefix = 'molstr.nsec.';
+  static const _typePrefix = 'molstr.identity.type.';
+  static const _amberPackagePrefix = 'molstr.amber.package.';
+  static const _bunkerPrefix = 'molstr.bunker.';
+  static const _bunkerSessionPrefix = 'molstr.bunker.session.';
+  static final _pubkeyPattern = RegExp(r'^[0-9a-f]{64}$');
 
-  IdentityService({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage();
+  IdentityService({
+    FlutterSecureStorage? storage,
+    AmberSigner amberSigner = const AmberSigner(),
+    BunkerSessionFactory bunkerSessionFactory = NdkBunkerSession.connect,
+  })  : _storage = storage ?? const FlutterSecureStorage(),
+        _amberSigner = amberSigner,
+        _bunkerSessionFactory = bunkerSessionFactory;
 
   final FlutterSecureStorage _storage;
+  final AmberSigner _amberSigner;
+  final BunkerSessionFactory _bunkerSessionFactory;
+  BunkerSession? _bunkerSession;
 
   GeneratedIdentity generateIdentity() {
     final random = Random.secure();
@@ -97,9 +130,11 @@ class IdentityService {
 
     try {
       final pubkeys = List<String>.from(jsonDecode(rawList));
-      return pubkeys
-          .map((pk) => Identity(pubkey: pk, npub: Nip19.npubFromHex(pk)))
-          .toList();
+      final identities = <Identity>[];
+      for (final pubkey in pubkeys) {
+        identities.add(await _identityFor(pubkey));
+      }
+      return identities;
     } catch (_) {
       return const [];
     }
@@ -109,13 +144,27 @@ class IdentityService {
     await _migrateLegacy();
     final activePubkey = await _storage.read(key: _activePubkeyStorageKey);
     if (activePubkey == null || activePubkey.isEmpty) return null;
+    return _identityFor(activePubkey);
+  }
+
+  Future<Identity> _identityFor(String pubkey) async {
+    final storedType = await _storage.read(key: '$_typePrefix$pubkey');
+    final type = IdentityType.values.firstWhere(
+      (value) => value.name == storedType,
+      orElse: () => IdentityType.localKey,
+    );
     return Identity(
-      pubkey: activePubkey,
-      npub: Nip19.npubFromHex(activePubkey),
+      pubkey: pubkey,
+      npub: Nip19.npubFromHex(pubkey),
+      type: type,
     );
   }
 
   Future<void> switchAccount(String pubkey) async {
+    final current = await _storage.read(key: _activePubkeyStorageKey);
+    if (current != pubkey && _bunkerSession?.pubkey == current) {
+      await _disposeBunkerSession();
+    }
     await _storage.write(key: _activePubkeyStorageKey, value: pubkey);
   }
 
@@ -123,11 +172,21 @@ class IdentityService {
     await _migrateLegacy();
     final normalized = nsec.trim();
     final identity = identityFromNsec(normalized);
+    if (_bunkerSession?.pubkey == identity.pubkey) {
+      await _disposeBunkerSession();
+    }
 
     await _storage.write(
       key: '$_nsecPrefix${identity.pubkey}',
       value: normalized,
     );
+    await _storage.write(
+      key: '$_typePrefix${identity.pubkey}',
+      value: IdentityType.localKey.name,
+    );
+    await _storage.delete(key: '$_amberPackagePrefix${identity.pubkey}');
+    await _storage.delete(key: '$_bunkerPrefix${identity.pubkey}');
+    await _storage.delete(key: '$_bunkerSessionPrefix${identity.pubkey}');
 
     final existing = await listIdentities();
     final pubkeys = existing.map((i) => i.pubkey).toSet()..add(identity.pubkey);
@@ -140,11 +199,93 @@ class IdentityService {
     return identity;
   }
 
-  /// Returns the hex private key for the active account, or null.
-  /// Used only for NIP-44 decryption; the value is never logged or cached.
+  Future<Identity> connectAmber() async {
+    if (!Platform.isAndroid) {
+      throw UnsupportedError('Amber sign-in is available only on Android.');
+    }
+    final account = await _amberSigner.getPublicKey();
+    final pubkey = account.pubkey.toLowerCase();
+    _validatePubkey(pubkey);
+    final identity = Identity(
+      pubkey: pubkey,
+      npub: Nip19.npubFromHex(pubkey),
+      type: IdentityType.amber,
+    );
+    await _saveExternalIdentity(
+      identity,
+      providerKey: '$_amberPackagePrefix$pubkey',
+      providerValue: account.packageName,
+    );
+    return identity;
+  }
+
+  Future<Identity> connectBunker(String connectionString) async {
+    final normalized = connectionString.trim();
+    validateBunkerConnectionString(normalized);
+    final session = await _bunkerSessionFactory(normalized);
+    try {
+      final pubkey = session.pubkey.toLowerCase();
+      _validatePubkey(pubkey);
+      final identity = Identity(
+        pubkey: pubkey,
+        npub: Nip19.npubFromHex(pubkey),
+        type: IdentityType.bunker,
+      );
+      await _saveExternalIdentity(
+        identity,
+        providerKey: '$_bunkerPrefix$pubkey',
+        providerValue: normalized,
+        bunkerSessionState: session.sessionState,
+      );
+      await _disposeBunkerSession();
+      _bunkerSession = session;
+      return identity;
+    } catch (_) {
+      await session.dispose();
+      rethrow;
+    }
+  }
+
+  Future<void> _saveExternalIdentity(
+    Identity identity, {
+    required String providerKey,
+    required String providerValue,
+    String? bunkerSessionState,
+  }) async {
+    final existing = await listIdentities();
+    final saved = existing.where((item) => item.pubkey == identity.pubkey);
+    if (saved.isNotEmpty && saved.first.type != identity.type) {
+      throw StateError(
+        'This identity is already stored with a different sign-in method. '
+        'Remove it before connecting this signer.',
+      );
+    }
+
+    await _storage.write(
+      key: '$_typePrefix${identity.pubkey}',
+      value: identity.type.name,
+    );
+    await _storage.write(key: providerKey, value: providerValue);
+    if (bunkerSessionState != null) {
+      await _storage.write(
+        key: '$_bunkerSessionPrefix${identity.pubkey}',
+        value: bunkerSessionState,
+      );
+    }
+    final pubkeys = existing.map((item) => item.pubkey).toSet()
+      ..add(identity.pubkey);
+    await _storage.write(
+      key: _accountsListStorageKey,
+      value: jsonEncode(pubkeys.toList()),
+    );
+    await switchAccount(identity.pubkey);
+  }
+
+  /// Returns local key material only. External signer identities never expose
+  /// their key through this API.
   Future<String?> currentNsecHex() async {
     final active = await currentIdentity();
-    if (active == null) return null;
+    if (active == null || active.type != IdentityType.localKey) return null;
     final nsec = await _storage.read(key: '$_nsecPrefix${active.pubkey}');
     if (nsec == null || nsec.isEmpty) return null;
     return Nip19.hexFromNsec(nsec);
@@ -155,12 +296,27 @@ class IdentityService {
     return active?.pubkey;
   }
 
+  Future<bool> canSignCurrentIdentity() async {
+    final active = await currentIdentity();
+    if (active == null) return false;
+    return active.type != IdentityType.localKey ||
+        await currentNsecHex() != null;
+  }
+
   Future<void> signOut() async {
+    final active = await currentIdentity();
+    if (active?.type == IdentityType.bunker) {
+      await _removeIdentityStorage(active!.pubkey);
+      await _storage.delete(key: _activePubkeyStorageKey);
+      await _disposeBunkerSession();
+      return;
+    }
     await _storage.delete(key: _activePubkeyStorageKey);
   }
 
   Future<void> removeAccount(String pubkey) async {
-    await _storage.delete(key: '$_nsecPrefix$pubkey');
+    final active = await _storage.read(key: _activePubkeyStorageKey);
+    await _removeIdentityStorage(pubkey);
     final existing = await listIdentities();
     final updated =
         existing.where((i) => i.pubkey != pubkey).map((i) => i.pubkey).toList();
@@ -170,8 +326,10 @@ class IdentityService {
       value: jsonEncode(updated),
     );
 
-    final current = await _storage.read(key: _activePubkeyStorageKey);
-    if (current == pubkey) {
+    if (_bunkerSession?.pubkey == pubkey) {
+      await _disposeBunkerSession();
+    }
+    if (active == pubkey) {
       if (updated.isNotEmpty) {
         await switchAccount(updated.first);
       } else {
@@ -180,10 +338,74 @@ class IdentityService {
     }
   }
 
+  Future<void> _removeIdentityStorage(String pubkey) async {
+    await _storage.delete(key: '$_nsecPrefix$pubkey');
+    await _storage.delete(key: '$_typePrefix$pubkey');
+    await _storage.delete(key: '$_amberPackagePrefix$pubkey');
+    await _storage.delete(key: '$_bunkerPrefix$pubkey');
+    await _storage.delete(key: '$_bunkerSessionPrefix$pubkey');
+    final existing = await listIdentities();
+    final updated =
+        existing.where((identity) => identity.pubkey != pubkey).toList();
+    await _storage.write(
+      key: _accountsListStorageKey,
+      value: jsonEncode(updated.map((identity) => identity.pubkey).toList()),
+    );
+  }
+
   Future<void> deleteIdentity() async {
     final active = await currentIdentity();
     if (active != null) {
       await removeAccount(active.pubkey);
+    }
+  }
+
+  Future<void> _disposeBunkerSession() async {
+    final session = _bunkerSession;
+    _bunkerSession = null;
+    await session?.dispose();
+  }
+
+  Future<BunkerSession> _activeBunkerSession(Identity identity) async {
+    final existing = _bunkerSession;
+    if (existing != null && existing.pubkey == identity.pubkey) {
+      return existing;
+    }
+    await _disposeBunkerSession();
+    final connectionString =
+        await _storage.read(key: '$_bunkerPrefix${identity.pubkey}');
+    if (connectionString == null || connectionString.isEmpty) {
+      throw StateError('No bunker connection is stored for this account.');
+    }
+    final sessionState =
+        await _storage.read(key: '$_bunkerSessionPrefix${identity.pubkey}');
+    final session = await _bunkerSessionFactory(connectionString, sessionState);
+    if (session.pubkey.toLowerCase() != identity.pubkey) {
+      await session.dispose();
+      throw StateError('The bunker connected a different identity.');
+    }
+    if (sessionState == null) {
+      await _storage.write(
+        key: '$_bunkerSessionPrefix${identity.pubkey}',
+        value: session.sessionState,
+      );
+    }
+    _bunkerSession = session;
+    return session;
+  }
+
+  Future<String> _amberPackage(Identity identity) async {
+    final packageName =
+        await _storage.read(key: '$_amberPackagePrefix${identity.pubkey}');
+    if (packageName == null || packageName.isEmpty) {
+      throw StateError('No Amber signer is stored for this account.');
+    }
+    return packageName;
+  }
+
+  void _validatePubkey(String pubkey) {
+    if (!_pubkeyPattern.hasMatch(pubkey)) {
+      throw const FormatException('The signer returned an invalid public key.');
     }
   }
 
@@ -215,21 +437,16 @@ class IdentityService {
       bits: bits,
     );
 
-    final key = await currentNsecHex();
-    if (key == null || (await currentIdentity())?.pubkey != sender.pubkey) {
-      throw const NotePowException(
-          'The active account changed. Nothing was sent.');
-    }
-
-    final event = NostrEvent.sign(
-      privateKeyHex: key,
+    final event = await signEvent(
       kind: 1,
       content: content,
       tags: mined.tags,
       createdAt: mined.createdAt,
     );
 
-    if (event.pubkey != sender.pubkey || event.id != mined.id) {
+    if (event.pubkey != sender.pubkey ||
+        event.id != mined.id ||
+        (await currentIdentity())?.pubkey != sender.pubkey) {
       throw const NotePowException(
           'Could not sign the mined note. Nothing was sent.');
     }
@@ -240,23 +457,178 @@ class IdentityService {
     required int kind,
     required String content,
     List<List<String>> tags = const [],
+    int? createdAt,
   }) async {
     final active = await currentIdentity();
     if (active == null) {
       throw StateError('No identity connected.');
     }
 
-    final nsec = await _storage.read(key: '$_nsecPrefix${active.pubkey}');
-    if (nsec == null || nsec.isEmpty) {
-      throw StateError('No private key available for signing.');
+    final timestamp =
+        createdAt ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    switch (active.type) {
+      case IdentityType.localKey:
+        final nsec = await _storage.read(key: '$_nsecPrefix${active.pubkey}');
+        if (nsec == null || nsec.isEmpty) {
+          throw StateError('No private key available for signing.');
+        }
+        return NostrEvent.sign(
+          privateKeyHex: Nip19.hexFromNsec(nsec),
+          kind: kind,
+          content: content,
+          tags: tags,
+          createdAt: timestamp,
+        );
+      case IdentityType.amber:
+        final packageName = await _amberPackage(active);
+        final id = NostrEvent.computeId(
+          pubkey: active.pubkey,
+          createdAt: timestamp,
+          kind: kind,
+          tags: tags,
+          content: content,
+        );
+        final response = await _amberSigner.signEvent(
+          event: {
+            'kind': kind,
+            'content': content,
+            'tags': tags,
+            'created_at': timestamp,
+          },
+          currentUser: active.pubkey,
+          packageName: packageName,
+          requestId: id,
+        );
+        final rawEvent = response['event'];
+        final signature = response['result'];
+        final signedEvent = rawEvent == null && signature is String
+            ? {
+                'id': id,
+                'pubkey': active.pubkey,
+                'created_at': timestamp,
+                'kind': kind,
+                'tags': tags,
+                'content': content,
+                'sig': signature,
+              }
+            : _decodeSignedEvent(rawEvent);
+        return _validateSignedEvent(
+          signedEvent,
+          active: active,
+          kind: kind,
+          content: content,
+          tags: tags,
+          createdAt: timestamp,
+        );
+      case IdentityType.bunker:
+        final session = await _activeBunkerSession(active);
+        final signedEvent = await session.signEvent(
+          kind: kind,
+          content: content,
+          tags: tags,
+          createdAt: timestamp,
+        );
+        return _validateSignedEvent(
+          signedEvent.toJson(),
+          active: active,
+          kind: kind,
+          content: content,
+          tags: tags,
+          createdAt: timestamp,
+        );
     }
+  }
 
-    final hex = Nip19.hexFromNsec(nsec);
-    return NostrEvent.sign(
-      privateKeyHex: hex,
-      kind: kind,
-      content: content,
-      tags: tags,
-    );
+  Future<String> encryptNip44({
+    required String plaintext,
+    required String recipientPubkey,
+  }) async {
+    final active = await currentIdentity();
+    if (active == null) throw StateError('No identity connected.');
+    switch (active.type) {
+      case IdentityType.localKey:
+        final privateKey = await currentNsecHex();
+        if (privateKey == null) {
+          throw StateError('No private key available for encryption.');
+        }
+        return nip44.Nip44.encryptMessage(
+          plaintext,
+          privateKey,
+          recipientPubkey,
+        );
+      case IdentityType.amber:
+        return _amberSigner.encryptNip44(
+          plaintext: plaintext,
+          recipientPubkey: recipientPubkey,
+          currentUser: active.pubkey,
+          packageName: await _amberPackage(active),
+        );
+      case IdentityType.bunker:
+        final result = await (await _activeBunkerSession(active)).encryptNip44(
+          plaintext: plaintext,
+          recipientPubkey: recipientPubkey,
+        );
+        if (result == null) {
+          throw StateError('The remote signer returned no ciphertext.');
+        }
+        return result;
+    }
+  }
+
+  Future<String?> decryptNip44({
+    required String ciphertext,
+    required String senderPubkey,
+  }) async {
+    final active = await currentIdentity();
+    if (active == null) return null;
+    switch (active.type) {
+      case IdentityType.localKey:
+        final privateKey = await currentNsecHex();
+        if (privateKey == null) return null;
+        return nip44.Nip44.decryptMessage(
+          ciphertext,
+          privateKey,
+          senderPubkey,
+        );
+      case IdentityType.amber:
+        return _amberSigner.decryptNip44(
+          ciphertext: ciphertext,
+          senderPubkey: senderPubkey,
+          currentUser: active.pubkey,
+          packageName: await _amberPackage(active),
+        );
+      case IdentityType.bunker:
+        return (await _activeBunkerSession(active)).decryptNip44(
+          ciphertext: ciphertext,
+          senderPubkey: senderPubkey,
+        );
+    }
+  }
+
+  Map<String, dynamic> _decodeSignedEvent(Object? raw) {
+    final decoded = raw is String ? jsonDecode(raw) : raw;
+    if (decoded is Map<String, dynamic>) return decoded;
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    throw StateError('The signer returned an invalid event response.');
+  }
+
+  NostrEvent _validateSignedEvent(
+    Map<String, dynamic> raw, {
+    required Identity active,
+    required int kind,
+    required String content,
+    required List<List<String>> tags,
+    required int createdAt,
+  }) {
+    final event = NostrEvent.fromJsonVerified(raw);
+    if (event == null ||
+        event.pubkey != active.pubkey ||
+        event.kind != kind ||
+        event.content != content ||
+        event.createdAt != createdAt ||
+        jsonEncode(event.tags) != jsonEncode(tags)) {
+      throw StateError('The signer returned an invalid signed event.');
+    }
+    return event;
   }
 }

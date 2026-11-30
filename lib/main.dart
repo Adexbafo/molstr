@@ -347,14 +347,27 @@ class _MolStrShellState extends State<MolStrShell> {
   }
 
   Future<void> _removeIdentity() async {
+    final identity = _identity;
+    final isBunker = identity?.type == IdentityType.bunker;
+    final isLocalKey = identity?.type == IdentityType.localKey;
+    final title = isBunker
+        ? 'Disconnect remote signer?'
+        : isLocalKey
+            ? 'Remove local key?'
+            : 'Remove account?';
+    final message = isBunker
+        ? 'This removes the bunker connection from this device. You may also '
+            'need to revoke MolStr in your signer app.'
+        : isLocalKey
+            ? 'This removes the stored private key from this device. '
+                'Make sure you have a backup before continuing.'
+            : 'This removes the Amber account reference from this device. '
+                'Your key remains in Amber.';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Remove local key?'),
-        content: const Text(
-          'This removes the stored private key from this device. '
-          'Make sure you have a backup before continuing.',
-        ),
+        title: Text(title),
+        content: Text(message),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -379,7 +392,15 @@ class _MolStrShellState extends State<MolStrShell> {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Local key removed.')),
+        SnackBar(
+          content: Text(
+            isBunker
+                ? 'Remote signer disconnected from this device.'
+                : isLocalKey
+                    ? 'Local key removed.'
+                    : 'Amber account removed from this device.',
+          ),
+        ),
       );
     } catch (_) {
       if (!mounted) {

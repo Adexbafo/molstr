@@ -497,7 +497,11 @@ class _ProfilePageState extends State<ProfilePage>
                   TextButton.icon(
                     onPressed: widget.onRemoveIdentity,
                     icon: const Icon(Icons.delete_outline),
-                    label: const Text('Remove local key'),
+                    label: Text(
+                      widget.identity.type == IdentityType.localKey
+                          ? 'Remove local key'
+                          : 'Remove account',
+                    ),
                   ),
                 ],
               ),

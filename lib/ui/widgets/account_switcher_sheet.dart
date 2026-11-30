@@ -70,20 +70,57 @@ class _AccountSwitcherSheetState extends State<AccountSwitcherSheet> {
   }
 
   Future<void> _signOut() async {
+    final active = widget.activeIdentity;
+    if (active?.type == IdentityType.bunker) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Disconnect remote signer?'),
+          content: const Text(
+            'MolStr will remove this bunker connection from this device. '
+            'You may also need to revoke MolStr in your signer app.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Disconnect'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+
     await widget.identityService.signOut();
     widget.onRefresh();
     if (mounted) Navigator.of(context).pop(true);
   }
 
   Future<void> _removeAccount(String pubkey) async {
+    final account = _accounts.firstWhere((item) => item.pubkey == pubkey);
+    final title = account.type == IdentityType.bunker
+        ? 'Disconnect remote signer?'
+        : 'Remove account?';
+    final message = switch (account.type) {
+      IdentityType.localKey =>
+        'This removes the private key for this account from this device. '
+            'Ensure you have your nsec backed up.',
+      IdentityType.amber =>
+        'This removes the Amber account reference from this device. '
+            'Your key remains in Amber.',
+      IdentityType.bunker =>
+        'This removes the bunker connection from this device. '
+            'You may also need to revoke MolStr in your signer app.',
+    };
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Remove account?'),
-        content: const Text(
-          'This removes the private key for this account from this device. '
-          'Ensure you have your nsec backed up.',
-        ),
+        title: Text(title),
+        content: Text(message),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -171,11 +208,12 @@ class _AccountSwitcherSheetState extends State<AccountSwitcherSheet> {
                               isActive ? FontWeight.bold : FontWeight.normal,
                         ),
                       ),
-                      subtitle: isActive
-                          ? Text('Active Account',
-                              style:
-                                  TextStyle(color: theme.colorScheme.primary))
-                          : null,
+                      subtitle: Text(
+                        '${isActive ? 'Active · ' : ''}${account.type.label}',
+                        style: TextStyle(
+                          color: isActive ? theme.colorScheme.primary : null,
+                        ),
+                      ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -203,7 +241,11 @@ class _AccountSwitcherSheetState extends State<AccountSwitcherSheet> {
               child: OutlinedButton.icon(
                 onPressed: _signOut,
                 icon: const Icon(Icons.logout),
-                label: const Text('Sign Out (Disconnect active session)'),
+                label: Text(
+                  widget.activeIdentity?.type == IdentityType.bunker
+                      ? 'Disconnect remote signer'
+                      : 'Sign Out (Disconnect active session)',
+                ),
               ),
             ),
         ],

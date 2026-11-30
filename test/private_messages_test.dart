@@ -70,6 +70,40 @@ void main() {
     expect(message.partnerFor(bobPub), alicePub);
   });
 
+  test('remote-signer callbacks preserve NIP-17 message verification',
+      () async {
+    final wraps = await wrapPrivateMessageWithSigner(
+      senderPubkey: alicePub,
+      recipients: [bobPub],
+      content: 'signed remotely',
+      nowSeconds: now,
+      encryptor: (plaintext, recipientPubkey) =>
+          nip44.Nip44.encryptMessage(plaintext, aliceKey, recipientPubkey),
+      signer: ({
+        required int kind,
+        required String content,
+        required List<List<String>> tags,
+        required int createdAt,
+      }) async =>
+          NostrEvent.sign(
+        privateKeyHex: aliceKey,
+        kind: kind,
+        content: content,
+        tags: tags,
+        createdAt: createdAt,
+      ),
+    );
+    final message = await unwrapPrivateMessageWithSigner(
+      giftWrap: wrapAddressedTo(wraps, bobPub),
+      myPubkey: bobPub,
+      decryptor: (ciphertext, senderPubkey) async =>
+          nip44.Nip44.decryptMessage(ciphertext, bobKey, senderPubkey),
+    );
+
+    expect(message?.content, 'signed remotely');
+    expect(message?.senderPubkey, alicePub);
+  });
+
   test('the sender can open their own copy', () async {
     final wraps = await aliceWritesToBob('hi bob');
 

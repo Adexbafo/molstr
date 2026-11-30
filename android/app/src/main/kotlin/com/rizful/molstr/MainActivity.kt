@@ -1,18 +1,25 @@
 package com.rizful.molstr
 
-import io.flutter.embedding.android.FlutterActivity
-import android.os.Bundle
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONArray
+import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
-    private val channel = "com.rizful.molstr/secure"
+    private val secureChannel = "com.rizful.molstr/secure"
+    private val identityChannel = "com.rizful.molstr/identity"
+    private val amberRequestCode = 8614
+    private var pendingAmberResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, secureChannel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "blockScreenshots" -> {
@@ -26,5 +33,161 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, identityChannel)
+            .setMethodCallHandler { call, result ->
+                val arguments = call.arguments as? Map<*, *>
+                if (arguments == null) {
+                    result.error(
+                        "invalid_arguments",
+                        "Invalid signer request.",
+                        null,
+                    )
+                    return@setMethodCallHandler
+                }
+                when (call.method) {
+                    "getPublicKey" -> {
+                        val permissions = arguments["permissions"] as? List<*>
+                        launchAmberRequest(
+                            method = "get_public_key",
+                            payload = "",
+                            packageName = null,
+                            requestId = null,
+                            currentUser = null,
+                            permissions = permissions,
+                            result = result,
+                        )
+                    }
+                    "signEvent" -> {
+                        val event = arguments["event"] as? Map<*, *>
+                        val packageName = arguments["packageName"] as? String
+                        val currentUser = arguments["currentUser"] as? String
+                        val requestId = arguments["requestId"] as? String
+                        if (event == null || packageName == null ||
+                            currentUser == null || requestId == null
+                        ) {
+                            result.error(
+                                "invalid_arguments",
+                                "Invalid event signing request.",
+                                null,
+                            )
+                        } else {
+                            launchAmberRequest(
+                                method = "sign_event",
+                                payload = JSONObject(event).toString(),
+                                packageName = packageName,
+                                requestId = requestId,
+                                currentUser = currentUser,
+                                result = result,
+                            )
+                        }
+                    }
+                    "nip44Encrypt", "nip44Decrypt" -> {
+                        val method = if (call.method == "nip44Encrypt") {
+                            "nip44_encrypt"
+                        } else {
+                            "nip44_decrypt"
+                        }
+                        val payloadKey = if (method == "nip44_encrypt") {
+                            "plaintext"
+                        } else {
+                            "ciphertext"
+                        }
+                        val payload = arguments[payloadKey] as? String
+                        val packageName = arguments["packageName"] as? String
+                        val currentUser = arguments["currentUser"] as? String
+                        val pubkey = arguments["pubkey"] as? String
+                        if (payload == null || packageName == null ||
+                            currentUser == null || pubkey == null
+                        ) {
+                            result.error(
+                                "invalid_arguments",
+                                "Invalid encryption request.",
+                                null,
+                            )
+                        } else {
+                            launchAmberRequest(
+                                method = method,
+                                payload = payload,
+                                packageName = packageName,
+                                requestId = null,
+                                currentUser = currentUser,
+                                pubkey = pubkey,
+                                result = result,
+                            )
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun launchAmberRequest(
+        method: String,
+        payload: String,
+        packageName: String?,
+        requestId: String?,
+        currentUser: String?,
+        permissions: List<*>? = null,
+        pubkey: String? = null,
+        result: MethodChannel.Result,
+    ) {
+        if (pendingAmberResult != null) {
+            result.error("signer_busy", "Another Amber request is pending.", null)
+            return
+        }
+
+        val intent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("nostrsigner:${Uri.encode(payload)}"),
+        ).apply {
+            if (packageName != null) setPackage(packageName)
+            putExtra("type", method)
+            if (requestId != null) putExtra("id", requestId)
+            if (currentUser != null) putExtra("current_user", currentUser)
+            if (pubkey != null) putExtra("pubkey", pubkey)
+            if (permissions != null) {
+                putExtra("permissions", JSONArray(permissions).toString())
+            }
+        }
+
+        pendingAmberResult = result
+        try {
+            startActivityForResult(intent, amberRequestCode)
+        } catch (_: ActivityNotFoundException) {
+            pendingAmberResult = null
+            result.error(
+                "amber_not_found",
+                "No compatible Amber signer was found.",
+                null,
+            )
+        } catch (_: Exception) {
+            pendingAmberResult = null
+            result.error("amber_launch_failed", "Could not open the Amber signer.", null)
+        }
+    }
+
+    @Deprecated("Deprecated in Android")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != amberRequestCode) return
+
+        val result = pendingAmberResult ?: return
+        pendingAmberResult = null
+        if (resultCode != Activity.RESULT_OK) {
+            result.error("amber_failed", "Amber could not complete the request.", null)
+            return
+        }
+        if (data?.getBooleanExtra("rejected", false) == true) {
+            result.error("amber_rejected", "The request was rejected in Amber.", null)
+            return
+        }
+
+        result.success(
+            mapOf(
+                "result" to data?.getStringExtra("result"),
+                "event" to data?.getStringExtra("event"),
+                "package" to data?.getStringExtra("package"),
+            ),
+        )
     }
 }

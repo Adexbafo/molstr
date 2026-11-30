@@ -1,8 +1,8 @@
 // ignore_for_file: experimental_member_use
 //
 // NIP-17 private direct messages: NIP-44 encryption plus NIP-59 seal and
-// gift wrap. This file does no networking and no storage. Every function
-// takes its keys as arguments, so it can be tested with disposable keys.
+// gift wrap. This file does no storage; signer callbacks provide key
+// operations when keys are not local.
 //
 // NIP-44 comes from the ndk package. ndk marks that class experimental, so
 // the analyzer warning is silenced for this file only.
@@ -33,6 +33,23 @@ const int maxPrivateMessageChars = 4000;
 const int _maxBackdateSeconds = 2 * 24 * 60 * 60;
 
 final Random _random = Random.secure();
+
+typedef Nip44Encryptor = Future<String> Function(
+  String plaintext,
+  String recipientPubkey,
+);
+
+typedef Nip44Decryptor = Future<String?> Function(
+  String ciphertext,
+  String senderPubkey,
+);
+
+typedef IdentityEventSigner = Future<NostrEvent> Function({
+  required int kind,
+  required String content,
+  required List<List<String>> tags,
+  required int createdAt,
+});
 
 /// One message, after both layers were opened and checked.
 class PrivateMessage {
@@ -116,23 +133,41 @@ Map<String, dynamic> buildRumorJson({
 /// Seal (kind 13): the rumor, encrypted from the sender to [recipientPubkey]
 /// and then signed by the sender. NIP-59 requires empty tags.
 Future<NostrEvent> buildSeal({
-  required String senderPrivateKeyHex,
+  String? senderPrivateKeyHex,
+  String? senderPubkey,
   required Map<String, dynamic> rumorJson,
   required String recipientPubkey,
   required int createdAt,
+  Nip44Encryptor? encryptor,
+  IdentityEventSigner? signer,
 }) async {
-  final ciphertext = await nip44.Nip44.encryptMessage(
-    jsonEncode(rumorJson),
-    senderPrivateKeyHex,
-    normalizePubkey(recipientPubkey),
-  );
+  final ciphertext = encryptor != null
+      ? await encryptor(jsonEncode(rumorJson), normalizePubkey(recipientPubkey))
+      : await nip44.Nip44.encryptMessage(
+          jsonEncode(rumorJson),
+          senderPrivateKeyHex ??
+              (throw ArgumentError('A signer or private key is required.')),
+          normalizePubkey(recipientPubkey),
+        );
 
-  return NostrEvent.sign(
-    privateKeyHex: senderPrivateKeyHex,
-    kind: kSealKind,
-    content: ciphertext,
-    createdAt: createdAt,
-  );
+  final seal = signer != null
+      ? await signer(
+          kind: kSealKind,
+          content: ciphertext,
+          tags: const [],
+          createdAt: createdAt,
+        )
+      : NostrEvent.sign(
+          privateKeyHex: senderPrivateKeyHex ??
+              (throw ArgumentError('A signer or private key is required.')),
+          kind: kSealKind,
+          content: ciphertext,
+          createdAt: createdAt,
+        );
+  if (senderPubkey != null && seal.pubkey != normalizePubkey(senderPubkey)) {
+    throw StateError('The signer returned a seal for a different identity.');
+  }
+  return seal;
 }
 
 /// Gift wrap (kind 1059): the whole seal, encrypted from a new throwaway key
@@ -174,6 +209,62 @@ Future<List<NostrEvent>> wrapPrivateMessage({
   String? replyToId,
   int? nowSeconds,
 }) async {
+  return _wrapPrivateMessage(
+    senderPubkey: senderPubkey,
+    recipients: recipients,
+    content: content,
+    replyToId: replyToId,
+    nowSeconds: nowSeconds,
+    encryptor: (plaintext, recipientPubkey) => nip44.Nip44.encryptMessage(
+      plaintext,
+      senderPrivateKeyHex,
+      recipientPubkey,
+    ),
+    signer: ({
+      required int kind,
+      required String content,
+      required List<List<String>> tags,
+      required int createdAt,
+    }) async =>
+        NostrEvent.sign(
+      privateKeyHex: senderPrivateKeyHex,
+      kind: kind,
+      content: content,
+      tags: tags,
+      createdAt: createdAt,
+    ),
+  );
+}
+
+Future<List<NostrEvent>> wrapPrivateMessageWithSigner({
+  required String senderPubkey,
+  required List<String> recipients,
+  required String content,
+  required Nip44Encryptor encryptor,
+  required IdentityEventSigner signer,
+  String? replyToId,
+  int? nowSeconds,
+}) {
+  return _wrapPrivateMessage(
+    senderPubkey: senderPubkey,
+    recipients: recipients,
+    content: content,
+    replyToId: replyToId,
+    nowSeconds: nowSeconds,
+    encryptor: encryptor,
+    signer: signer,
+  );
+}
+
+Future<List<NostrEvent>> _wrapPrivateMessage({
+  required String senderPubkey,
+  required List<String> recipients,
+  required String content,
+  required Nip44Encryptor encryptor,
+  required IdentityEventSigner signer,
+  String? replyToId,
+  int? nowSeconds,
+}) async {
   final sender = normalizePubkey(senderPubkey);
   final others = <String>{
     for (final recipient in recipients) normalizePubkey(recipient),
@@ -205,10 +296,12 @@ Future<List<NostrEvent>> wrapPrivateMessage({
   final wraps = <NostrEvent>[];
   for (final target in {...others, sender}) {
     final seal = await buildSeal(
-      senderPrivateKeyHex: senderPrivateKeyHex,
+      senderPubkey: sender,
       rumorJson: rumor,
       recipientPubkey: target,
       createdAt: _backdated(now),
+      encryptor: encryptor,
+      signer: signer,
     );
     wraps.add(
       await buildGiftWrap(
@@ -229,6 +322,34 @@ Future<PrivateMessage?> unwrapPrivateMessage({
   required NostrEvent giftWrap,
   required String myPrivateKeyHex,
   required String myPubkey,
+}) {
+  return _unwrapPrivateMessage(
+    giftWrap: giftWrap,
+    myPubkey: myPubkey,
+    decryptor: (ciphertext, senderPubkey) async => nip44.Nip44.decryptMessage(
+      ciphertext,
+      myPrivateKeyHex,
+      senderPubkey,
+    ),
+  );
+}
+
+Future<PrivateMessage?> unwrapPrivateMessageWithSigner({
+  required NostrEvent giftWrap,
+  required String myPubkey,
+  required Nip44Decryptor decryptor,
+}) {
+  return _unwrapPrivateMessage(
+    giftWrap: giftWrap,
+    myPubkey: myPubkey,
+    decryptor: decryptor,
+  );
+}
+
+Future<PrivateMessage?> _unwrapPrivateMessage({
+  required NostrEvent giftWrap,
+  required String myPubkey,
+  required Nip44Decryptor decryptor,
 }) async {
   try {
     final me = normalizePubkey(myPubkey);
@@ -240,11 +361,8 @@ Future<PrivateMessage?> unwrapPrivateMessage({
     if (!addressedToMe) return null;
 
     // Outer layer: throwaway key to me.
-    final sealJson = await nip44.Nip44.decryptMessage(
-      giftWrap.content,
-      myPrivateKeyHex,
-      giftWrap.pubkey,
-    );
+    final sealJson = await decryptor(giftWrap.content, giftWrap.pubkey);
+    if (sealJson == null) return null;
     final seal = NostrEvent.fromJsonVerified(
       jsonDecode(sealJson) as Map<String, dynamic>,
     );
@@ -253,11 +371,8 @@ Future<PrivateMessage?> unwrapPrivateMessage({
     }
 
     // Inner layer: real author to me.
-    final rumorText = await nip44.Nip44.decryptMessage(
-      seal.content,
-      myPrivateKeyHex,
-      seal.pubkey,
-    );
+    final rumorText = await decryptor(seal.content, seal.pubkey);
+    if (rumorText == null) return null;
     final rumor = jsonDecode(rumorText);
     if (rumor is! Map<String, dynamic>) return null;
 

@@ -65,6 +65,14 @@ Future<List<List<String>>?> decryptPrivateTags(
   try {
     final plain =
         await nip44.Nip44.decryptMessage(content, privateKeyHex, pubkeyHex);
+    return parsePrivateTags(plain);
+  } catch (_) {
+    return null;
+  }
+}
+
+List<List<String>>? parsePrivateTags(String plain) {
+  try {
     final decoded = jsonDecode(plain);
     if (decoded is! List) return null;
     final tags = <List<String>>[];
@@ -149,11 +157,15 @@ class NostrListService {
 
     final ids = eventIdsIn(latest.tags);
     if (latest.content.isNotEmpty) {
-      final privateKey = await identityService.currentNsecHex();
-      if (privateKey != null) {
-        final hidden =
-            await decryptPrivateTags(latest.content, privateKey, me.pubkey);
+      try {
+        final plain = await identityService.decryptNip44(
+          ciphertext: latest.content,
+          senderPubkey: me.pubkey,
+        );
+        final hidden = plain == null ? null : parsePrivateTags(plain);
         if (hidden != null) ids.addAll(eventIdsIn(hidden));
+      } catch (_) {
+        // An unreadable private list does not affect its public tags.
       }
     }
 
@@ -172,9 +184,9 @@ class NostrListService {
   }) async {
     final me = await identityService.currentIdentity();
     if (me == null) return ListUpdateResult.noIdentity;
-
-    final privateKey = await identityService.currentNsecHex();
-    if (privateKey == null) return ListUpdateResult.noIdentity;
+    if (!await identityService.canSignCurrentIdentity()) {
+      return ListUpdateResult.noIdentity;
+    }
 
     final state = await _loadLatest(me.pubkey, kind, relays);
     if (!state.known) return ListUpdateResult.unknownState;
@@ -187,8 +199,16 @@ class NostrListService {
     var privateTags = <List<String>>[];
 
     if (latest != null && latest.content.isNotEmpty) {
-      final hidden =
-          await decryptPrivateTags(latest.content, privateKey, me.pubkey);
+      List<List<String>>? hidden;
+      try {
+        final plain = await identityService.decryptNip44(
+          ciphertext: latest.content,
+          senderPubkey: me.pubkey,
+        );
+        hidden = plain == null ? null : parsePrivateTags(plain);
+      } catch (_) {
+        hidden = null;
+      }
       if (hidden == null) return ListUpdateResult.unreadable;
       privateTags = hidden;
     }
@@ -206,7 +226,10 @@ class NostrListService {
 
     final content = privateTags.isEmpty
         ? ''
-        : await encryptPrivateTags(privateTags, privateKey, me.pubkey);
+        : await identityService.encryptNip44(
+            plaintext: jsonEncode(privateTags),
+            recipientPubkey: me.pubkey,
+          );
 
     final event = await identityService.signEvent(
       kind: kind,

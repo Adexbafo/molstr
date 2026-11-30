@@ -40,9 +40,10 @@ class SendResult {
 
 /// A decrypted conversation list.
 ///
-/// The nsec is read from secure storage only inside [decryptMessages] and
-/// [sendMessage]. Relay payloads and decrypted messages are kept separate:
-/// relays never see plaintext.
+/// Local keys are read from secure storage only inside [decryptMessages] and
+/// [sendMessage]. External signers handle NIP-44 operations themselves.
+/// Relay payloads and decrypted messages are kept separate: relays never see
+/// plaintext.
 class MessageService {
   MessageService({
     required this.identityService,
@@ -107,17 +108,34 @@ class MessageService {
 
     final myPrivateKey = await identityService.currentNsecHex();
     final myPubkey = await identityService.currentPublicKeyHex();
-    if (myPrivateKey == null || myPubkey == null) return const [];
+    if (myPubkey == null) return const [];
 
-    // Heavy crypto (two NIP-44 decryptions per wrap) runs off the UI thread.
-    final messages = await compute(
-      _decryptBatch,
-      _DecryptBatch(
-        wrapsJson: wraps.map((w) => w.toJson()).toList(),
-        myPrivateKeyHex: myPrivateKey,
-        myPubkey: myPubkey,
-      ),
-    );
+    final List<PrivateMessage> messages;
+    if (myPrivateKey != null) {
+      // Heavy local crypto runs off the UI thread.
+      messages = await compute(
+        _decryptBatch,
+        _DecryptBatch(
+          wrapsJson: wraps.map((w) => w.toJson()).toList(),
+          myPrivateKeyHex: myPrivateKey,
+          myPubkey: myPubkey,
+        ),
+      );
+    } else {
+      final decrypted = <PrivateMessage>[];
+      for (final wrap in wraps) {
+        final message = await unwrapPrivateMessageWithSigner(
+          giftWrap: wrap,
+          myPubkey: myPubkey,
+          decryptor: (ciphertext, senderPubkey) => identityService.decryptNip44(
+            ciphertext: ciphertext,
+            senderPubkey: senderPubkey,
+          ),
+        );
+        if (message != null) decrypted.add(message);
+      }
+      messages = decrypted;
+    }
 
     // De-duplicate by rumor id (same content, different wrap id).
     final byRumor = <String, PrivateMessage>{};
@@ -250,17 +268,44 @@ class MessageService {
       throw StateError('No relays are configured.');
     }
 
-    final senderPrivateKey = await identityService.currentNsecHex();
-    if (senderPrivateKey == null) {
-      throw StateError('Connect a key in Profile to send messages.');
+    final currentPubkey = await identityService.currentPublicKeyHex();
+    if (currentPubkey == null) {
+      throw StateError('Connect an identity in Profile to send messages.');
+    }
+    if (currentPubkey != senderPubkey.toLowerCase()) {
+      throw StateError('The active identity changed. Try sending again.');
     }
 
-    final wraps = await wrapPrivateMessage(
-      senderPrivateKeyHex: senderPrivateKey,
-      senderPubkey: senderPubkey,
-      recipients: [partnerPubkey],
-      content: content,
-    );
+    final senderPrivateKey = await identityService.currentNsecHex();
+    final wraps = senderPrivateKey != null
+        ? await wrapPrivateMessage(
+            senderPrivateKeyHex: senderPrivateKey,
+            senderPubkey: senderPubkey,
+            recipients: [partnerPubkey],
+            content: content,
+          )
+        : await wrapPrivateMessageWithSigner(
+            senderPubkey: senderPubkey,
+            recipients: [partnerPubkey],
+            content: content,
+            encryptor: (plaintext, recipientPubkey) =>
+                identityService.encryptNip44(
+              plaintext: plaintext,
+              recipientPubkey: recipientPubkey,
+            ),
+            signer: ({
+              required int kind,
+              required String content,
+              required List<List<String>> tags,
+              required int createdAt,
+            }) =>
+                identityService.signEvent(
+              kind: kind,
+              content: content,
+              tags: tags,
+              createdAt: createdAt,
+            ),
+          );
 
     final me = senderPubkey.toLowerCase();
     final partner = partnerPubkey.toLowerCase();
