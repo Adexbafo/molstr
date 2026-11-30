@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/nostr/feed_curation.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/note_engagement.dart';
 import '../../core/nostr/relay_service.dart';
@@ -13,11 +14,13 @@ class DiscoverPage extends StatefulWidget {
     required this.relayService,
     required this.relays,
     required this.loadImages,
+    this.viewerPubkey,
   });
 
   final RelayService relayService;
   final List<String> relays;
   final bool loadImages;
+  final String? viewerPubkey;
 
   @override
   State<DiscoverPage> createState() => _DiscoverPageState();
@@ -41,6 +44,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
   bool _searching = false;
   int _generation = 0;
 
+  bool _hideNoProfile = true;
+  bool _hideRepeated = true;
+  Set<String>? _trustedAuthors;
+  bool _loadingTrust = false;
+  bool _trustFailed = false;
+
   @override
   void initState() {
     super.initState();
@@ -53,6 +62,27 @@ class _DiscoverPageState extends State<DiscoverPage> {
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  bool _passesFilters(NostrEvent note) {
+    if (_trustedAuthors?.contains(note.pubkey) ?? false) return true;
+    final signals = spamSignalsFor(
+      note: note,
+      result: FeedResult(
+        notes: _results,
+        profiles: _profiles,
+        noteRelays: const {},
+        connectedRelays: const [],
+        failedRelays: const [],
+      ),
+      trustedAuthors: _trustedAuthors,
+    );
+    return !matchesSpamRules(
+      signals: signals,
+      hideNoProfile: _hideNoProfile,
+      hideLowSocial: _hideRepeated,
+      minRepeats: 2,
+    );
   }
 
   Future<void> _loadTrending() async {
@@ -101,6 +131,42 @@ class _DiscoverPageState extends State<DiscoverPage> {
         _trendingError = 'No relay responded.';
       }
     });
+  }
+
+  Future<void> _loadTrust() async {
+    if (_trustedAuthors != null || _loadingTrust) return;
+    setState(() => _loadingTrust = true);
+    try {
+      final viewer = widget.viewerPubkey;
+      if (viewer == null) {
+        setState(() {
+          _trustFailed = true;
+        });
+        return;
+      }
+      final trusted = await loadTrustSet(
+        relayService: widget.relayService,
+        viewer: viewer,
+        relays: widget.relays,
+      );
+      if (!mounted) return;
+      if (trusted == null) {
+        setState(() {
+          _trustFailed = true;
+          _trustedAuthors = null;
+        });
+      } else {
+        setState(() => _trustedAuthors = trusted);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _trustFailed = true;
+        _trustedAuthors = null;
+      });
+    } finally {
+      if (mounted) setState(() => _loadingTrust = false);
+    }
   }
 
   Future<void> _explore(String rawTag) async {
@@ -160,7 +226,6 @@ class _DiscoverPageState extends State<DiscoverPage> {
       _searching = false;
     });
 
-    // Counts in batches, like Home.
     final ids = notes.map((n) => n.id).toList();
     for (var start = 0; start < ids.length; start += _countBatchSize) {
       final next = start + _countBatchSize;
@@ -177,6 +242,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final visible = _results.where(_passesFilters).toList();
+    final filteredOut = _results.length - visible.length;
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -248,8 +315,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
             children: [
               Text('#$_activeTag', style: theme.textTheme.titleMedium),
               const SizedBox(width: 8),
-              Text('${_results.length} notes',
-                  style: theme.textTheme.bodySmall),
+              Text('${visible.length} notes', style: theme.textTheme.bodySmall),
+              if (filteredOut > 0)
+                Text(
+                  ' · $filteredOut filtered',
+                  style: theme.textTheme.bodySmall,
+                ),
               const Spacer(),
               TextButton(
                 onPressed: () => setState(() {
@@ -262,15 +333,59 @@ class _DiscoverPageState extends State<DiscoverPage> {
             ],
           ),
           const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilterChip(
+                label: const Text('Hide no-profile accounts'),
+                selected: _hideNoProfile,
+                onSelected: (value) => setState(() => _hideNoProfile = value),
+              ),
+              FilterChip(
+                label: const Text('Hide repeated posts'),
+                selected: _hideRepeated,
+                onSelected: (value) => setState(() => _hideRepeated = value),
+              ),
+              Tooltip(
+                message: _trustFailed
+                    ? 'Trust list unavailable — enable Web of Trust on Home once, then return here.'
+                    : 'Never hides accounts inside your Web of Trust',
+                child: FilterChip(
+                  label: Text(_loadingTrust
+                      ? 'Loading trust…'
+                      : 'Trusted authors only'),
+                  selected: _trustedAuthors != null,
+                  onSelected: _loadingTrust
+                      ? null
+                      : (value) {
+                          if (value) {
+                            _loadTrust();
+                          } else {
+                            setState(() {
+                              _trustedAuthors = null;
+                              _trustFailed = false;
+                            });
+                          }
+                        },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
           if (_searching)
             const Center(child: CircularProgressIndicator())
-          else if (_results.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('No notes with this hashtag on your relays.'),
+          else if (visible.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                filteredOut == _results.length && _results.isNotEmpty
+                    ? 'All notes were filtered out. Loosen the filters above.'
+                    : 'No notes with this hashtag on your relays.',
+              ),
             )
           else
-            for (final note in _results)
+            for (final note in visible)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: NoteCard(

@@ -112,3 +112,53 @@ List<NostrEvent> collapseRepeatedNotes(Iterable<NostrEvent> notes) {
       if (seen.add((note.pubkey, note.content.trim()))) note,
   ];
 }
+
+/// Signals used by the local spam heuristics. Nothing here hides accounts
+/// inside the user's Web of Trust, and every rule is opt-in.
+class SpamSignals {
+  const SpamSignals({
+    required this.hasProfile,
+    required this.isTrusted,
+    required this.identicalCopiesObserved,
+  });
+
+  final bool hasProfile;
+  final bool isTrusted;
+  final int identicalCopiesObserved;
+}
+
+SpamSignals spamSignalsFor({
+  required NostrEvent note,
+  required FeedResult result,
+  required Set<String>? trustedAuthors,
+}) {
+  final key = note.content.trim().toLowerCase();
+  var copies = 0;
+  for (final other in result.notes) {
+    if (other.pubkey == note.pubkey &&
+        other.content.trim().toLowerCase() == key) {
+      copies++;
+    }
+  }
+  return SpamSignals(
+    hasProfile: result.profiles.containsKey(note.pubkey),
+    isTrusted: trustedAuthors?.contains(note.pubkey) ?? false,
+    identicalCopiesObserved: copies,
+  );
+}
+
+/// Returns true when [note] should be hidden under the given rules.
+/// Trusted authors are never hidden, whatever the signals say.
+bool matchesSpamRules({
+  required SpamSignals signals,
+  required bool hideNoProfile,
+  required bool hideLowSocial,
+  required int minRepeats,
+}) {
+  if (signals.isTrusted) return false;
+  if (hideNoProfile && !signals.hasProfile) return true;
+  if (hideLowSocial && signals.identicalCopiesObserved >= minRepeats) {
+    return true;
+  }
+  return false;
+}

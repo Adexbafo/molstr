@@ -528,6 +528,7 @@ class _MolStrShellState extends State<MolStrShell> {
           relayService: widget.relayService,
           relays: widget.relays,
           loadImages: widget.loadImages,
+          viewerPubkey: _identity?.pubkey,
         ),
       ],
     );
