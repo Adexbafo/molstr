@@ -1,6 +1,12 @@
 import 'package:bip340/bip340.dart' as bip340;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:molstr/core/nostr/identity_service.dart';
+import 'package:molstr/core/nostr/nip19.dart';
+import 'package:molstr/core/nostr/nostr_event.dart';
 import 'package:molstr/core/nostr/nostr_lists.dart';
+import 'package:molstr/core/nostr/relay_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   final noteId = List.filled(32, 'ab').join();
@@ -37,6 +43,58 @@ void main() {
     expect(twice, hasLength(1));
   });
 
+  test('mute-list public keys preserve unrelated tags and are deduplicated',
+      () {
+    final pubkey = List.filled(32, 'ef').join();
+    final tags = [
+      ['e', noteId],
+      ['p', otherId],
+    ];
+    final once = togglePubkeyTag(tags, pubkey, add: true);
+    final twice = togglePubkeyTag(once, pubkey, add: true);
+
+    expect(twice, hasLength(3));
+    expect(twice, contains(equals(['e', noteId])));
+    expect(pubkeysIn(twice), {otherId, pubkey});
+    expect(
+      pubkeysIn(togglePubkeyTag(twice, pubkey, add: false)),
+      {otherId},
+    );
+  });
+
+  test('mute-list update publishes a kind-10000 public-key tag', () async {
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final privateKey = List.filled(32, '01').join();
+    final identityService = IdentityService(
+      storage: _MemorySecureStorage(),
+    );
+    final identity =
+        await identityService.saveIdentity(Nip19.nsecFromHex(privateKey));
+    final relayService = _MemoryRelayService();
+    final listService = NostrListService(
+      identityService: identityService,
+      relayService: relayService,
+      preferences: preferences,
+    );
+
+    final result = await listService.toggle(
+      kind: kMuteListKind,
+      eventId: noteId,
+      add: true,
+      relays: const ['wss://relay.example'],
+      tagName: 'p',
+    );
+
+    expect(result, ListUpdateResult.published);
+    expect(relayService.publishedEvent?.kind, kMuteListKind);
+    expect(pubkeysIn(relayService.publishedEvent!.tags), {noteId});
+    expect(
+      listService.cachedIds(identity.pubkey, kMuteListKind),
+      {noteId},
+    );
+  });
+
   test('private items round-trip when encrypted to your own key', () async {
     final key = List.filled(32, '1a').join();
     final pub = bip340.getPublicKey(key);
@@ -57,4 +115,72 @@ void main() {
 
     expect(await decryptPrivateTags('abc==?iv=def==', key, pub), isNull);
   });
+}
+
+class _MemorySecureStorage extends FlutterSecureStorage {
+  final data = <String, String>{};
+
+  @override
+  Future<String?> read({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async =>
+      data[key];
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    if (value == null) {
+      data.remove(key);
+    } else {
+      data[key] = value;
+    }
+  }
+
+  @override
+  Future<void> delete({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    data.remove(key);
+  }
+}
+
+class _MemoryRelayService extends RelayService {
+  NostrEvent? publishedEvent;
+
+  @override
+  Future<RelayQueryResult> queryEvents(
+    Map<String, dynamic> filter,
+    List<String> relays,
+  ) async =>
+      RelayQueryResult(events: const [], respondingRelays: relays.length);
+
+  @override
+  Future<Map<String, String>> publishEvent(
+    NostrEvent event,
+    List<String> relays, {
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
+    publishedEvent = event;
+    return {for (final relay in relays) relay: 'ok'};
+  }
 }

@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/nostr/follow_service.dart';
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/interactions.dart';
 import '../../core/nostr/nip19.dart';
+import '../../core/nostr/nostr_lists.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/note_engagement.dart';
 import '../../core/nostr/pinned_notes.dart';
@@ -41,6 +43,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
   static const _countBatchSize = 60;
 
   late final FollowService _followService;
+  late final NostrListService _listService;
 
   FeedResult? _result;
   List<NostrEvent> _pinned = const [];
@@ -50,6 +53,8 @@ class _UserProfilePageState extends State<UserProfilePage> {
   bool _loading = true;
   bool _following = false;
   bool _followBusy = false;
+  bool _muted = false;
+  bool _muteBusy = false;
 
   String get _npub => Nip19.npubFromHex(widget.pubkey);
 
@@ -57,6 +62,11 @@ class _UserProfilePageState extends State<UserProfilePage> {
   void initState() {
     super.initState();
     _followService = FollowService(
+      identityService: widget.interactions.identityService,
+      relayService: widget.interactions.relayService,
+      preferences: widget.interactions.preferences,
+    );
+    _listService = NostrListService(
       identityService: widget.interactions.identityService,
       relayService: widget.interactions.relayService,
       preferences: widget.interactions.preferences,
@@ -110,6 +120,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
     }
 
     var following = _following;
+    var muted = _muted;
     if (me != null && me.pubkey != widget.pubkey) {
       final state = await _followService.syncFollows(
         me.pubkey,
@@ -117,6 +128,14 @@ class _UserProfilePageState extends State<UserProfilePage> {
       );
       if (state != null) {
         following = state.contains(widget.pubkey.toLowerCase());
+      }
+      final muteState = await _listService.sync(
+        kind: kMuteListKind,
+        relays: relaysForReading,
+        tagName: 'p',
+      );
+      if (muteState != null) {
+        muted = muteState.contains(widget.pubkey.toLowerCase());
       }
     }
 
@@ -127,6 +146,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
       _pinned = pins ?? _pinned;
       _engagement = const {};
       _following = following;
+      _muted = muted;
       _loading = false;
     });
 
@@ -195,6 +215,56 @@ class _UserProfilePageState extends State<UserProfilePage> {
       case FollowUpdateResult.rejected:
         _message('No relay accepted the change.');
     }
+  }
+
+  Future<void> _toggleMute() async {
+    if (_muteBusy) return;
+    if (_me == null) {
+      _message('Connect a key in Profile to mute.');
+      return;
+    }
+
+    setState(() => _muteBusy = true);
+    final result = await _listService.toggle(
+      kind: kMuteListKind,
+      eventId: widget.pubkey,
+      add: !_muted,
+      relays: widget.interactions.relays,
+      tagName: 'p',
+    );
+    if (!mounted) return;
+
+    setState(() {
+      _muteBusy = false;
+      if (result == ListUpdateResult.published) {
+        _muted = !_muted;
+      }
+    });
+
+    switch (result) {
+      case ListUpdateResult.published:
+        _message(_muted ? 'User muted.' : 'User unmuted.');
+      case ListUpdateResult.noIdentity:
+        _message('Connect a key in Profile to mute.');
+      case ListUpdateResult.unknownState:
+        _message('Could not verify your mute list, so it was not changed.');
+      case ListUpdateResult.unreadable:
+        _message(
+          'Could not read your private mute list, so it was not changed.',
+        );
+      case ListUpdateResult.rejected:
+        _message('No relay accepted the mute-list change.');
+    }
+  }
+
+  Future<void> _shareProfile() async {
+    await SharePlus.instance.share(
+      ShareParams(
+        text: 'https://njump.me/$_npub',
+        subject:
+            'Nostr profile: ${_result?.profiles[widget.pubkey]?.bestName ?? shortNpub(_npub)}',
+      ),
+    );
   }
 
   Future<void> _zapProfile() async {
@@ -390,57 +460,82 @@ class _UserProfilePageState extends State<UserProfilePage> {
               if (!isOwn)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-                  child: Row(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Expanded(
-                        child: _me == null
-                            ? OutlinedButton.icon(
-                                onPressed: () => _message(
-                                  'Connect a key in Profile to follow.',
-                                ),
-                                icon: const Icon(Icons.key_outlined),
-                                label: const Text('Connect a key to follow'),
-                              )
-                            : _following
-                                ? OutlinedButton.icon(
-                                    onPressed:
-                                        _followBusy ? null : _toggleFollow,
-                                    icon: const Icon(Icons.check),
-                                    label: Text(
-                                      _followBusy
-                                          ? 'Updating…'
-                                          : 'Following · tap to unfollow',
-                                    ),
-                                  )
-                                : FilledButton.icon(
-                                    onPressed:
-                                        _followBusy ? null : _toggleFollow,
-                                    icon: _followBusy
-                                        ? const SizedBox(
-                                            width: 16,
-                                            height: 16,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                            ),
-                                          )
-                                        : const Icon(Icons.person_add),
-                                    label: const Text('Follow'),
+                      if (_me == null)
+                        OutlinedButton.icon(
+                          onPressed: () =>
+                              _message('Connect a key in Profile to follow.'),
+                          icon: const Icon(Icons.key_outlined),
+                          label: const Text('Connect a key to follow'),
+                        )
+                      else if (_following)
+                        OutlinedButton.icon(
+                          onPressed: _followBusy ? null : _toggleFollow,
+                          icon: const Icon(Icons.check),
+                          label: Text(
+                            _followBusy
+                                ? 'Updating…'
+                                : 'Following · tap to unfollow',
+                          ),
+                        )
+                      else
+                        FilledButton.icon(
+                          onPressed: _followBusy ? null : _toggleFollow,
+                          icon: _followBusy
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
                                   ),
-                      ),
+                                )
+                              : const Icon(Icons.person_add),
+                          label: const Text('Follow'),
+                        ),
                       if (_me != null) ...[
-                        const SizedBox(width: 8),
                         OutlinedButton.icon(
                           onPressed: _openChat,
                           icon: const Icon(Icons.mail_outline),
                           label: const Text('Message'),
                         ),
-                        const SizedBox(width: 8),
                         OutlinedButton.icon(
                           onPressed: _zapProfile,
                           icon: const Icon(Icons.bolt),
                           label: const Text('Zap'),
                         ),
                       ],
+                      OutlinedButton.icon(
+                        onPressed: _muteBusy ? null : _toggleMute,
+                        icon: _muteBusy
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : Icon(
+                                _muted
+                                    ? Icons.volume_up_outlined
+                                    : Icons.volume_off_outlined,
+                              ),
+                        label: Text(
+                          _muteBusy
+                              ? 'Updating…'
+                              : _muted
+                                  ? 'Muted · tap to unmute'
+                                  : 'Mute',
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _shareProfile,
+                        icon: const Icon(Icons.share_outlined),
+                        label: const Text('Share'),
+                      ),
                     ],
                   ),
                 ),

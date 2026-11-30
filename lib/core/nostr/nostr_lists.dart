@@ -11,6 +11,9 @@ import 'relay_service.dart';
 /// NIP-51 pinned notes. Public; shown on the owner's profile.
 const int kPinListKind = 10001;
 
+/// NIP-51 mute list.
+const int kMuteListKind = 10000;
+
 /// NIP-51 bookmarks. MolStr stores its own items privately (encrypted).
 const int kBookmarkListKind = 10003;
 
@@ -28,21 +31,44 @@ List<List<String>> toggleEventTag(
   List<List<String>> tags,
   String eventId, {
   required bool add,
+}) =>
+    _toggleReferenceTag(tags, 'e', eventId, add: add);
+
+List<List<String>> togglePubkeyTag(
+  List<List<String>> tags,
+  String pubkey, {
+  required bool add,
+}) =>
+    _toggleReferenceTag(tags, 'p', pubkey, add: add);
+
+List<List<String>> _toggleReferenceTag(
+  List<List<String>> tags,
+  String tagName,
+  String value, {
+  required bool add,
 }) {
-  final id = eventId.toLowerCase();
+  final normalized = value.toLowerCase();
   final kept = <List<String>>[
     for (final tag in tags)
-      if (!(tag.length >= 2 && tag[0] == 'e' && tag[1].toLowerCase() == id))
+      if (!(tag.length >= 2 &&
+          tag[0] == tagName &&
+          tag[1].toLowerCase() == normalized))
         List<String>.of(tag),
   ];
-  if (add) kept.add(['e', id]);
+  if (add) kept.add([tagName, normalized]);
   return kept;
 }
 
 /// The note ids referenced by `e` tags.
-Set<String> eventIdsIn(List<List<String>> tags) => {
+Set<String> eventIdsIn(List<List<String>> tags) =>
+    _referenceValuesIn(tags, 'e');
+
+/// The public keys referenced by `p` tags.
+Set<String> pubkeysIn(List<List<String>> tags) => _referenceValuesIn(tags, 'p');
+
+Set<String> _referenceValuesIn(List<List<String>> tags, String tagName) => {
       for (final tag in tags)
-        if (tag.length >= 2 && tag[0] == 'e') tag[1].toLowerCase(),
+        if (tag.length >= 2 && tag[0] == tagName) tag[1].toLowerCase(),
     };
 
 /// Encrypts private list items to the owner's own key (NIP-44).
@@ -142,6 +168,7 @@ class NostrListService {
   Future<Set<String>?> sync({
     required int kind,
     required List<String> relays,
+    String tagName = 'e',
   }) async {
     final me = await identityService.currentIdentity();
     if (me == null) return null;
@@ -155,7 +182,7 @@ class NostrListService {
       return <String>{};
     }
 
-    final ids = eventIdsIn(latest.tags);
+    final ids = _referenceValuesIn(latest.tags, tagName);
     if (latest.content.isNotEmpty) {
       try {
         final plain = await identityService.decryptNip44(
@@ -163,7 +190,9 @@ class NostrListService {
           senderPubkey: me.pubkey,
         );
         final hidden = plain == null ? null : parsePrivateTags(plain);
-        if (hidden != null) ids.addAll(eventIdsIn(hidden));
+        if (hidden != null) {
+          ids.addAll(_referenceValuesIn(hidden, tagName));
+        }
       } catch (_) {
         // An unreadable private list does not affect its public tags.
       }
@@ -173,14 +202,15 @@ class NostrListService {
     return ids;
   }
 
-  /// Adds or removes one note. With [private] true the note is stored in the
-  /// encrypted part of the list; otherwise in the public tags.
+  /// Adds or removes one list reference. With [private] true it is stored in
+  /// the encrypted part of the list; otherwise in the public tags.
   Future<ListUpdateResult> toggle({
     required int kind,
     required String eventId,
     required bool add,
     required List<String> relays,
     bool private = false,
+    String tagName = 'e',
   }) async {
     final me = await identityService.currentIdentity();
     if (me == null) return ListUpdateResult.noIdentity;
@@ -214,13 +244,16 @@ class NostrListService {
     }
 
     // Remove from both parts, then add to the chosen part.
-    publicTags = toggleEventTag(publicTags, eventId, add: false);
-    privateTags = toggleEventTag(privateTags, eventId, add: false);
+    publicTags = _toggleReferenceTag(publicTags, tagName, eventId, add: false);
+    privateTags =
+        _toggleReferenceTag(privateTags, tagName, eventId, add: false);
     if (add) {
       if (private) {
-        privateTags = toggleEventTag(privateTags, eventId, add: true);
+        privateTags =
+            _toggleReferenceTag(privateTags, tagName, eventId, add: true);
       } else {
-        publicTags = toggleEventTag(publicTags, eventId, add: true);
+        publicTags =
+            _toggleReferenceTag(publicTags, tagName, eventId, add: true);
       }
     }
 
@@ -243,7 +276,10 @@ class NostrListService {
     await _cache(
       me.pubkey,
       kind,
-      {...eventIdsIn(publicTags), ...eventIdsIn(privateTags)},
+      {
+        ..._referenceValuesIn(publicTags, tagName),
+        ..._referenceValuesIn(privateTags, tagName),
+      },
     );
     return ListUpdateResult.published;
   }
