@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/nostr/identity_service.dart';
@@ -20,9 +19,9 @@ import 'features/settings/dm_relays_page.dart';
 import 'features/settings/settings_page.dart';
 import 'features/tools/tools_page.dart';
 import 'features/wallet/wallet_page.dart';
+import 'ui/shell/adaptive_shell.dart';
 import 'ui/theme/app_theme.dart';
 import 'ui/widgets/account_switcher_sheet.dart';
-import 'ui/widgets/nav_badge.dart';
 import 'features/discover/discover_page.dart';
 
 const _themeKey = 'appearance.theme';
@@ -491,8 +490,6 @@ class _MolStrShellState extends State<MolStrShell> {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= 900;
-
     final interactions = Interactions(
       identityService: _identityService,
       relayService: widget.relayService,
@@ -574,79 +571,25 @@ class _MolStrShellState extends State<MolStrShell> {
 
     return InteractionsScope(
       interactions: interactions,
-      child: Scaffold(
-        appBar: AppBar(
-          title: Row(
-            children: [
-              SvgPicture.asset(
-                'assets/logo/molstr_icon.svg',
-                width: 32,
-                height: 32,
-                semanticsLabel: 'MolStr logo',
-              ),
-              const SizedBox(width: 12),
-              Text('MolStr · ${_labels[_index]}'),
-            ],
-          ),
-          actions: [
-            IconButton(
-              tooltip: 'Support MolStr',
-              onPressed: _openSupport,
-              icon: const Icon(Icons.favorite_outline),
-            ),
-          ],
+      child: AdaptiveShell(
+        labels: _labels,
+        icons: _icons,
+        unreadCounts: [
+          for (var i = 0; i < _labels.length; i++) _unreadFor(i),
+        ],
+        currentIndex: _index,
+        onDestinationSelected: _selectTab,
+        body: pages,
+        torEnabled: widget.torProxyService.config.enabled,
+        relays: widget.relays,
+        onOpenRelaySettings: () => _selectTab(6),
+        onCompose: _openComposer,
+        onSupport: _openSupport,
+        floatingActionButton: FloatingActionButton(
+          tooltip: 'Create note',
+          onPressed: _openComposer,
+          child: const Icon(Icons.add),
         ),
-        body: SafeArea(
-          child: wide
-              ? Row(
-                  children: [
-                    NavigationRail(
-                      selectedIndex: _index,
-                      labelType: NavigationRailLabelType.all,
-                      onDestinationSelected: _selectTab,
-                      destinations: [
-                        for (var i = 0; i < _labels.length; i++)
-                          NavigationRailDestination(
-                            icon: NavBadge(
-                              count: _unreadFor(i),
-                              child: Icon(_icons[i]),
-                            ),
-                            label: Text(_labels[i]),
-                          ),
-                      ],
-                    ),
-                    const VerticalDivider(width: 1),
-                    Expanded(child: pages),
-                  ],
-                )
-              : pages,
-        ),
-        bottomNavigationBar: wide
-            ? null
-            : BottomNavigationBar(
-                type: BottomNavigationBarType.fixed,
-                currentIndex: _index,
-                selectedFontSize: 10,
-                unselectedFontSize: 10,
-                onTap: _selectTab,
-                items: [
-                  for (var i = 0; i < _labels.length; i++)
-                    BottomNavigationBarItem(
-                      icon: NavBadge(
-                        count: _unreadFor(i),
-                        child: Icon(_icons[i]),
-                      ),
-                      label: i == 2 ? 'Alerts' : _labels[i],
-                    ),
-                ],
-              ),
-        floatingActionButton: _index == 0
-            ? FloatingActionButton(
-                tooltip: 'Create note',
-                onPressed: _openComposer,
-                child: const Icon(Icons.add),
-              )
-            : null,
       ),
     );
   }

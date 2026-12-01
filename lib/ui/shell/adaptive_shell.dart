@@ -1,0 +1,364 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+
+import '../theme/app_design_tokens.dart';
+import '../widgets/nav_badge.dart';
+import '../widgets/privacy_status_pill.dart';
+
+/// Canonical layout breakpoints.
+///
+///  < 600  — compact (phones): bottom NavigationBar + FAB compose
+///  600–840 — medium (tablets/foldables): NavigationRail + 680dp column
+///  >= 840 — expanded (desktop): rail + 680dp column + status pane
+const compactBreakpoint = 600.0;
+const expandedBreakpoint = 840.0;
+const feedMaxWidth = 680.0;
+const statusPaneWidth = 320.0;
+
+/// Cross-platform adaptive navigation shell.
+///
+/// Owns no state: [body] is the (already stateful) IndexedStack of tab pages,
+/// and every callback comes from the caller, so existing state management and
+/// routing are untouched.
+class AdaptiveShell extends StatelessWidget {
+  const AdaptiveShell({
+    super.key,
+    required this.labels,
+    required this.icons,
+    required this.unreadCounts,
+    required this.currentIndex,
+    required this.onDestinationSelected,
+    required this.body,
+    required this.torEnabled,
+    required this.relays,
+    required this.onOpenRelaySettings,
+    required this.onCompose,
+    required this.onSupport,
+    this.floatingActionButton,
+  }) : assert(
+          labels.length == icons.length &&
+              labels.length == unreadCounts.length,
+          'labels, icons and unreadCounts must have the same length',
+        );
+
+  final List<String> labels;
+  final List<IconData> icons;
+  final List<int> unreadCounts;
+  final int currentIndex;
+  final ValueChanged<int> onDestinationSelected;
+
+  /// The IndexedStack (or any body) of tab pages, owned by the caller.
+  final Widget body;
+
+  final bool torEnabled;
+  final List<String> relays;
+  final VoidCallback onOpenRelaySettings;
+  final VoidCallback onCompose;
+  final VoidCallback onSupport;
+  final Widget? floatingActionButton;
+
+  @override
+  Widget build(BuildContext context) {
+    return Shortcuts(
+      shortcuts: <ShortcutActivator, Intent>{
+        // N = new note, Esc = close the topmost dialog/sheet. The actions
+        // guard against firing while a text field has focus.
+        const SingleActivator(LogicalKeyboardKey.keyN): const _NewNoteIntent(),
+        const SingleActivator(LogicalKeyboardKey.escape):
+            const _EscapeIntent(),
+      },
+      child: Actions(
+        actions: <Type, Action<Intent>>{
+          _NewNoteIntent: CallbackAction<_NewNoteIntent>(
+            onInvoke: (_) {
+              if (!_focusIsInEditableText(context)) onCompose();
+              return null;
+            },
+          ),
+          _EscapeIntent: CallbackAction<_EscapeIntent>(
+            onInvoke: (_) {
+              Navigator.of(context, rootNavigator: true).maybePop();
+              return null;
+            },
+          ),
+        },
+        child: Focus(
+          autofocus: true,
+          child: Builder(
+            builder: (context) {
+              final width = MediaQuery.sizeOf(context).width;
+              final scaffold = width < compactBreakpoint
+                  ? _compact(context)
+                  : width < expandedBreakpoint
+                      ? _medium(context)
+                      : _expanded(context);
+              return Scrollbar(child: scaffold);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _compact(BuildContext context) {
+    return Scaffold(
+      appBar: _appBar(context),
+      body: SafeArea(child: body),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: currentIndex,
+        onDestinationSelected: onDestinationSelected,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        destinations: [
+          for (var i = 0; i < labels.length; i++)
+            NavigationDestination(
+              icon: NavBadge(
+                count: unreadCounts[i],
+                child: Icon(icons[i]),
+              ),
+              label: i == 2 ? 'Alerts' : labels[i],
+            ),
+        ],
+      ),
+      floatingActionButton: currentIndex == 0 ? floatingActionButton : null,
+    );
+  }
+
+  Widget _medium(BuildContext context) {
+    return Scaffold(
+      appBar: _appBar(context),
+      body: SafeArea(
+        child: Row(
+          children: [
+            _rail(context),
+            const VerticalDivider(width: 1),
+            Expanded(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: feedMaxWidth),
+                  child: body,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _expanded(BuildContext context) {
+    return Scaffold(
+      appBar: _appBar(context),
+      body: SafeArea(
+        child: Row(
+          children: [
+            _rail(context),
+            const VerticalDivider(width: 1),
+            Expanded(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: feedMaxWidth),
+                  child: body,
+                ),
+              ),
+            ),
+            const VerticalDivider(width: 1),
+            _StatusPane(
+              torEnabled: torEnabled,
+              relays: relays,
+              onOpenRelaySettings: onOpenRelaySettings,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _rail(BuildContext context) {
+    return NavigationRail(
+      selectedIndex: currentIndex,
+      labelType: NavigationRailLabelType.all,
+      onDestinationSelected: onDestinationSelected,
+      leading: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: FloatingActionButton.small(
+          heroTag: 'rail-compose',
+          tooltip: 'Create note (N)',
+          onPressed: onCompose,
+          child: const Icon(Icons.add),
+        ),
+      ),
+      destinations: [
+        for (var i = 0; i < labels.length; i++)
+          NavigationRailDestination(
+            icon: NavBadge(
+              count: unreadCounts[i],
+              child: Icon(icons[i]),
+            ),
+            label: Text(i == 2 ? 'Alerts' : labels[i]),
+          ),
+      ],
+    );
+  }
+
+  PreferredSizeWidget _appBar(BuildContext context) {
+    final tokens = context.tokens;
+    return AppBar(
+      title: Row(
+        children: [
+          SvgPicture.asset(
+            'assets/logo/molstr_icon.svg',
+            width: 32,
+            height: 32,
+            semanticsLabel: 'MolStr logo',
+          ),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              'MolStr · ${labels[currentIndex]}',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: PrivacyStatusPill(
+            torEnabled: torEnabled,
+            relays: relays,
+            onOpenRelaySettings: onOpenRelaySettings,
+            onOpenTorSettings: onOpenRelaySettings,
+          ),
+        ),
+        IconButton(
+          tooltip: 'Support MolStr',
+          onPressed: onSupport,
+          icon: const Icon(Icons.favorite_outline),
+        ),
+        const SizedBox(width: 4),
+      ],
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(1),
+        child: Divider(height: 1, color: tokens.borderSubtle),
+      ),
+    );
+  }
+}
+
+/// Contextual utility pane for expanded (>= 840dp) layouts: Tor routing state
+/// and the active relay set, mirroring what the privacy pill reports.
+class _StatusPane extends StatelessWidget {
+  const _StatusPane({
+    required this.torEnabled,
+    required this.relays,
+    required this.onOpenRelaySettings,
+  });
+
+  final bool torEnabled;
+  final List<String> relays;
+  final VoidCallback onOpenRelaySettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final textTheme = Theme.of(context).textTheme;
+
+    return SizedBox(
+      width: statusPaneWidth,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Text('Status', style: textTheme.titleMedium),
+            ),
+            const SizedBox(height: 12),
+            Card(
+              child: ListTile(
+                leading: Icon(
+                  torEnabled ? Icons.shield : Icons.shield_outlined,
+                  color: torEnabled ? tokens.statusSecure : tokens.textMuted,
+                ),
+                title: Text(torEnabled ? 'Tor active' : 'Tor off'),
+                subtitle: Text(
+                  torEnabled
+                      ? 'Traffic goes through your SOCKS5 proxy.'
+                      : 'Relays can see your IP address.',
+                  style: textTheme.bodySmall
+                      ?.copyWith(color: tokens.textMuted),
+                ),
+              ),
+            ),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.dns_outlined),
+                title: Text('${relays.length} relay'
+                    '${relays.length == 1 ? '' : 's'} configured'),
+                subtitle: Text(
+                  'Feeds and publishes use only these relays.',
+                  style:
+                      textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                ),
+              ),
+            ),
+            if (relays.isNotEmpty)
+              Expanded(
+                child: Card(
+                  child: ListView(
+                    padding: const EdgeInsets.all(8),
+                    children: [
+                      for (final relay in relays)
+                        ListTile(
+                          dense: true,
+                          leading: Icon(
+                            Icons.circle,
+                            size: 8,
+                            color: tokens.textMuted,
+                          ),
+                          title: Text(
+                            relay,
+                            style: tokens.mono.copyWith(
+                              fontSize: 11.5,
+                              color: textTheme.bodyMedium?.color,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: onOpenRelaySettings,
+                icon: const Icon(Icons.tune, size: 16),
+                label: const Text('Relay settings'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _NewNoteIntent extends Intent {
+  const _NewNoteIntent();
+}
+
+class _EscapeIntent extends Intent {
+  const _EscapeIntent();
+}
+
+/// True when the current keyboard focus is inside a text field, so plain
+/// letter shortcuts must not steal typing.
+bool _focusIsInEditableText(BuildContext context) {
+  final focusContext = FocusManager.instance.primaryFocus?.context;
+  if (focusContext == null) return false;
+  return focusContext.findAncestorStateOfType<EditableTextState>() != null;
+}
