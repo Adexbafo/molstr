@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import 'identity_service.dart';
+import 'safe_json.dart';
 
 class BlossomUpload {
   static Future<String> upload({
@@ -69,7 +70,7 @@ class BlossomUpload {
       throw Exception('Server returned ${res.statusCode}: $preview');
     }
 
-    final data = jsonDecode(res.body);
+    final data = safeJsonDecode(res.body);
     final url = data is Map ? data['url'] : null;
 
     if (url is String) {

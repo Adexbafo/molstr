@@ -1,8 +1,8 @@
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
 import 'nostr_event.dart';
+import 'safe_json.dart';
 
 class GameListing {
   const GameListing({
@@ -52,7 +52,7 @@ class GameListing {
 
     Map<String, dynamic>? meta;
     try {
-      final decoded = jsonDecode(event.content);
+      final decoded = safeJsonDecode(event.content);
       if (decoded is Map<String, dynamic>) meta = decoded;
     } catch (_) {}
 

@@ -2,11 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bip340/bip340.dart' as bip340;
-import 'package:flutter/foundation.dart';
 
 import '../nostr/nostr_event.dart';
 import '../nostr/relay_service.dart';
 import 'nwc_cipher.dart';
+import '../log.dart';
+import '../nostr/safe_json.dart';
 
 const int kNwcRequestKind = 23194;
 const int kNwcResponseKind = 23195;
@@ -142,7 +143,7 @@ Future<NwcResponse?> parseNwcResponse({
     );
     if (plaintext == null) return null;
 
-    final decoded = jsonDecode(plaintext);
+    final decoded = safeJsonDecode(plaintext);
     if (decoded is! Map<String, dynamic>) return null;
     final resultType = decoded['result_type'];
     if (resultType is! String) return null;
@@ -163,7 +164,7 @@ Future<NwcResponse?> parseNwcResponse({
       errorMessage: errorMessage,
     );
   } catch (e) {
-    debugPrint('MolStr: could not parse NWC response: $e');
+    debugLog('MolStr: could not parse NWC response: $e');
     return null;
   }
 }

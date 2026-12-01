@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'identity_service.dart';
 import 'nostr_event.dart';
 import 'relay_service.dart';
+import 'safe_json.dart';
 
 /// NIP-51 pinned notes. Public; shown on the owner's profile.
 const int kPinListKind = 10001;
@@ -99,7 +100,7 @@ Future<List<List<String>>?> decryptPrivateTags(
 
 List<List<String>>? parsePrivateTags(String plain) {
   try {
-    final decoded = jsonDecode(plain);
+    final decoded = safeJsonDecode(plain);
     if (decoded is! List) return null;
     final tags = <List<String>>[];
     for (final tag in decoded) {

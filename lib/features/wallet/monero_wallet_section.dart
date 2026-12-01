@@ -8,6 +8,7 @@ import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../core/payments/monero.dart';
+import '../../core/nostr/safe_json.dart';
 
 class MoneroWalletSection extends StatefulWidget {
   const MoneroWalletSection({
@@ -132,7 +133,7 @@ class _MoneroWalletSectionState extends State<MoneroWalletSection> {
     );
     if (query.reachedRelay && query.events.isNotEmpty) {
       try {
-        final decoded = jsonDecode(query.events.first.content);
+        final decoded = safeJsonDecode(query.events.first.content);
         if (decoded is Map<String, dynamic>) {
           decoded['monero_address'] = newAddress;
           content = jsonEncode(decoded);

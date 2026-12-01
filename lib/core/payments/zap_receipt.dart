@@ -1,6 +1,6 @@
-import 'dart:convert';
 
 import '../nostr/nostr_event.dart';
+import '../nostr/safe_json.dart';
 
 class ZapReceipt {
   const ZapReceipt({
@@ -43,7 +43,7 @@ ZapReceipt? validateZapReceipt(NostrEvent receipt) {
 
   final Map<String, dynamic> requestJson;
   try {
-    final decoded = jsonDecode(description);
+    final decoded = safeJsonDecode(description);
     if (decoded is! Map<String, dynamic>) return null;
     requestJson = decoded;
   } catch (_) {

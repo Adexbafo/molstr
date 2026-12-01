@@ -132,6 +132,7 @@ class _RemoteImageState extends State<_RemoteImage> {
           width: double.infinity,
           height: 260,
           fit: BoxFit.cover,
+          cacheWidth: 1440,
           errorBuilder: (_, __, ___) => SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(

@@ -1,6 +1,6 @@
-import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import '../nostr/safe_json.dart';
 
 class LightningAddress {
   const LightningAddress({required this.name, required this.domain});
@@ -113,7 +113,7 @@ Future<LnurlPayParams> fetchLnurlPayParams(LightningAddress address) async {
     throw Exception('Lightning address lookup failed (${res.statusCode}).');
   }
   try {
-    final data = jsonDecode(res.body);
+    final data = safeJsonDecode(res.body);
     if (data is! Map<String, dynamic>) {
       throw const FormatException('Invalid LNURL response.');
     }

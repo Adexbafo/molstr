@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import '../nostr/nostr_event.dart';
 import 'lnurl.dart';
+import '../nostr/safe_json.dart';
 
 List<List<String>> buildZapRequestTags({
   required String recipientPubkeyHex,
@@ -56,7 +57,7 @@ Future<String> fetchZapInvoice({
     throw Exception('Invoice request failed (${res.statusCode}).');
   }
   try {
-    final data = jsonDecode(res.body);
+    final data = safeJsonDecode(res.body);
     final pr = data is Map ? data['pr'] : null;
     if (pr is! String || pr.isEmpty) {
       throw const FormatException('LNURL server did not return an invoice.');

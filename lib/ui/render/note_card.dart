@@ -205,6 +205,20 @@ class NoteCard extends StatelessWidget {
     }
   }
 
+  Widget _quoteButton() {
+    return OutlinedButton.icon(
+      onPressed: () {
+        final noteId = Nip19.encodeKey('note', event.quotedEventId!);
+        launchUrl(
+          Uri.parse('https://njump.me/$noteId'),
+          mode: LaunchMode.externalApplication,
+        );
+      },
+      icon: const Icon(Icons.format_quote, size: 16),
+      label: const Text('Quoted note · Open on njump.me'),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
@@ -281,21 +295,29 @@ class NoteCard extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 10),
-                NoteText(content: event.content, loadImages: loadImages),
-                if (event.quotedEventId != null) ...[
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      final noteId =
-                          Nip19.encodeKey('note', event.quotedEventId!);
-                      launchUrl(
-                        Uri.parse('https://njump.me/$noteId'),
-                        mode: LaunchMode.externalApplication,
-                      );
-                    },
-                    icon: const Icon(Icons.format_quote, size: 16),
-                    label: const Text('Quoted note · Open on njump.me'),
-                  ),
+                if (event.contentWarning != null)
+                  _ContentWarningGate(
+                    reason: event.contentWarning!,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        NoteText(
+                          content: event.content,
+                          loadImages: loadImages,
+                        ),
+                        if (event.quotedEventId != null) ...[
+                          const SizedBox(height: 8),
+                          _quoteButton(),
+                        ],
+                      ],
+                    ),
+                  )
+                else ...[
+                  NoteText(content: event.content, loadImages: loadImages),
+                  if (event.quotedEventId != null) ...[
+                    const SizedBox(height: 8),
+                    _quoteButton(),
+                  ],
                 ],
                 const SizedBox(height: 10),
                 Row(
@@ -352,6 +374,71 @@ class NoteCard extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// NIP-36 (Group E4): hides warned content behind an explicit Show tap.
+/// Reader safety, not censorship — the note itself is verified and present.
+class _ContentWarningGate extends StatefulWidget {
+  const _ContentWarningGate({required this.reason, required this.child});
+
+  final String reason;
+  final Widget child;
+
+  @override
+  State<_ContentWarningGate> createState() => _ContentWarningGateState();
+}
+
+class _ContentWarningGateState extends State<_ContentWarningGate> {
+  bool _revealed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final textTheme = Theme.of(context).textTheme;
+
+    if (_revealed) {
+      return widget.child;
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: tokens.borderSubtle),
+        color: tokens.surfaceCard,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.warning_amber_rounded,
+                size: 18,
+                color: tokens.statusWarning,
+              ),
+              const SizedBox(width: 8),
+              Text('Content warning', style: textTheme.titleSmall),
+            ],
+          ),
+          if (widget.reason.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              widget.reason,
+              style: textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+            ),
+          ],
+          const SizedBox(height: 12),
+          FilledButton.tonalIcon(
+            onPressed: () => setState(() => _revealed = true),
+            icon: const Icon(Icons.visibility_outlined, size: 16),
+            label: const Text('Show'),
+          ),
+        ],
       ),
     );
   }

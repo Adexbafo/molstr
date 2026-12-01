@@ -9,6 +9,9 @@ import '../network/tor_proxy_service.dart';
 import 'nostr_event.dart';
 import 'note_engagement.dart';
 import 'poll_results.dart';
+import 'ingress_limits.dart';
+import '../log.dart';
+import 'safe_json.dart';
 
 class FeedResult {
   const FeedResult({
@@ -127,8 +130,9 @@ class RelayService {
         subscription = channel.stream.listen(
           (raw) {
             if (raw is! String || done.isCompleted) return;
+            if (!IngressLimits.acceptMessage(raw)) return;
             try {
-              final message = jsonDecode(raw);
+              final message = safeJsonDecode(raw);
               if (message is List &&
                   message.length >= 3 &&
                   message[0] == 'OK' &&
@@ -157,10 +161,10 @@ class RelayService {
 
         results[relayUrl] =
             await done.future.timeout(timeout, onTimeout: () => 'timeout');
-        debugPrint('MolStr: publish -> $relayUrl: ${results[relayUrl]}');
+        debugLog('MolStr: publish -> $relayUrl: ${results[relayUrl]}');
       } catch (error) {
         results[relayUrl] = 'failed';
-        debugPrint('MolStr: publish failed on $relayUrl: $error');
+        debugLog('MolStr: publish failed on $relayUrl: $error');
       } finally {
         unawaited(subscription?.cancel());
         final sink = channel?.sink;
@@ -242,10 +246,10 @@ class RelayService {
 
           connectedRelays.add(relayUrl);
           rawNotes.addAll(events.map((e) => _RawEvent(e, relayUrl)));
-          debugPrint('MolStr: $relayUrl returned ${events.length} notes');
+          debugLog('MolStr: $relayUrl returned ${events.length} notes');
         } catch (error) {
           failedRelays.add(relayUrl);
-          debugPrint('MolStr: $relayUrl failed: $error');
+          debugLog('MolStr: $relayUrl failed: $error');
         }
       }),
     );
@@ -284,7 +288,7 @@ class RelayService {
     final articles = articlesByKey.values.toList()
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
-    debugPrint(
+    debugLog(
       'MolStr: ${notes.length} notes, ${polls.length} polls, '
       '${articles.length} articles from ${rawNotes.length} raw',
     );
@@ -333,7 +337,7 @@ class RelayService {
         ).timeout(const Duration(seconds: 8));
         raw.addAll(events.map((e) => _RawEvent(e, relayUrl)));
       } catch (error) {
-        debugPrint('MolStr: profile query on $relayUrl failed: $error');
+        debugLog('MolStr: profile query on $relayUrl failed: $error');
       }
     }));
 
@@ -347,7 +351,7 @@ class RelayService {
       }
     }
 
-    debugPrint(
+    debugLog(
       'MolStr: ${profiles.length} verified profiles from '
       '${raw.length} raw for ${authors.length} authors',
     );
@@ -375,7 +379,7 @@ class RelayService {
         raw.addAll(events.map((e) => _RawEvent(e, relayUrl)));
       } catch (error) {
         failed.add(relayUrl);
-        debugPrint('MolStr: thread query on $relayUrl failed: $error');
+        debugLog('MolStr: thread query on $relayUrl failed: $error');
       }
     }));
 
@@ -396,7 +400,7 @@ class RelayService {
       replies.map((e) => e.pubkey).toSet().take(50).toList(),
     );
 
-    debugPrint('MolStr: thread $eventId has ${replies.length} replies');
+    debugLog('MolStr: thread $eventId has ${replies.length} replies');
 
     return FeedResult(
       notes: replies,
@@ -439,7 +443,7 @@ class RelayService {
         raw.addAll(events.map((event) => _RawEvent(event, relayUrl)));
         respondingRelays++;
       } catch (error) {
-        debugPrint(
+        debugLog(
           'MolStr: interaction query on $relayUrl failed: $error',
         );
       }
@@ -453,7 +457,7 @@ class RelayService {
       verifiedEvents: verified.map((item) => item.event),
     );
 
-    debugPrint(
+    debugLog(
       'MolStr: counted ${verified.length} verified interaction deliveries '
       'for ${ids.length} notes',
     );
@@ -493,7 +497,7 @@ class RelayService {
         raw.addAll(events.map((event) => _RawEvent(event, relayUrl)));
       } catch (error) {
         failed.add(relayUrl);
-        debugPrint('MolStr: interactions query on $relayUrl failed: $error');
+        debugLog('MolStr: interactions query on $relayUrl failed: $error');
       }
     }));
 
@@ -520,7 +524,7 @@ class RelayService {
       failedRelays: failed,
     );
 
-    debugPrint(
+    debugLog(
       'MolStr: note $eventId interactions -> '
       '${result.replies.length} replies, ${result.likes.length} likes, '
       '${result.reposts.length} reposts, ${result.quotes.length} quotes',
@@ -546,7 +550,7 @@ class RelayService {
         raw.addAll(events.map((event) => _RawEvent(event, relayUrl)));
         responding++;
       } catch (error) {
-        debugPrint('MolStr: query on $relayUrl failed: $error');
+        debugLog('MolStr: query on $relayUrl failed: $error');
       }
     }));
 
@@ -577,7 +581,7 @@ class RelayService {
         ).timeout(const Duration(seconds: 8));
         raw.addAll(events.map((e) => _RawEvent(e, relayUrl)));
       } catch (error) {
-        debugPrint('MolStr: query on $relayUrl failed: $error');
+        debugLog('MolStr: query on $relayUrl failed: $error');
       }
     }));
     final verified = await compute(_verifyRawEvents, raw);
@@ -633,6 +637,14 @@ class RelayService {
         TorProxyService.connectInstalledWebSocket(Uri.parse(relayUrl));
     final events = <Map<String, dynamic>>[];
     final subId = 'molstr${DateTime.now().microsecondsSinceEpoch}';
+    // Group E3: never ask a relay for more than maxQueryLimit events.
+    final clampedFilters = [
+      for (final filter in filters)
+        filter.containsKey('limit')
+            ? (filter..['limit'] =
+                IngressLimits.clampLimit(filter['limit']))
+            : filter,
+    ];
     final done = Completer<void>();
     StreamSubscription<dynamic>? subscription;
 
@@ -646,14 +658,17 @@ class RelayService {
       subscription = channel.stream.listen(
         (raw) {
           if (raw is! String) return;
+          // Group E3: drop oversized frames before any parsing.
+          if (!IngressLimits.acceptMessage(raw)) return;
           try {
-            final message = jsonDecode(raw);
+            final message = safeJsonDecode(raw);
             if (message is! List || message.length < 2) return;
             final type = message[0];
 
             if (type == 'EVENT' && message.length >= 3 && message[1] == subId) {
               final rawEvent = message[2];
-              if (rawEvent is Map<String, dynamic>) {
+              if (rawEvent is Map<String, dynamic> &&
+                  IngressLimits.acceptEvent(rawEvent)) {
                 events.add(rawEvent);
               }
             } else if ((type == 'EOSE' || type == 'CLOSED') &&
@@ -668,7 +683,7 @@ class RelayService {
         onDone: finish,
       );
 
-      channel.sink.add(jsonEncode(['REQ', subId, ...filters]));
+      channel.sink.add(jsonEncode(['REQ', subId, ...clampedFilters]));
 
       await done.future.timeout(timeout, onTimeout: () {});
 

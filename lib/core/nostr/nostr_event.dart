@@ -5,6 +5,7 @@ import 'package:bip340/bip340.dart' as bip340;
 import 'package:crypto/crypto.dart';
 
 import 'nip19.dart';
+import 'safe_json.dart';
 
 class NostrEvent {
   const NostrEvent({
@@ -46,6 +47,18 @@ class NostrEvent {
   String? get quotedEventId {
     for (final tag in tags) {
       if (tag.length >= 2 && tag[0] == 'q') return tag[1];
+    }
+    return null;
+  }
+
+  /// NIP-36 content warning (Group E4). The value of the first
+  /// `content-warning` tag, or null when the note carries none. An empty
+  /// string means the tag exists without a reason.
+  String? get contentWarning {
+    for (final tag in tags) {
+      if (tag.isNotEmpty && tag[0] == 'content-warning') {
+        return tag.length >= 2 ? tag[1] : '';
+      }
     }
     return null;
   }
@@ -228,7 +241,7 @@ class ProfileMetadata {
   static ProfileMetadata? fromKind0(NostrEvent event) {
     if (event.kind != 0) return null;
     try {
-      final decoded = jsonDecode(event.content);
+      final decoded = safeJsonDecode(event.content);
       if (decoded is! Map<String, dynamic>) return null;
 
       String? readField(String key) {

@@ -54,6 +54,7 @@ class MolStrAvatar extends StatelessWidget {
     if (loadImages && picture != null && picture!.startsWith('https://')) {
       return ClipOval(
         child: Image.network(
+          cacheWidth: 256,
           picture!,
           width: size,
           height: size,

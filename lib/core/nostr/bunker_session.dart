@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:ndk/ndk.dart';
 
 import 'nostr_event.dart';
+import 'safe_json.dart';
 
 abstract interface class BunkerSession {
   String get pubkey;
@@ -70,7 +71,7 @@ class NdkBunkerSession implements BunkerSession {
             )
             .timeout(const Duration(seconds: 90));
       } else {
-        final decoded = jsonDecode(sessionState);
+        final decoded = safeJsonDecode(sessionState);
         if (decoded is! Map<String, dynamic>) {
           throw const FormatException('Invalid stored bunker session.');
         }

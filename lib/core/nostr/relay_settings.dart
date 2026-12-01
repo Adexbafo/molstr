@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'safe_json.dart';
 
 String normalizeRelayUrl(String input) {
   final value = input.trim();
@@ -68,7 +69,7 @@ class RelaySettingsStore {
     if (raw == null) return [];
 
     return [
-      for (final row in jsonDecode(raw) as List<dynamic>)
+      for (final row in safeJsonDecode(raw) as List<dynamic>)
         RelayConfig.fromJson(row as Map<String, dynamic>),
     ];
   }

@@ -11,11 +11,12 @@
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:flutter/foundation.dart';
 import 'package:ndk/shared/nips/nip44/nip44.dart' as nip44;
 
 import 'nip19.dart';
 import 'nostr_event.dart';
+import '../log.dart';
+import 'safe_json.dart';
 
 /// NIP-17 chat message. It travels unsigned inside a seal.
 const int kChatMessageKind = 14;
@@ -364,7 +365,7 @@ Future<PrivateMessage?> _unwrapPrivateMessage({
     final sealJson = await decryptor(giftWrap.content, giftWrap.pubkey);
     if (sealJson == null) return null;
     final seal = NostrEvent.fromJsonVerified(
-      jsonDecode(sealJson) as Map<String, dynamic>,
+      safeJsonDecode(sealJson) as Map<String, dynamic>,
     );
     if (seal == null || seal.kind != kSealKind || seal.tags.isNotEmpty) {
       return null;
@@ -373,7 +374,7 @@ Future<PrivateMessage?> _unwrapPrivateMessage({
     // Inner layer: real author to me.
     final rumorText = await decryptor(seal.content, seal.pubkey);
     if (rumorText == null) return null;
-    final rumor = jsonDecode(rumorText);
+    final rumor = safeJsonDecode(rumorText);
     if (rumor is! Map<String, dynamic>) return null;
 
     final rumorId = rumor['id'];
@@ -419,7 +420,7 @@ Future<PrivateMessage?> _unwrapPrivateMessage({
       giftWrapId: giftWrap.id,
     );
   } catch (error) {
-    debugPrint('MolStr: could not open private message ${giftWrap.id}: $error');
+    debugLog('MolStr: could not open private message ${giftWrap.id}: $error');
     return null;
   }
 }

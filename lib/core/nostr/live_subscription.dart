@@ -6,6 +6,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../network/tor_proxy_service.dart';
 import 'nostr_event.dart';
+import 'safe_json.dart';
 
 /// Delay before reconnecting after [attempt] failures: 2s, 4s, 8s ... max 60s.
 Duration reconnectDelay(int attempt) {
@@ -95,7 +96,7 @@ class LiveSubscription {
   void _handle(String relay, dynamic raw) {
     if (raw is! String || !_running) return;
     try {
-      final message = jsonDecode(raw);
+      final message = safeJsonDecode(raw);
       if (message is! List || message.length < 2) return;
       if (message[1] != _subId) return;
 
