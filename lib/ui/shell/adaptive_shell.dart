@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../core/nostr/relay_health.dart';
 import '../theme/app_design_tokens.dart';
 import '../widgets/nav_badge.dart';
 import '../widgets/privacy_status_pill.dart';
@@ -246,9 +247,11 @@ class AdaptiveShell extends StatelessWidget {
   }
 }
 
-/// Contextual utility pane for expanded (>= 840dp) layouts: Tor routing state
-/// and the active relay set, mirroring what the privacy pill reports.
-class _StatusPane extends StatelessWidget {
+/// Contextual utility pane for expanded (>= 840dp) layouts: Tor routing
+/// state, the relay set, and on-demand relay health measurements
+/// (Milestone 3: relay health checks). Probing only happens when the user
+/// taps refresh — never in the background.
+class _StatusPane extends StatefulWidget {
   const _StatusPane({
     required this.torEnabled,
     required this.relays,
@@ -260,9 +263,38 @@ class _StatusPane extends StatelessWidget {
   final VoidCallback onOpenRelaySettings;
 
   @override
+  State<_StatusPane> createState() => _StatusPaneState();
+}
+
+class _StatusPaneState extends State<_StatusPane> {
+  final _healthService = RelayHealthService();
+  List<RelayHealth>? _health;
+  bool _measuring = false;
+
+  @override
+  void didUpdateWidget(covariant _StatusPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.relays != widget.relays) {
+      _health = null;
+    }
+  }
+
+  Future<void> _measure() async {
+    if (_measuring || widget.relays.isEmpty) return;
+    setState(() => _measuring = true);
+    final results = await _healthService.measureAll(widget.relays);
+    if (!mounted) return;
+    setState(() {
+      _health = results;
+      _measuring = false;
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final textTheme = Theme.of(context).textTheme;
+    final health = _health;
 
     return SizedBox(
       width: statusPaneWidth,
@@ -273,18 +305,36 @@ class _StatusPane extends StatelessWidget {
           children: [
             Padding(
               padding: const EdgeInsets.only(left: 4),
-              child: Text('Status', style: textTheme.titleMedium),
+              child: Row(
+                children: [
+                  Expanded(child: Text('Status', style: textTheme.titleMedium)),
+                  IconButton(
+                    tooltip: 'Ping relays',
+                    onPressed: _measuring ? null : _measure,
+                    icon: _measuring
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child:
+                                CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.speed, size: 18),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 12),
             Card(
               child: ListTile(
                 leading: Icon(
-                  torEnabled ? Icons.shield : Icons.shield_outlined,
-                  color: torEnabled ? tokens.statusSecure : tokens.textMuted,
+                  widget.torEnabled ? Icons.shield : Icons.shield_outlined,
+                  color: widget.torEnabled
+                      ? tokens.statusSecure
+                      : tokens.textMuted,
                 ),
-                title: Text(torEnabled ? 'Tor active' : 'Tor off'),
+                title: Text(widget.torEnabled ? 'Tor active' : 'Tor off'),
                 subtitle: Text(
-                  torEnabled
+                  widget.torEnabled
                       ? 'Traffic goes through your SOCKS5 proxy.'
                       : 'Relays can see your IP address.',
                   style: textTheme.bodySmall
@@ -295,38 +345,28 @@ class _StatusPane extends StatelessWidget {
             Card(
               child: ListTile(
                 leading: const Icon(Icons.dns_outlined),
-                title: Text('${relays.length} relay'
-                    '${relays.length == 1 ? '' : 's'} configured'),
+                title: Text(
+                  '${widget.relays.length} relay'
+                  '${widget.relays.length == 1 ? '' : 's'} configured',
+                ),
                 subtitle: Text(
-                  'Feeds and publishes use only these relays.',
-                  style:
-                      textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                  health == null
+                      ? 'Tap the speed icon to measure reachability.'
+                      : '${health.where((r) => r.ok).length} of '
+                          '${health.length} reachable',
+                  style: textTheme.bodySmall
+                      ?.copyWith(color: tokens.textMuted),
                 ),
               ),
             ),
-            if (relays.isNotEmpty)
+            if (widget.relays.isNotEmpty)
               Expanded(
                 child: Card(
                   child: ListView(
                     padding: const EdgeInsets.all(8),
                     children: [
-                      for (final relay in relays)
-                        ListTile(
-                          dense: true,
-                          leading: Icon(
-                            Icons.circle,
-                            size: 8,
-                            color: tokens.textMuted,
-                          ),
-                          title: Text(
-                            relay,
-                            style: tokens.mono.copyWith(
-                              fontSize: 11.5,
-                              color: textTheme.bodyMedium?.color,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
+                      for (final relay in widget.relays)
+                        _buildRelayRow(context, relay, health),
                     ],
                   ),
                 ),
@@ -335,7 +375,7 @@ class _StatusPane extends StatelessWidget {
             Align(
               alignment: Alignment.centerLeft,
               child: TextButton.icon(
-                onPressed: onOpenRelaySettings,
+                onPressed: widget.onOpenRelaySettings,
                 icon: const Icon(Icons.tune, size: 16),
                 label: const Text('Relay settings'),
               ),
@@ -343,6 +383,58 @@ class _StatusPane extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildRelayRow(
+    BuildContext context,
+    String relay,
+    List<RelayHealth>? health,
+  ) {
+    final tokens = context.tokens;
+    final textTheme = Theme.of(context).textTheme;
+    final match = health
+        ?.where((r) => r.relay == relay)
+        .toList(growable: false);
+    final result = (match == null || match.isEmpty) ? null : match.first;
+
+    final dotColor = result == null
+        ? tokens.textMuted
+        : result.ok
+            ? tokens.statusSecure
+            : tokens.statusWarning;
+    final trailing = result == null
+        ? null
+        : result.ok
+            ? Text(
+                '${result.latencyMs} ms',
+                style: tokens.mono.copyWith(
+                  fontSize: 11.5,
+                  color: tokens.textMuted,
+                ),
+              )
+            : Text(
+                result.error ?? 'Failed',
+                style: textTheme.bodySmall
+                    ?.copyWith(color: tokens.statusWarning),
+              );
+
+    return ListTile(
+      dense: true,
+      leading: Icon(
+        Icons.circle,
+        size: 8,
+        color: dotColor,
+      ),
+      title: Text(
+        relay,
+        style: tokens.mono.copyWith(
+          fontSize: 11.5,
+          color: textTheme.bodyMedium?.color,
+        ),
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: trailing,
     );
   }
 }
