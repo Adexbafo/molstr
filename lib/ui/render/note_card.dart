@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -7,6 +9,7 @@ import '../../core/nostr/nip19.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/note_engagement.dart';
 import '../../features/profile/user_profile_page.dart';
+import '../theme/app_design_tokens.dart';
 import '../widgets/molstr_avatar.dart';
 import '../widgets/nip05_badge.dart';
 import 'note_actions.dart';
@@ -89,129 +92,264 @@ class NoteCard extends StatelessWidget {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(label)));
   }
 
+  /// Desktop ergonomics: right-click (or long-press where nothing is
+  /// selectable) opens a context menu with privacy-safe copy actions.
+  Future<void> _showContextMenu(
+    BuildContext context,
+    Offset position,
+  ) async {
+    final npub = event.authorNpub;
+    final noteId = Nip19.encodeKey('note', event.id);
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+
+    final selected = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        position.dx,
+        position.dy,
+        overlay?.size.width ?? position.dx,
+        overlay?.size.height ?? position.dy,
+      ),
+      items: [
+        const PopupMenuItem(
+          value: 'noteId',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.tag, size: 18),
+            title: Text('Copy note ID (note1…)'),
+          ),
+        ),
+        const PopupMenuItem(
+          value: 'npub',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.fingerprint, size: 18),
+            title: Text('Copy author npub'),
+          ),
+        ),
+        const PopupMenuItem(
+          value: 'json',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.data_object, size: 18),
+            title: Text('View raw JSON'),
+          ),
+        ),
+        const PopupMenuItem(
+          value: 'njump',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.open_in_new, size: 18),
+            title: Text('Open on njump.me'),
+          ),
+        ),
+      ],
+    );
+    if (selected == null || !context.mounted) return;
+
+    switch (selected) {
+      case 'noteId':
+        await _copy(context, noteId, 'Note ID copied.');
+      case 'npub':
+        await _copy(context, npub, 'Author npub copied.');
+      case 'json':
+        await showDialog<void>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Raw event JSON'),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: 560,
+                maxHeight: 420,
+              ),
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  const JsonEncoder.withIndent('  ').convert(event.toJson()),
+                  style: context.tokens.mono.copyWith(
+                    fontSize: 12,
+                    color: Theme.of(dialogContext).colorScheme.onSurface,
+                  ),
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Close'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  Clipboard.setData(
+                    ClipboardData(
+                      text: const JsonEncoder.withIndent('  ')
+                          .convert(event.toJson()),
+                    ),
+                  );
+                  Navigator.of(dialogContext).pop();
+                },
+                child: const Text('Copy JSON'),
+              ),
+            ],
+          ),
+        );
+      case 'njump':
+        launchUrl(
+          Uri.parse('https://njump.me/$noteId'),
+          mode: LaunchMode.externalApplication,
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final tokens = context.tokens;
     final npub = event.authorNpub;
     final bestName = profile?.bestName ?? shortNpub(npub);
+    final difficulty = powDifficultyFromTags(event.tags);
 
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: inThread ? null : () => _openThread(context),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  InkWell(
-                    onTap: () => _openAuthor(context),
-                    borderRadius: BorderRadius.circular(100),
-                    child: MolStrAvatar(
-                      name: bestName,
-                      picture: profile?.picture,
-                      loadImages: loadImages,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: InkWell(
+    return GestureDetector(
+      onSecondaryTapUp: (details) =>
+          _showContextMenu(context, details.globalPosition),
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: inThread ? null : () => _openThread(context),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    InkWell(
                       onTap: () => _openAuthor(context),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            bestName,
-                            style: textTheme.titleSmall
-                                ?.copyWith(fontWeight: FontWeight.bold),
-                          ),
-                          if (bestName != shortNpub(npub))
-                            Text(shortNpub(npub), style: textTheme.bodySmall),
-                          if (profile?.nip05 != null)
-                            Nip05Badge(
-                              identifier: profile!.nip05!,
-                              pubkey: event.pubkey,
+                      borderRadius: BorderRadius.circular(100),
+                      child: MolStrAvatar(
+                        name: bestName,
+                        picture: profile?.picture,
+                        loadImages: loadImages,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: InkWell(
+                        onTap: () => _openAuthor(context),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              bestName,
+                              style: textTheme.titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.bold),
                             ),
-                        ],
+                            if (bestName != shortNpub(npub))
+                              Text(
+                                shortNpub(npub),
+                                style: tokens.mono.copyWith(
+                                  fontSize: 11.5,
+                                  color: tokens.textMuted,
+                                ),
+                              ),
+                            if (profile?.nip05 != null)
+                              Nip05Badge(
+                                identifier: profile!.nip05!,
+                                pubkey: event.pubkey,
+                              ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  Text(
-                    formatTimestamp(event.createdAt),
-                    style: textTheme.bodySmall,
-                  ),
-                  IconButton(
-                    tooltip: 'Copy author npub',
-                    onPressed: () =>
-                        _copy(context, npub, 'Author npub copied.'),
-                    icon: const Icon(Icons.copy, size: 16),
+                    Text(
+                      formatTimestamp(event.createdAt),
+                      style: textTheme.bodySmall
+                          ?.copyWith(color: tokens.textMuted),
+                    ),
+                    IconButton(
+                      tooltip: 'Copy author npub',
+                      onPressed: () =>
+                          _copy(context, npub, 'Author npub copied.'),
+                      icon: const Icon(Icons.copy, size: 16),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                NoteText(content: event.content, loadImages: loadImages),
+                if (event.quotedEventId != null) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      final noteId =
+                          Nip19.encodeKey('note', event.quotedEventId!);
+                      launchUrl(
+                        Uri.parse('https://njump.me/$noteId'),
+                        mode: LaunchMode.externalApplication,
+                      );
+                    },
+                    icon: const Icon(Icons.format_quote, size: 16),
+                    label: const Text('Quoted note · Open on njump.me'),
                   ),
                 ],
-              ),
-              const SizedBox(height: 10),
-              NoteText(content: event.content, loadImages: loadImages),
-              if (event.quotedEventId != null) ...[
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: () {
-                    final noteId =
-                        Nip19.encodeKey('note', event.quotedEventId!);
-                    launchUrl(
-                      Uri.parse('https://njump.me/$noteId'),
-                      mode: LaunchMode.externalApplication,
-                    );
-                  },
-                  icon: const Icon(Icons.format_quote, size: 16),
-                  label: const Text('Quoted note · Open on njump.me'),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.verified_user_outlined,
+                      size: 12,
+                      color: tokens.statusSecure,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      'signature verified',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: tokens.textMuted,
+                      ),
+                    ),
+                    if (provenance.isNotEmpty) ...[
+                      const SizedBox(width: 12),
+                      Text(
+                        provenance,
+                        style: textTheme.bodySmall
+                            ?.copyWith(color: tokens.textMuted),
+                      ),
+                    ],
+                    if (difficulty != null) ...[
+                      const SizedBox(width: 12),
+                      Tooltip(
+                        message: 'Proof of work: $difficulty bits (NIP-13)',
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.speed, size: 12),
+                            const SizedBox(width: 2),
+                            Text(
+                              '$difficulty',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
+                if (event.kind == 1)
+                  NoteActionBar(
+                    event: event,
+                    profile: profile,
+                    loadImages: loadImages,
+                    engagement: engagement,
+                    inThread: inThread,
+                  ),
               ],
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  const Icon(Icons.verified_user_outlined, size: 12),
-                  const SizedBox(width: 4),
-                  const Text(
-                    'signature verified',
-                    style: TextStyle(fontSize: 11),
-                  ),
-                  if (provenance.isNotEmpty) ...[
-                    const SizedBox(width: 12),
-                    Text(provenance, style: textTheme.bodySmall),
-                  ],
-                  if (powDifficultyFromTags(event.tags) != null) ...[
-                    const SizedBox(width: 12),
-                    Tooltip(
-                      message:
-                          'Proof of work: ${powDifficultyFromTags(event.tags)} '
-                          'bits (NIP-13)',
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.speed, size: 12),
-                          const SizedBox(width: 2),
-                          Text(
-                            '${powDifficultyFromTags(event.tags)}',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              if (event.kind == 1)
-                NoteActionBar(
-                  event: event,
-                  profile: profile,
-                  loadImages: loadImages,
-                  engagement: engagement,
-                  inThread: inThread,
-                ),
-            ],
+            ),
           ),
         ),
       ),

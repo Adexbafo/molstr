@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../theme/app_design_tokens.dart';
+
 class NoteText extends StatelessWidget {
   const NoteText({
     super.key,
@@ -78,19 +80,7 @@ class NoteText extends StatelessWidget {
             : Text.rich(TextSpan(style: base, children: spans)),
         if (images.isNotEmpty) const SizedBox(height: 8),
         for (final url in images) ...[
-          if (loadImages)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Image.network(
-                url,
-                width: double.infinity,
-                height: 260,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => _ImageHiddenTile(url: url),
-              ),
-            )
-          else
-            _ImageHiddenTile(url: url),
+          _RemoteImage(url: url, autoLoad: loadImages),
           const SizedBox(height: 8),
         ],
         if (videos.isNotEmpty) ...[
@@ -105,22 +95,106 @@ class NoteText extends StatelessWidget {
   }
 }
 
-class _ImageHiddenTile extends StatelessWidget {
-  const _ImageHiddenTile({required this.url});
+/// A remote note image. Loads automatically only when the global
+/// "load remote images" setting is on; otherwise it shows a privacy-safe
+/// placeholder with a per-image "tap to load" override, so the image host
+/// only sees your IP when you actually ask for that picture.
+class _RemoteImage extends StatefulWidget {
+  const _RemoteImage({required this.url, required this.autoLoad});
+
   final String url;
+  final bool autoLoad;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        width: double.infinity,
-        child: OutlinedButton.icon(
-          onPressed: () => launchUrl(
-            Uri.parse(url),
-            mode: LaunchMode.externalApplication,
+  State<_RemoteImage> createState() => _RemoteImageState();
+}
+
+class _RemoteImageState extends State<_RemoteImage> {
+  late bool _revealed = widget.autoLoad;
+
+  void _openExternally() {
+    launchUrl(
+      Uri.parse(widget.url),
+      mode: LaunchMode.externalApplication,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final host = Uri.tryParse(widget.url)?.host ?? '';
+
+    if (_revealed) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Image.network(
+          widget.url,
+          width: double.infinity,
+          height: 260,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _openExternally,
+              icon: const Icon(Icons.image_outlined),
+              label: const Text('Image could not load — open externally'),
+            ),
           ),
-          icon: const Icon(Icons.image_outlined),
-          label: const Text('Image hidden — open externally'),
         ),
       );
+    }
+
+    return SizedBox(
+      width: double.infinity,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => setState(() => _revealed = true),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: tokens.borderSubtle),
+            color: tokens.surfaceCard,
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.image_outlined,
+                size: 20,
+                color: tokens.textMuted,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Tap to load external media',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                    if (host.isNotEmpty)
+                      Text(
+                        'from $host · host sees your IP',
+                        style: tokens.mono.copyWith(
+                          fontSize: 11,
+                          color: tokens.textMuted,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Open externally instead',
+                onPressed: _openExternally,
+                icon: const Icon(Icons.open_in_new, size: 18),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _VideoTile extends StatelessWidget {

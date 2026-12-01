@@ -5,6 +5,7 @@ import '../../core/nostr/relay_service.dart';
 import '../../core/nostr/user_relays.dart';
 import '../../core/network/tor_proxy_service.dart';
 import 'package:flutter/material.dart';
+import '../../ui/theme/app_design_tokens.dart';
 import '../../ui/theme/app_theme.dart';
 import 'export_key_page.dart';
 import 'tor_proxy_settings_card.dart';
@@ -341,10 +342,11 @@ class _SettingsPageState extends State<SettingsPage> {
           runSpacing: 12,
           children: [
             for (final option in MolStrPreset.values)
-              ChoiceChip(
-                label: Text(option.label),
+              _PresetPreviewCard(
+                preset: option,
+                font: widget.font,
                 selected: widget.preset == option,
-                onSelected: (_) => _run(() => widget.onPresetChanged(option)),
+                onTap: () => _run(() => widget.onPresetChanged(option)),
               ),
             const Divider(height: 48),
             Text('Global relays', style: textTheme.headlineSmall),
@@ -437,8 +439,14 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'npub1example · 2 min ago',
-                  style: textTheme.bodySmall,
+                  'npub1example',
+                  style: context.tokens.mono
+                      .copyWith(color: context.tokens.textMuted),
+                ),
+                Text(
+                  '2 min ago · via relay.host',
+                  style: textTheme.bodySmall
+                      ?.copyWith(color: context.tokens.textMuted),
                 ),
               ],
             ),
@@ -569,6 +577,122 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         TorProxySettingsCard(service: widget.torProxyService),
       ],
+    );
+  }
+}
+
+/// Live preview card for a color theme preset: renders the real theme
+/// function with the currently selected font, so what you see is exactly
+/// what the app will look like after switching.
+class _PresetPreviewCard extends StatelessWidget {
+  const _PresetPreviewCard({
+    required this.preset,
+    required this.font,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final MolStrPreset preset;
+  final MolStrFont font;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final outerTokens = context.tokens;
+    return Theme(
+      data: MolStrTheme.forPreset(preset, font),
+      child: Builder(
+        builder: (previewContext) {
+          final tokens = previewContext.tokens;
+          final textTheme = Theme.of(previewContext).textTheme;
+          return InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: onTap,
+            child: Container(
+              width: 148,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: selected ? tokens.accentPrimary : outerTokens.borderSubtle,
+                  width: selected ? 2 : 1,
+                ),
+                color: tokens.surfaceBase,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: tokens.borderSubtle),
+                      color: tokens.surfaceCard,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Aa',
+                          style: textTheme.titleLarge,
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.shield_outlined,
+                              size: 12,
+                              color: tokens.statusSecure,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'npub1…',
+                              style: tokens.mono.copyWith(
+                                fontSize: 10,
+                                color: tokens.textMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Container(
+                          width: 44,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: tokens.accentPrimary,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      if (selected)
+                        Icon(
+                          Icons.check_circle,
+                          size: 14,
+                          color: tokens.accentPrimary,
+                        ),
+                      if (selected) const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          preset.label,
+                          style: textTheme.labelMedium,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 }
