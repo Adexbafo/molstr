@@ -31,3 +31,13 @@ MolStr is free and open source (MIT License). You can donate directly:
 ```bash
 flutter pub get
 flutter run -d linux
+flutter test
+```
+
+### Dependency audit (security hardening, Group E5)
+
+Direct dependencies are pinned with caret ranges in `pubspec.yaml` and
+resolved exactly in the committed `pubspec.lock`. See
+`docs/DEPENDENCIES.md` for the audited set, upgrade posture, and the
+dependency tree snapshot (`docs/dependency_tree.txt`). Re-run the audit
+with `flutter pub outdated` and `flutter pub deps --style=compact`.
