@@ -6,6 +6,10 @@ A lightweight, privacy-focused, decentralized Nostr client built with Flutter fo
 
 - **Decentralized & Censorship-Resistant:** User-controlled relays, zero middleman servers, no analytics/tracking.
 - **Privacy-First:** Minimal metadata leakage. No 3rd-party tracker SDKs.
+- **Tor SOCKS5 proxy:** Optional, disabled by default, for HTTP and WebSocket
+  traffic. Run Tor separately (Orbot on Android, system Tor elsewhere); iOS
+  support is deferred. If enabled and the proxy is unavailable, network
+  connections fail instead of falling back to a direct connection.
 - **Nostr Games Showcase:** Dedicated discovery hub for games built on Nostr (NIP-89 kind 31990) with direct developer zapping and tipping.
 - **Payments:** Bitcoin Lightning zapping via Nostr Wallet Connect (NWC / NIP-47) + Monero tipping.
 - **Multiple Signers:** Local keys, Android NIP-55 via Amber, and cross-platform

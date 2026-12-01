@@ -7,6 +7,7 @@ import 'core/nostr/identity_service.dart';
 import 'core/nostr/interactions.dart';
 import 'core/nostr/relay_service.dart';
 import 'core/nostr/unread_inbox.dart';
+import 'core/network/tor_proxy_service.dart';
 import 'features/composer/note_composer_page.dart';
 import 'features/donate/support_molstr.dart';
 import 'features/games/games_page.dart';
@@ -31,7 +32,15 @@ const _imagesKey = 'privacy.loadImages';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final preferences = await SharedPreferences.getInstance();
-  runApp(ProviderScope(child: MolStrApp(preferences: preferences)));
+  final torProxyService = TorProxyService(preferences: preferences)..install();
+  runApp(
+    ProviderScope(
+      child: MolStrApp(
+        preferences: preferences,
+        torProxyService: torProxyService,
+      ),
+    ),
+  );
 }
 
 T _readEnum<T extends Enum>(List<T> values, String? name, T fallback) {
@@ -44,9 +53,14 @@ T _readEnum<T extends Enum>(List<T> values, String? name, T fallback) {
 }
 
 class MolStrApp extends StatefulWidget {
-  const MolStrApp({super.key, required this.preferences});
+  const MolStrApp({
+    super.key,
+    required this.preferences,
+    required this.torProxyService,
+  });
 
   final SharedPreferences preferences;
+  final TorProxyService torProxyService;
 
   @override
   State<MolStrApp> createState() => _MolStrAppState();
@@ -139,6 +153,7 @@ class _MolStrAppState extends State<MolStrApp> {
           onRemoveRelay: _removeRelay,
           onResetRelays: _resetRelays,
           preferences: widget.preferences,
+          torProxyService: widget.torProxyService,
         ),
       );
 }
@@ -158,6 +173,7 @@ class MolStrShell extends StatefulWidget {
     required this.onRemoveRelay,
     required this.onResetRelays,
     required this.preferences,
+    required this.torProxyService,
   });
 
   final MolStrPreset preset;
@@ -172,6 +188,7 @@ class MolStrShell extends StatefulWidget {
   final Future<void> Function(String url) onRemoveRelay;
   final Future<void> Function() onResetRelays;
   final SharedPreferences preferences;
+  final TorProxyService torProxyService;
 
   @override
   State<MolStrShell> createState() => _MolStrShellState();
@@ -541,6 +558,7 @@ class _MolStrShellState extends State<MolStrShell> {
           onOpenDmRelays: _openDmRelays,
           identityService: _identityService,
           relayService: widget.relayService,
+          torProxyService: widget.torProxyService,
           preferences: widget.preferences,
           selectedRelays: widget.relays,
         ),

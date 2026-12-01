@@ -3,9 +3,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../core/nostr/user_relays.dart';
+import '../../core/network/tor_proxy_service.dart';
 import 'package:flutter/material.dart';
 import '../../ui/theme/app_theme.dart';
 import 'export_key_page.dart';
+import 'tor_proxy_settings_card.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -24,6 +26,7 @@ class SettingsPage extends StatefulWidget {
     required this.onOpenDmRelays,
     required this.identityService,
     required this.relayService,
+    required this.torProxyService,
     required this.preferences,
     required this.selectedRelays,
   });
@@ -42,6 +45,7 @@ class SettingsPage extends StatefulWidget {
   final VoidCallback? onOpenDmRelays;
   final IdentityService identityService;
   final RelayService relayService;
+  final TorProxyService torProxyService;
   final SharedPreferences preferences;
   final List<String> selectedRelays;
 
@@ -563,6 +567,7 @@ class _SettingsPageState extends State<SettingsPage> {
             'storing them. They will see your IP address.',
           ),
         ),
+        TorProxySettingsCard(service: widget.torProxyService),
       ],
     );
   }
