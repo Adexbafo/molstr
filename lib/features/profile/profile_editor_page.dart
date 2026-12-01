@@ -83,13 +83,11 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
     final result = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['png', 'jpg', 'jpeg', 'webp'],
-      withData: false,
     );
-    if (result == null || result.files.isEmpty) return;
+    if (result == null || result.isEmpty) return;
 
-    final picked = result.files.single;
-    final bytes = picked.bytes ??
-        (picked.path != null ? await _readPath(picked.path!) : null);
+    final picked = result.single;
+    final bytes = await picked.readAsBytes();
 
     if (bytes == null) {
       _message('Could not read the image.');

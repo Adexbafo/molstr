@@ -160,13 +160,11 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
     final result = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'],
-      withData: true,
     );
-    if (result == null || result.files.isEmpty) return;
-    final picked = result.files.single;
+    if (result == null || result.isEmpty) return;
+    final picked = result.single;
 
-    final bytes = picked.bytes ??
-        (picked.path != null ? await _readPath(picked.path!) : null);
+    final bytes = await picked.readAsBytes();
     if (bytes == null) {
       _showMessage('Could not read the image.');
       return;
@@ -201,12 +199,11 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
     final result = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['mp4', 'webm', 'mov'],
-      withData: false,
     );
 
-    if (result == null || result.files.isEmpty) return;
+    if (result == null || result.isEmpty) return;
 
-    final picked = result.files.single;
+    final picked = result.single;
     final mimeType = VideoPolicy.mimeTypeForFilename(picked.name);
 
     if (mimeType == null) {
@@ -214,12 +211,13 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
       return;
     }
 
-    if (!VideoPolicy.acceptsSize(picked.size)) {
+    final size = await picked.length();
+    if (size == null || !VideoPolicy.acceptsSize(size)) {
       _showMessage('Video must be between 1 byte and 25 MiB.');
       return;
     }
 
-    final sizeMiB = picked.size / (1024 * 1024);
+    final sizeMiB = size / (1024 * 1024);
 
     if (!mounted) return;
 
@@ -266,12 +264,7 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
     setState(() => _attaching = true);
 
     try {
-      final bytes = picked.bytes ??
-          (picked.path != null ? await _readPath(picked.path!) : null);
-
-      if (bytes == null) {
-        throw Exception('Could not read the selected video.');
-      }
+      final bytes = await picked.readAsBytes();
 
       if (!VideoPolicy.acceptsSize(bytes.length)) {
         throw Exception('Video is larger than 25 MiB.');
