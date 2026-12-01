@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/relay_service.dart';
+import '../../core/network/tor_proxy_service.dart';
 import '../../core/payments/nwc.dart';
 import '../../core/payments/nwc_cipher.dart';
 import '../../core/payments/nwc_store.dart';
@@ -125,7 +125,8 @@ class _ToolsPageState extends State<ToolsPage> {
     for (final relay in widget.relays) {
       final stopwatch = Stopwatch()..start();
       try {
-        final channel = WebSocketChannel.connect(Uri.parse(relay));
+        final channel =
+            TorProxyService.connectInstalledWebSocket(Uri.parse(relay));
         await channel.ready.timeout(const Duration(seconds: 4));
         stopwatch.stop();
         unawaited(channel.sink.close());

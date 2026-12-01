@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../network/tor_proxy_service.dart';
 import 'nostr_event.dart';
 import 'note_engagement.dart';
 import 'poll_results.dart';
@@ -114,7 +115,9 @@ class RelayService {
       StreamSubscription<dynamic>? subscription;
 
       try {
-        channel = WebSocketChannel.connect(Uri.parse(relayUrl));
+        channel = TorProxyService.connectInstalledWebSocket(
+          Uri.parse(relayUrl),
+        );
         final ready = channel.ready;
         ready.ignore();
         await ready.timeout(timeout);
@@ -626,7 +629,8 @@ class RelayService {
     List<Map<String, dynamic>> filters, {
     required Duration timeout,
   }) async {
-    final channel = WebSocketChannel.connect(Uri.parse(relayUrl));
+    final channel =
+        TorProxyService.connectInstalledWebSocket(Uri.parse(relayUrl));
     final events = <Map<String, dynamic>>[];
     final subId = 'molstr${DateTime.now().microsecondsSinceEpoch}';
     final done = Completer<void>();

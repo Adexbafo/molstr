@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../network/tor_proxy_service.dart';
 import 'nostr_event.dart';
 
 /// Delay before reconnecting after [attempt] failures: 2s, 4s, 8s ... max 60s.
@@ -72,7 +73,8 @@ class LiveSubscription {
   void _connect(String relay) {
     if (!_running) return;
     try {
-      final channel = WebSocketChannel.connect(Uri.parse(relay));
+      final channel =
+          TorProxyService.connectInstalledWebSocket(Uri.parse(relay));
       _channels[relay] = channel;
       _subs[relay] = channel.stream.listen(
         (raw) => _handle(relay, raw),
