@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'app_design_tokens.dart';
+
 class MolStrColors {
   static const purple = Color(0xFF7C3AED);
   static const deepPurple = Color(0xFF4C1D95);
@@ -87,6 +89,47 @@ class MolStrTheme {
       outline: preset == MolStrPreset.highContrast ? Colors.white : null,
     );
 
+    /// Semantic tokens per preset. Every widget reading `context.tokens`
+    /// adapts automatically when the user switches themes in Settings.
+    final tokens = switch (preset) {
+      MolStrPreset.nightInk => AppDesignTokens(
+          surfaceBase: MolStrColors.ink,
+          surfaceCard: MolStrColors.cardDark,
+          borderSubtle: const Color(0x24FFFFFF),
+          accentPrimary: MolStrColors.lightPurple,
+          statusSecure: const Color(0xFF34D399),
+          statusWarning: const Color(0xFFFBBF24),
+          textMuted: const Color(0xFFA79EC4),
+        ),
+      MolStrPreset.paper => AppDesignTokens(
+          surfaceBase: const Color(0xFFFAF7F2),
+          surfaceCard: Colors.white,
+          borderSubtle: const Color(0x1F21172E),
+          accentPrimary: MolStrColors.deepPurple,
+          statusSecure: const Color(0xFF059669),
+          statusWarning: const Color(0xFFB45309),
+          textMuted: const Color(0xFF6B6478),
+        ),
+      MolStrPreset.highContrast => AppDesignTokens(
+          surfaceBase: Colors.black,
+          surfaceCard: Colors.black,
+          borderSubtle: Colors.white,
+          accentPrimary: Colors.white,
+          statusSecure: const Color(0xFF00E676),
+          statusWarning: const Color(0xFFFFD54F),
+          textMuted: const Color(0xFFD9D9D9),
+        ),
+      MolStrPreset.orchid => AppDesignTokens(
+          surfaceBase: const Color(0xFF261033),
+          surfaceCard: const Color(0xFF391B49),
+          borderSubtle: const Color(0x33FFFFFF),
+          accentPrimary: const Color(0xFFF0ABFC),
+          statusSecure: const Color(0xFF34D399),
+          statusWarning: const Color(0xFFFBBF24),
+          textMuted: const Color(0xFFC9A9DB),
+        ),
+    };
+
     final theme = ThemeData(
       useMaterial3: true,
       brightness: brightness,
@@ -103,6 +146,10 @@ class MolStrTheme {
         selectedItemColor: accent,
         unselectedItemColor: scheme.onSurfaceVariant,
       ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: surface,
+        indicatorColor: scheme.primaryContainer,
+      ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: surface,
         indicatorColor: scheme.primaryContainer,
@@ -111,10 +158,27 @@ class MolStrTheme {
         backgroundColor: accent,
         foregroundColor: scheme.onPrimary,
       ),
+      // Crisp 1px hairlines instead of heavy drop shadows.
+      cardTheme: CardThemeData(
+        elevation: 0,
+        color: tokens.surfaceCard,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: tokens.borderSubtle),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: tokens.surfaceCard,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: tokens.borderSubtle),
+        ),
+      ),
     );
 
     return theme.copyWith(
       textTheme: theme.textTheme.apply(fontFamily: font.family),
+      extensions: [tokens],
     );
   }
 }

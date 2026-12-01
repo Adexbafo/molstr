@@ -1,0 +1,136 @@
+import 'package:flutter/material.dart';
+
+/// Semantic design tokens shared by every MolStr surface.
+///
+/// Registered as a [ThemeExtension] on the root [ThemeData] built by
+/// [MolStrTheme.forPreset], so switching the theme preset or font in Settings
+/// restyles every widget that reads these tokens — no widget keeps a hardcoded
+/// color. Read them with `context.tokens`.
+class AppDesignTokens extends ThemeExtension<AppDesignTokens> {
+  const AppDesignTokens({
+    required this.surfaceBase,
+    required this.surfaceCard,
+    required this.borderSubtle,
+    required this.accentPrimary,
+    required this.statusSecure,
+    required this.statusWarning,
+    required this.textMuted,
+    this.mono = const TextStyle(
+      fontFamily: 'JetBrains Mono',
+      fontSize: 12.5,
+      height: 1.35,
+      fontFamilyFallback: ['monospace'],
+    ),
+  });
+
+  /// Scaffold / window background.
+  final Color surfaceBase;
+
+  /// Card and sheet background.
+  final Color surfaceCard;
+
+  /// Crisp 1px hairline used instead of drop shadows.
+  final Color borderSubtle;
+
+  /// Brand accent (buttons, highlights, active states).
+  final Color accentPrimary;
+
+  /// "Routing protected" indicator (Tor active, signature verified).
+  final Color statusSecure;
+
+  /// "Attention" indicator (proxy off, external media pending).
+  final Color statusWarning;
+
+  /// Secondary text: timestamps, provenance, hints.
+  final Color textMuted;
+
+  /// Monospace style for cryptographic identifiers: npub1…, note1…,
+  /// NIP-05 addresses, relay wss:// URLs, satoshi amounts.
+  final TextStyle mono;
+
+  static const _fallback = AppDesignTokens(
+    surfaceBase: Color(0xFF0F0A1E),
+    surfaceCard: Color(0xFF18112C),
+    borderSubtle: Color(0x1FFFFFFF),
+    accentPrimary: Color(0xFFA78BFA),
+    statusSecure: Color(0xFF34D399),
+    statusWarning: Color(0xFFFBBF24),
+    textMuted: Color(0xFFA79EC4),
+    mono: TextStyle(
+      fontFamily: 'JetBrains Mono',
+      fontSize: 12.5,
+      height: 1.35,
+    ),
+  );
+
+  @override
+  AppDesignTokens copyWith({
+    Color? surfaceBase,
+    Color? surfaceCard,
+    Color? borderSubtle,
+    Color? accentPrimary,
+    Color? statusSecure,
+    Color? statusWarning,
+    Color? textMuted,
+    TextStyle? mono,
+  }) {
+    return AppDesignTokens(
+      surfaceBase: surfaceBase ?? this.surfaceBase,
+      surfaceCard: surfaceCard ?? this.surfaceCard,
+      borderSubtle: borderSubtle ?? this.borderSubtle,
+      accentPrimary: accentPrimary ?? this.accentPrimary,
+      statusSecure: statusSecure ?? this.statusSecure,
+      statusWarning: statusWarning ?? this.statusWarning,
+      textMuted: textMuted ?? this.textMuted,
+      mono: mono ?? this.mono,
+    );
+  }
+
+  @override
+  AppDesignTokens lerp(AppDesignTokens? other, double t) {
+    if (other == null) return this;
+    return AppDesignTokens(
+      surfaceBase: Color.lerp(surfaceBase, other.surfaceBase, t)!,
+      surfaceCard: Color.lerp(surfaceCard, other.surfaceCard, t)!,
+      borderSubtle: Color.lerp(borderSubtle, other.borderSubtle, t)!,
+      accentPrimary: Color.lerp(accentPrimary, other.accentPrimary, t)!,
+      statusSecure: Color.lerp(statusSecure, other.statusSecure, t)!,
+      statusWarning: Color.lerp(statusWarning, other.statusWarning, t)!,
+      textMuted: Color.lerp(textMuted, other.textMuted, t)!,
+      mono: TextStyle.lerp(mono, other.mono, t)!,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is AppDesignTokens &&
+      other.surfaceBase == surfaceBase &&
+      other.surfaceCard == surfaceCard &&
+      other.borderSubtle == borderSubtle &&
+      other.accentPrimary == accentPrimary &&
+      other.statusSecure == statusSecure &&
+      other.statusWarning == statusWarning &&
+      other.textMuted == textMuted &&
+      other.mono == mono;
+
+  @override
+  int get hashCode => Object.hash(
+        surfaceBase,
+        surfaceCard,
+        borderSubtle,
+        accentPrimary,
+        statusSecure,
+        statusWarning,
+        textMuted,
+        mono,
+      );
+
+  /// Used when a widget tree has no MolStr theme (e.g. bare widget tests).
+  static AppDesignTokens of(ThemeData theme) =>
+      theme.extension<AppDesignTokens>() ?? _fallback;
+}
+
+extension AppDesignTokensContext on BuildContext {
+  /// Semantic MolStr design tokens for the current theme.
+  AppDesignTokens get tokens => AppDesignTokens.of(Theme.of(this));
+}
