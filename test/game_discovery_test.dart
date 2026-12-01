@@ -45,4 +45,37 @@ void main() {
       expect(user, ['wss://mine.example']);
     });
   });
+
+  group('GameDiscovery.listingFilters (NIP-89 coverage fix)', () {
+    test('queries the standard NIP-89 game handler (#d=game)', () {
+      final filters = GameDiscovery.listingFilters;
+      final dFilters = filters.where((f) => f['#d'] != null).toList();
+      expect(dFilters, isNotEmpty);
+      expect(dFilters.first['#d'], contains('game'));
+      expect(dFilters.first['kinds'], contains(31990));
+    });
+
+    test('still queries MolStr-tagged listings', () {
+      final filters = GameDiscovery.listingFilters;
+      expect(
+        filters.any(
+          (f) => f['#t'] != null && (f['#t'] as List).contains('nostr-game'),
+        ),
+        isTrue,
+      );
+      expect(
+        filters.any(
+          (f) => f['#t'] != null && (f['#t'] as List).contains('game'),
+        ),
+        isTrue,
+      );
+    });
+
+    test('every filter is bounded by a limit', () {
+      for (final filter in GameDiscovery.listingFilters) {
+        expect(filter['limit'], isNotNull);
+        expect((filter['limit'] as int), lessThanOrEqualTo(500));
+      }
+    });
+  });
 }

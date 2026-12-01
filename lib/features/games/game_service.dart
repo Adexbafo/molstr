@@ -23,6 +23,28 @@ class GameDiscovery {
     'wss://relay.nostr.band',
   ];
 
+  /// Queries that find game listings: MolStr-tagged announcements plus
+  /// standard NIP-89 game handlers (d=game). Handlers that carry only a
+  /// d tag and no t tag were previously invisible — the reported "some
+  /// games load, others do not" bug.
+  static List<Map<String, dynamic>> get listingFilters => const [
+        {
+          'kinds': [31990],
+          '#t': ['nostr-game'],
+          'limit': 100,
+        },
+        {
+          'kinds': [31990],
+          '#t': ['game'],
+          'limit': 100,
+        },
+        {
+          'kinds': [31990],
+          '#d': ['game'],
+          'limit': 200,
+        },
+      ];
+
   /// User relays first (privacy: prefer what the user chose), then discovery
   /// relays, deduplicated, order preserved.
   static List<String> mergedRelays(List<String> userRelays) {
@@ -120,20 +142,7 @@ class GameService {
     final byAddress = <String, GameListing>{};
     final friendAddresses = <String>{};
 
-    final filters = [
-      {
-        'kinds': [31990],
-        '#t': ['nostr-game'],
-        'limit': 100
-      },
-      {
-        'kinds': [31990],
-        '#t': ['game'],
-        'limit': 100
-      },
-    ];
-
-    for (final filter in filters) {
+    for (final filter in GameDiscovery.listingFilters) {
       final query =
           await relayService.queryEvents(filter, GameDiscovery.mergedRelays(relayService.loadRelays()));
       for (final event in query.events) {

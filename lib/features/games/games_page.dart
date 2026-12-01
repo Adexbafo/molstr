@@ -347,8 +347,11 @@ class _GamesPageState extends State<GamesPage> {
               const SizedBox(height: 12),
               Text(
                 'Searches your relays plus ${GameDiscovery.relays.length} '
-                'built-in discovery relays (${GameDiscovery.relays.map((r) => Uri.parse(r).host).join(', ')}). '
-                'Add more relays in Settings for wider coverage.',
+                'built-in discovery relays '
+                '(${GameDiscovery.relays.map((r) => Uri.parse(r).host).join(', ')}) '
+                'for standard NIP-89 game handlers (#d=game) and '
+                'MolStr-tagged listings. Add more relays in Settings for '
+                'wider coverage.',
                 style: textTheme.bodySmall,
                 textAlign: TextAlign.center,
               ),
