@@ -1,0 +1,61 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:molstr/features/onboarding/getting_started_page.dart';
+import 'package:molstr/features/onboarding/onboarding_page.dart';
+
+void main() {
+  testWidgets('first-run intro explains MolStr', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: GettingStartedPage(onFinished: doNothing)),
+    );
+
+    expect(find.text('Welcome to MolStr'), findsOneWidget);
+    expect(find.text('Private by default'), findsOneWidget);
+    expect(find.text('Your identity, your keys'), findsOneWidget);
+    expect(find.text('You choose the relays'), findsOneWidget);
+  });
+
+  testWidgets('Get started marks the intro done and opens onboarding',
+      (tester) async {
+    var finished = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GettingStartedPage(onFinished: () => finished = true),
+      ),
+    );
+
+    await tester.scrollUntilVisible(
+      find.text('Create account or sign in'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Create account or sign in'));
+    await tester.pumpAndSettle();
+
+    expect(finished, isTrue, reason: 'flag must be set before navigating');
+    expect(find.byType(OnboardingPage), findsOneWidget);
+    expect(find.byType(GettingStartedPage), findsNothing);
+  });
+
+  testWidgets('Skip goes to the app without onboarding', (tester) async {
+    var finished = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GettingStartedPage(onFinished: () => finished = true),
+      ),
+    );
+
+    await tester.scrollUntilVisible(
+      find.text('Skip for now — explore the app first'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Skip for now — explore the app first'));
+    await tester.pumpAndSettle();
+
+    expect(finished, isTrue);
+    expect(find.byType(OnboardingPage), findsNothing);
+  });
+}
+
+void doNothing() {}

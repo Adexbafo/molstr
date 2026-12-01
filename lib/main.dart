@@ -13,6 +13,7 @@ import 'features/games/games_page.dart';
 import 'features/home/home_feed_page.dart';
 import 'features/messages/messages_page.dart';
 import 'features/notifications/notifications_page.dart';
+import 'features/onboarding/getting_started_page.dart';
 import 'features/onboarding/onboarding_page.dart';
 import 'features/profile/profile_page.dart';
 import 'features/settings/dm_relays_page.dart';
@@ -27,6 +28,7 @@ import 'features/discover/discover_page.dart';
 const _themeKey = 'appearance.theme';
 const _fontKey = 'appearance.font';
 const _imagesKey = 'privacy.loadImages';
+const _introDoneKey = 'onboarding.introDone';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -67,6 +69,7 @@ class MolStrApp extends StatefulWidget {
 
 class _MolStrAppState extends State<MolStrApp> {
   late final RelayService _relayService;
+  late bool _introDone;
   late MolStrPreset _preset;
   late MolStrFont _font;
   late bool _loadImages;
@@ -87,7 +90,16 @@ class _MolStrAppState extends State<MolStrApp> {
       MolStrFont.system,
     );
     _loadImages = widget.preferences.getBool(_imagesKey) ?? false;
+    _introDone = widget.preferences.getBool(_introDoneKey) ?? false;
     _relays = _relayService.loadRelays();
+  }
+
+  /// First-run intro finished: never show it again on this device.
+  /// Non-critical preference — a failed write only means the intro shows
+  /// once more, so it must not throw.
+  void _finishIntro() {
+    setState(() => _introDone = true);
+    widget.preferences.setBool(_introDoneKey, true);
   }
 
   Future<void> _savePreference(String key, String value) async {
@@ -134,26 +146,30 @@ class _MolStrAppState extends State<MolStrApp> {
     await _relayService.saveRelays(next);
   }
 
+  Widget _buildShell() => MolStrShell(
+        preset: _preset,
+        font: _font,
+        loadImages: _loadImages,
+        onPresetChanged: _changePreset,
+        onFontChanged: _changeFont,
+        onLoadImagesChanged: _changeLoadImages,
+        relays: _relays,
+        relayService: _relayService,
+        onAddRelay: _addRelay,
+        onRemoveRelay: _removeRelay,
+        onResetRelays: _resetRelays,
+        preferences: widget.preferences,
+        torProxyService: widget.torProxyService,
+      );
+
   @override
   Widget build(BuildContext context) => MaterialApp(
         title: 'MolStr',
         debugShowCheckedModeBanner: false,
         theme: MolStrTheme.forPreset(_preset, _font),
-        home: MolStrShell(
-          preset: _preset,
-          font: _font,
-          loadImages: _loadImages,
-          onPresetChanged: _changePreset,
-          onFontChanged: _changeFont,
-          onLoadImagesChanged: _changeLoadImages,
-          relays: _relays,
-          relayService: _relayService,
-          onAddRelay: _addRelay,
-          onRemoveRelay: _removeRelay,
-          onResetRelays: _resetRelays,
-          preferences: widget.preferences,
-          torProxyService: widget.torProxyService,
-        ),
+        home: _introDone
+            ? _buildShell()
+            : GettingStartedPage(onFinished: _finishIntro),
       );
 }
 
