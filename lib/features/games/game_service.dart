@@ -6,6 +6,34 @@ import '../../core/nostr/game_listing.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/relay_service.dart';
 
+/// Built-in discovery relays for the NIP-89 games hub.
+///
+/// The games hub queries your own relays plus this fixed list, because a
+/// brand-new relay list almost never carries kind-31990 game handlers yet.
+/// The list is hardcoded and documented (nothing is fetched dynamically), and
+/// users extend coverage by adding relays in Settings, in line with MolStr's
+/// user-controlled-relay privacy stance.
+class GameDiscovery {
+  GameDiscovery._();
+
+  static const relays = <String>[
+    'wss://relay.damus.io',
+    'wss://nos.lol',
+    'wss://relay.primal.net',
+    'wss://relay.nostr.band',
+  ];
+
+  /// User relays first (privacy: prefer what the user chose), then discovery
+  /// relays, deduplicated, order preserved.
+  static List<String> mergedRelays(List<String> userRelays) {
+    final merged = <String>[];
+    for (final relay in [...userRelays, ...relays]) {
+      if (!merged.contains(relay)) merged.add(relay);
+    }
+    return merged;
+  }
+}
+
 class GameEngagement {
   const GameEngagement({
     this.mentions = 0,
@@ -107,7 +135,7 @@ class GameService {
 
     for (final filter in filters) {
       final query =
-          await relayService.queryEvents(filter, relayService.loadRelays());
+          await relayService.queryEvents(filter, GameDiscovery.mergedRelays(relayService.loadRelays()));
       for (final event in query.events) {
         final game = GameListing.fromEvent(event);
         if (game == null) continue;
@@ -128,7 +156,7 @@ class GameService {
             'authors': follows.take(80).toList(),
             'limit': 100,
           },
-          relayService.loadRelays(),
+          GameDiscovery.mergedRelays(relayService.loadRelays()),
         );
         for (final event in query.events) {
           final game = GameListing.fromEvent(event);
@@ -164,7 +192,7 @@ class GameService {
         '#t': tags,
         'limit': 200,
       },
-      relayService.loadRelays(),
+      GameDiscovery.mergedRelays(relayService.loadRelays()),
     );
 
     final result = <String, GameEngagement>{
@@ -201,7 +229,7 @@ class GameService {
         '#t': [gameTag],
         'limit': 100,
       },
-      relayService.loadRelays(),
+      GameDiscovery.mergedRelays(relayService.loadRelays()),
     );
 
     final events = query.events.toList()

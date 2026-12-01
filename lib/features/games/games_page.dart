@@ -344,6 +344,14 @@ class _GamesPageState extends State<GamesPage> {
                 'and opens games externally.',
                 textAlign: TextAlign.center,
               ),
+              const SizedBox(height: 12),
+              Text(
+                'Searches your relays plus ${GameDiscovery.relays.length} '
+                'built-in discovery relays (${GameDiscovery.relays.map((r) => Uri.parse(r).host).join(', ')}). '
+                'Add more relays in Settings for wider coverage.',
+                style: textTheme.bodySmall,
+                textAlign: TextAlign.center,
+              ),
               const SizedBox(height: 20),
               FilledButton.icon(
                 onPressed: _load,
@@ -430,8 +438,9 @@ class _GamesPageState extends State<GamesPage> {
                     const SizedBox(height: 8),
                     if (_games.isEmpty)
                       const Text(
-                        'No NIP-89 game handlers were found on your relays yet. '
-                        'You can add one manually.',
+                        'No NIP-89 game handlers were found on your relays or '
+                        'the built-in discovery relays yet. You can add one '
+                        'manually, or add more relays in Settings.',
                       )
                     else
                       for (final game in _games)
