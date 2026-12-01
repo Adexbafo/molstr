@@ -12,6 +12,7 @@ import '../../ui/render/note_card.dart';
 import '../../ui/render/thread_page.dart';
 import '../../ui/widgets/molstr_avatar.dart';
 import '../profile/user_profile_page.dart';
+import '../../core/navigation/molstr_tab.dart';
 
 class NotificationsPage extends StatefulWidget {
   const NotificationsPage({
@@ -78,7 +79,9 @@ class _NotificationsPageState extends State<NotificationsPage> {
       relays: widget.relays,
       filter: notificationLiveFilter(me),
       onEvent: (event, _) {
-        if (event.pubkey != me && UnreadInbox.instance.activeDestination != 2) {
+        if (event.pubkey != me &&
+            UnreadInbox.instance.activeDestination !=
+                MolStrTab.notifications.index) {
           UnreadInbox.instance.incrementNotifications(me);
         }
         _scheduleReload();

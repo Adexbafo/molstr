@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/navigation/molstr_tab.dart';
 import 'core/nostr/identity_service.dart';
 import 'core/nostr/interactions.dart';
 import 'core/nostr/relay_service.dart';
@@ -218,28 +219,6 @@ class _MolStrShellState extends State<MolStrShell> {
   bool _identityLoading = true;
   String? _identityError;
 
-  static const _labels = [
-    'Home',
-    'Games',
-    'Notifications',
-    'Messages',
-    'Wallet',
-    'Profile',
-    'Settings',
-    'Discover',
-  ];
-
-  static const _icons = [
-    Icons.home_outlined,
-    Icons.sports_esports_outlined,
-    Icons.notifications_outlined,
-    Icons.mail_outline,
-    Icons.account_balance_wallet_outlined,
-    Icons.person_outline,
-    Icons.settings_outlined,
-    Icons.explore_outlined,
-  ];
-
   @override
   void initState() {
     super.initState();
@@ -269,10 +248,10 @@ class _MolStrShellState extends State<MolStrShell> {
       return;
     }
 
-    if (index == 2) {
+    if (index == MolStrTab.notifications.index) {
       UnreadInbox.instance.clearNotifications(me);
     }
-    if (index == 3) {
+    if (index == MolStrTab.messages.index) {
       UnreadInbox.instance.clearMessages(me);
     }
   }
@@ -282,10 +261,10 @@ class _MolStrShellState extends State<MolStrShell> {
     if (me == null) {
       return 0;
     }
-    if (index == 2) {
+    if (index == MolStrTab.notifications.index) {
       return UnreadInbox.instance.notifications(me);
     }
-    if (index == 3) {
+    if (index == MolStrTab.messages.index) {
       return UnreadInbox.instance.messages(me);
     }
     return 0;
@@ -514,6 +493,7 @@ class _MolStrShellState extends State<MolStrShell> {
       canSign: _identity != null,
     );
 
+    // Children are ordered exactly like MolStrTab.values.
     final pages = IndexedStack(
       index: _index,
       children: [
@@ -521,17 +501,17 @@ class _MolStrShellState extends State<MolStrShell> {
           key: ValueKey(('home', _identity?.pubkey, widget.relays.join('\n'))),
           relays: widget.relays,
           relayService: widget.relayService,
-          onOpenRelaySettings: () => _selectTab(6),
+          onOpenRelaySettings: () => _selectTab(MolStrTab.settings.index),
           loadImages: widget.loadImages,
           refreshToken: _feedRefreshToken,
           viewerPubkey: _identity?.pubkey,
         ),
-        GamesPage(
-          key: ValueKey(('games', _identity?.pubkey, widget.relays.join('\n'))),
+        MessagesPage(
+          key: ValueKey(_identity?.pubkey ?? 'signed-out'),
           identityService: _identityService,
           relayService: widget.relayService,
           relays: widget.relays,
-          preferences: widget.preferences,
+          pubkey: _identity?.pubkey,
           loadImages: widget.loadImages,
         ),
         NotificationsPage(
@@ -541,12 +521,19 @@ class _MolStrShellState extends State<MolStrShell> {
           pubkey: _identity?.pubkey,
           loadImages: widget.loadImages,
         ),
-        MessagesPage(
-          key: ValueKey(_identity?.pubkey ?? 'signed-out'),
+        DiscoverPage(
+          key: ValueKey(('discover', widget.relays.join('\n'))),
+          relayService: widget.relayService,
+          relays: widget.relays,
+          loadImages: widget.loadImages,
+          viewerPubkey: _identity?.pubkey,
+        ),
+        GamesPage(
+          key: ValueKey(('games', _identity?.pubkey, widget.relays.join('\n'))),
           identityService: _identityService,
           relayService: widget.relayService,
           relays: widget.relays,
-          pubkey: _identity?.pubkey,
+          preferences: widget.preferences,
           loadImages: widget.loadImages,
         ),
         WalletPage(
@@ -575,37 +562,32 @@ class _MolStrShellState extends State<MolStrShell> {
           preferences: widget.preferences,
           selectedRelays: widget.relays,
         ),
-        DiscoverPage(
-          key: ValueKey(('discover', widget.relays.join('\n'))),
-          relayService: widget.relayService,
-          relays: widget.relays,
-          loadImages: widget.loadImages,
-          viewerPubkey: _identity?.pubkey,
-        ),
       ],
     );
 
     return InteractionsScope(
       interactions: interactions,
       child: AdaptiveShell(
-        labels: _labels,
-        icons: _icons,
+        labels: molstrTabLabels,
+        icons: molstrTabIcons,
         unreadCounts: [
-          for (var i = 0; i < _labels.length; i++) _unreadFor(i),
+          for (var i = 0; i < molstrTabLabels.length; i++) _unreadFor(i),
         ],
         currentIndex: _index,
         onDestinationSelected: _selectTab,
         body: pages,
         torEnabled: widget.torProxyService.config.enabled,
         relays: widget.relays,
-        onOpenRelaySettings: () => _selectTab(6),
+        onOpenRelaySettings: () => _selectTab(MolStrTab.settings.index),
         onCompose: _openComposer,
         onSupport: _openSupport,
-        floatingActionButton: FloatingActionButton(
-          tooltip: 'Create note',
-          onPressed: _openComposer,
-          child: const Icon(Icons.add),
-        ),
+        floatingActionButton: _index == MolStrTab.home.index
+            ? FloatingActionButton(
+                tooltip: 'Create note',
+                onPressed: _openComposer,
+                child: const Icon(Icons.add),
+              )
+            : null,
       ),
     );
   }

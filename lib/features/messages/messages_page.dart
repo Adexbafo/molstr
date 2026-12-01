@@ -13,6 +13,7 @@ import '../../ui/render/note_card.dart' show formatTimestamp;
 import '../../ui/widgets/molstr_avatar.dart';
 import 'chat_page.dart';
 import 'message_service.dart';
+import '../../core/navigation/molstr_tab.dart';
 
 /// Turns what the user typed into a lowercase hex public key.
 ///
@@ -155,7 +156,8 @@ class _MessagesPageState extends State<MessagesPage> {
       return;
     }
 
-    if (UnreadInbox.instance.activeDestination == 3) {
+    if (UnreadInbox.instance.activeDestination ==
+        MolStrTab.messages.index) {
       _newestIncomingAt = newest;
       UnreadInbox.instance.clearMessages(me);
       return;

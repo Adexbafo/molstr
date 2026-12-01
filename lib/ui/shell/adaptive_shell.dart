@@ -116,7 +116,7 @@ class AdaptiveShell extends StatelessWidget {
                 count: unreadCounts[i],
                 child: Icon(icons[i]),
               ),
-              label: i == 2 ? 'Alerts' : labels[i],
+              label: labels[i],
             ),
         ],
       ),
@@ -195,7 +195,7 @@ class AdaptiveShell extends StatelessWidget {
               count: unreadCounts[i],
               child: Icon(icons[i]),
             ),
-            label: Text(i == 2 ? 'Alerts' : labels[i]),
+            label: Text(labels[i]),
           ),
       ],
     );

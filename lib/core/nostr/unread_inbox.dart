@@ -10,8 +10,9 @@ class UnreadInbox extends ChangeNotifier {
   final Map<String, int> _notifications = {};
   final Map<String, int> _messages = {};
 
-  /// Which main destination is currently visible:
-  /// 0 Home, 2 Notifications, 3 Messages.
+  /// Index of the currently visible main destination, as defined by
+  /// [MolStrTab] (lib/core/navigation/molstr_tab.dart). Pages compare against
+  /// their own `MolStrTab.… .index`, never a literal.
   int activeDestination = 0;
 
   int notifications(String pubkey) => _notifications[pubkey] ?? 0;
