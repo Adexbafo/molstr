@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../core/navigation/molstr_tab.dart';
 import '../../core/nostr/relay_health.dart';
 import '../theme/app_design_tokens.dart';
 import '../widgets/nav_badge.dart';
@@ -36,6 +37,7 @@ class AdaptiveShell extends StatelessWidget {
     required this.onOpenRelaySettings,
     required this.onCompose,
     required this.onSupport,
+    required this.bottomNavSelectedIndex,
     this.floatingActionButton,
   }) : assert(
           labels.length == icons.length &&
@@ -57,6 +59,12 @@ class AdaptiveShell extends StatelessWidget {
   final VoidCallback onOpenRelaySettings;
   final VoidCallback onCompose;
   final VoidCallback onSupport;
+
+  /// Which primary destination the phone bottom bar highlights (index into
+  /// [MolStrTab.primary], always valid). When a secondary destination is
+  /// active (Games via the ⋮ menu, Settings via the gear), the caller keeps
+  /// highlighting the last primary tab it showed.
+  final int bottomNavSelectedIndex;
   final Widget? floatingActionButton;
 
   @override
@@ -106,18 +114,22 @@ class AdaptiveShell extends StatelessWidget {
     return Scaffold(
       appBar: _appBar(context),
       body: SafeArea(child: body),
+      // Six icons-only destinations (beta redesign): labels hid because
+      // eight always-shown labels wrapped badly on small phones; secondary
+      // destinations live in the top bar.
       bottomNavigationBar: NavigationBar(
-        selectedIndex: currentIndex,
-        onDestinationSelected: onDestinationSelected,
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        selectedIndex: bottomNavSelectedIndex,
+        onDestinationSelected: (i) =>
+            onDestinationSelected(MolStrTab.primary[i].index),
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
         destinations: [
-          for (var i = 0; i < labels.length; i++)
+          for (final tab in MolStrTab.primary)
             NavigationDestination(
               icon: NavBadge(
-                count: unreadCounts[i],
-                child: Icon(icons[i]),
+                count: unreadCounts[tab.index],
+                child: Icon(icons[tab.index]),
               ),
-              label: labels[i],
+              label: labels[tab.index],
             ),
         ],
       ),
@@ -223,6 +235,29 @@ class AdaptiveShell extends StatelessWidget {
         ],
       ),
       actions: [
+        IconButton(
+          tooltip: 'Settings',
+          onPressed: () => onDestinationSelected(MolStrTab.settings.index),
+          icon: const Icon(Icons.settings_outlined),
+        ),
+        PopupMenuButton<String>(
+          tooltip: 'More',
+          icon: const Icon(Icons.more_vert),
+          onSelected: (value) {
+            if (value == 'games') {
+              onDestinationSelected(MolStrTab.games.index);
+            }
+          },
+          itemBuilder: (context) => const [
+            PopupMenuItem(
+              value: 'games',
+              child: ListTile(
+                leading: Icon(Icons.sports_esports_outlined),
+                title: Text('Games'),
+              ),
+            ),
+          ],
+        ),
         Padding(
           padding: const EdgeInsets.only(right: 8),
           child: PrivacyStatusPill(

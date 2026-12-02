@@ -3,18 +3,33 @@ import 'package:molstr/core/navigation/molstr_tab.dart';
 
 void main() {
   group('MolStrTab (navigation single source of truth)', () {
-    test('social-first order contract', () {
+    test('destination order contract', () {
       expect(MolStrTab.all, [
         MolStrTab.home,
+        MolStrTab.discover,
         MolStrTab.messages,
         MolStrTab.notifications,
-        MolStrTab.discover,
-        MolStrTab.games,
-        MolStrTab.wallet,
         MolStrTab.profile,
+        MolStrTab.wallet,
+        MolStrTab.games,
         MolStrTab.settings,
       ]);
       expect(MolStrTab.all.length, 8);
+    });
+
+    test('primary six drive the phone bottom bar', () {
+      expect(MolStrTab.primary, [
+        MolStrTab.home,
+        MolStrTab.discover,
+        MolStrTab.messages,
+        MolStrTab.notifications,
+        MolStrTab.profile,
+        MolStrTab.wallet,
+      ]);
+      expect(MolStrTab.primary.length, 6);
+      // Secondary destinations stay out of the bottom bar.
+      expect(MolStrTab.primary, isNot(contains(MolStrTab.games)));
+      expect(MolStrTab.primary, isNot(contains(MolStrTab.settings)));
     });
 
     test('home is the default destination, settings is last', () {

@@ -214,6 +214,9 @@ class _MolStrShellState extends State<MolStrShell> {
   final _identityService = IdentityService();
 
   int _index = 0;
+  // Bottom-bar highlight: last primary tab shown (Games/Settings don't
+  // occupy the bar, see MolStrTab.primary).
+  int _barIndex = 0;
   int _feedRefreshToken = 0;
   Identity? _identity;
   bool _identityLoading = true;
@@ -240,6 +243,10 @@ class _MolStrShellState extends State<MolStrShell> {
   }
 
   void _selectTab(int index) {
+    final tab = MolStrTab.values[index];
+    if (MolStrTab.primary.contains(tab)) {
+      _barIndex = MolStrTab.primary.indexOf(tab);
+    }
     setState(() => _index = index);
     UnreadInbox.instance.activeDestination = index;
 
@@ -507,6 +514,13 @@ class _MolStrShellState extends State<MolStrShell> {
           refreshToken: _feedRefreshToken,
           viewerPubkey: _identity?.pubkey,
         ),
+        DiscoverPage(
+          key: ValueKey(('discover', widget.relays.join('\n'))),
+          relayService: widget.relayService,
+          relays: widget.relays,
+          loadImages: widget.loadImages,
+          viewerPubkey: _identity?.pubkey,
+        ),
         MessagesPage(
           key: ValueKey(_identity?.pubkey ?? 'signed-out'),
           identityService: _identityService,
@@ -522,12 +536,12 @@ class _MolStrShellState extends State<MolStrShell> {
           pubkey: _identity?.pubkey,
           loadImages: widget.loadImages,
         ),
-        DiscoverPage(
-          key: ValueKey(('discover', widget.relays.join('\n'))),
+        _profilePage(),
+        WalletPage(
+          key: ValueKey(_identity?.pubkey ?? 'signed-out'),
+          identityService: _identityService,
           relayService: widget.relayService,
           relays: widget.relays,
-          loadImages: widget.loadImages,
-          viewerPubkey: _identity?.pubkey,
         ),
         GamesPage(
           key: ValueKey(('games', _identity?.pubkey, widget.relays.join('\n'))),
@@ -537,13 +551,6 @@ class _MolStrShellState extends State<MolStrShell> {
           preferences: widget.preferences,
           loadImages: widget.loadImages,
         ),
-        WalletPage(
-          key: ValueKey(_identity?.pubkey ?? 'signed-out'),
-          identityService: _identityService,
-          relayService: widget.relayService,
-          relays: widget.relays,
-        ),
-        _profilePage(),
         SettingsPage(
           preset: widget.preset,
           font: widget.font,
@@ -575,6 +582,7 @@ class _MolStrShellState extends State<MolStrShell> {
           for (var i = 0; i < molstrTabLabels.length; i++) _unreadFor(i),
         ],
         currentIndex: _index,
+        bottomNavSelectedIndex: _barIndex,
         onDestinationSelected: _selectTab,
         body: pages,
         torEnabled: widget.torProxyService.config.enabled,

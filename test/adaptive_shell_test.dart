@@ -1,25 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:molstr/core/navigation/molstr_tab.dart';
 import 'package:molstr/ui/shell/adaptive_shell.dart';
 
 Widget _shell({
   required VoidCallback onCompose,
   Widget? body,
   List<String> relays = const ['wss://a.example', 'wss://b.example'],
+  ValueChanged<int>? onDestinationSelected,
 }) {
   return MaterialApp(
     home: AdaptiveShell(
-      labels: const ['Home', 'Games', 'Notifications', 'Messages'],
-      icons: const [
-        Icons.home_outlined,
-        Icons.sports_esports_outlined,
-        Icons.notifications_outlined,
-        Icons.mail_outline,
-      ],
-      unreadCounts: const [0, 1, 0, 0],
+      labels: molstrTabLabels,
+      icons: molstrTabIcons,
+      unreadCounts: const [0, 0, 0, 0, 0, 0, 0, 0],
       currentIndex: 0,
-      onDestinationSelected: (_) {},
+      bottomNavSelectedIndex: 0,
+      onDestinationSelected: onDestinationSelected ?? (_) {},
       body: body ?? const SizedBox.expand(),
       torEnabled: false,
       relays: relays,
@@ -73,6 +71,37 @@ void main() {
     expect(find.text('2 relays configured'), findsOneWidget);
     expect(find.text('wss://a.example'), findsOneWidget);
     expect(find.text('wss://b.example'), findsOneWidget);
+  });
+
+  testWidgets(
+      'compact bottom bar shows the six primary destinations, icons only',
+      (tester) async {
+    await _pumpAtSize(tester, const Size(480, 800), _shell(
+      onCompose: () {},
+    ));
+
+    expect(find.byType(NavigationDestination), findsNWidgets(6));
+    // Secondary destinations are NOT in the bar…
+    expect(find.byIcon(Icons.sports_esports_outlined), findsNothing);
+    // …but live in the top bar (⋮ menu) next to the Settings gear.
+    expect(find.byIcon(Icons.settings_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.more_vert), findsOneWidget);
+  });
+
+  testWidgets('⋮ More menu navigates to Games', (tester) async {
+    var selected = -1;
+    await _pumpAtSize(
+      tester,
+      const Size(480, 800),
+      _shell(onCompose: () {}, onDestinationSelected: (i) => selected = i),
+    );
+
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Games').last);
+    await tester.pumpAndSettle();
+
+    expect(selected, MolStrTab.games.index);
   });
 
   testWidgets('privacy pill opens the inspector sheet on compact windows',
