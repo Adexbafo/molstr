@@ -15,7 +15,7 @@ void main() {
     expect(find.text('You choose the relays'), findsOneWidget);
   });
 
-  testWidgets('Get started marks the intro done and opens onboarding',
+  testWidgets('Get started pushes onboarding; intro flag waits for it',
       (tester) async {
     var finished = false;
     await tester.pumpWidget(
@@ -32,9 +32,10 @@ void main() {
     await tester.tap(find.text('Create account or sign in'));
     await tester.pumpAndSettle();
 
-    expect(finished, isTrue, reason: 'flag must be set before navigating');
     expect(find.byType(OnboardingPage), findsOneWidget);
-    expect(find.byType(GettingStartedPage), findsNothing);
+    expect(finished, isFalse,
+        reason: 'swapping the root home under a live route blank-screens the '
+            'first import; the flag is set only when onboarding pops');
   });
 
   testWidgets('Skip goes to the app without onboarding', (tester) async {

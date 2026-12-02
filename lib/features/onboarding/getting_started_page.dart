@@ -12,7 +12,9 @@ import 'onboarding_page.dart';
 class GettingStartedPage extends StatelessWidget {
   const GettingStartedPage({super.key, required this.onFinished});
 
-  /// Called before navigating anywhere: marks the intro as seen.
+  /// Called when onboarding completes — or when the user skips. Marking
+  /// the intro done swaps the root `home:` widget, which is only safe once
+  /// no route pushed from this page is mid-transition.
   final VoidCallback onFinished;
 
   @override
@@ -83,13 +85,18 @@ class GettingStartedPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 32),
                 FilledButton.icon(
-                  onPressed: () {
-                    onFinished();
-                    Navigator.of(context).pushReplacement(
-                      MaterialPageRoute<void>(
+                  onPressed: () async {
+                    // Push onboarding FIRST; only mark the intro done when
+                    // it completes. Setting the flag before navigating swaps
+                    // the root `home:` underneath this live route — the race
+                    // that blank-screened the first key import (beta
+                    // finding #2).
+                    final saved = await Navigator.of(context).push<bool>(
+                      MaterialPageRoute<bool>(
                         builder: (_) => const OnboardingPage(),
                       ),
                     );
+                    if (saved == true) onFinished();
                   },
                   icon: const Icon(Icons.arrow_forward),
                   label: const Text('Create account or sign in'),
