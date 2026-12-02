@@ -6,6 +6,24 @@ import '../../core/nostr/note_engagement.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../ui/render/note_card.dart';
 
+/// Common Nostr-ecosystem hashtags offered as one-tap starting points.
+/// Deliberately curated (beta finding #11) so the default view surfaces
+/// community staples instead of whatever spam tags happen to be loudest.
+const _curatedHashtags = [
+  'nostr',
+  'bitcoin',
+  'grownostr',
+  'plebchain',
+  'bitcoiner',
+  'amethyst',
+  'molstr',
+  'biblestr',
+  'artstr',
+  'photograstr',
+  'foodstr',
+  'musicstr',
+];
+
 /// Trending hashtags + hashtag explore, computed only from the user's
 /// selected relays. No external trending service is contacted.
 class DiscoverPage extends StatefulWidget {
@@ -272,6 +290,20 @@ class _DiscoverPageState extends State<DiscoverPage> {
           ],
         ),
         const SizedBox(height: 20),
+        Text('Popular on Nostr', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final tag in _curatedHashtags)
+              ActionChip(
+                label: Text('#$tag'),
+                onPressed: _searching ? null : () => _explore(tag),
+              ),
+          ],
+        ),
+        const SizedBox(height: 20),
         Row(
           children: [
             Text('Trending hashtags', style: theme.textTheme.titleMedium),
@@ -302,7 +334,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final entry in _trending)
+              for (final entry in _trending.take(8))
                 ActionChip(
                   label: Text('#${entry.key} · ${entry.value}'),
                   onPressed: _searching ? null : () => _explore(entry.key),
