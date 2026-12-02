@@ -489,6 +489,8 @@ class _ProfilePageState extends State<ProfilePage>
                       identityService: widget.identityService,
                       activeIdentity: widget.identity,
                       onRefresh: widget.onAccountsChanged,
+                      relayService: widget.relayService,
+                      relays: widget.relays,
                     ),
                     icon: const Icon(Icons.switch_account),
                     label: const Text('Accounts'),

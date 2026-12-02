@@ -461,6 +461,8 @@ class _MolStrShellState extends State<MolStrShell> {
                 identityService: _identityService,
                 activeIdentity: null,
                 onRefresh: _loadIdentity,
+                relayService: widget.relayService,
+                relays: widget.relays,
               ),
               icon: const Icon(Icons.switch_account),
               label: const Text('Switch / Manage Accounts'),

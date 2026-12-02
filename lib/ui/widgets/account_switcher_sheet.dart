@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/nostr/identity_service.dart';
+import '../../core/nostr/nostr_event.dart';
+import '../../core/nostr/relay_service.dart';
 import '../../features/onboarding/onboarding_page.dart';
 import 'molstr_avatar.dart';
 
@@ -9,6 +13,8 @@ Future<bool?> showAccountSwitcherSheet({
   required IdentityService identityService,
   required Identity? activeIdentity,
   required VoidCallback onRefresh,
+  RelayService? relayService,
+  List<String> relays = const [],
 }) {
   return showModalBottomSheet<bool>(
     context: context,
@@ -18,6 +24,8 @@ Future<bool?> showAccountSwitcherSheet({
       identityService: identityService,
       activeIdentity: activeIdentity,
       onRefresh: onRefresh,
+      relayService: relayService,
+      relays: relays,
     ),
   );
 }
@@ -28,11 +36,15 @@ class AccountSwitcherSheet extends StatefulWidget {
     required this.identityService,
     required this.activeIdentity,
     required this.onRefresh,
+    this.relayService,
+    this.relays = const [],
   });
 
   final IdentityService identityService;
   final Identity? activeIdentity;
   final VoidCallback onRefresh;
+  final RelayService? relayService;
+  final List<String> relays;
 
   @override
   State<AccountSwitcherSheet> createState() => _AccountSwitcherSheetState();
@@ -40,6 +52,7 @@ class AccountSwitcherSheet extends StatefulWidget {
 
 class _AccountSwitcherSheetState extends State<AccountSwitcherSheet> {
   List<Identity> _accounts = [];
+  Map<String, ProfileMetadata> _profiles = const {};
   bool _loading = true;
 
   @override
@@ -55,6 +68,36 @@ class _AccountSwitcherSheetState extends State<AccountSwitcherSheet> {
         _accounts = accounts;
         _loading = false;
       });
+    }
+    unawaited(_loadProfiles(accounts));
+  }
+
+  // Opening the switcher is a manual user action, so resolving display
+  // names here is allowed under MolStr's privacy stance. Best-effort: the
+  // sheet works fine without them.
+  Future<void> _loadProfiles(List<Identity> accounts) async {
+    final relayService = widget.relayService;
+    if (relayService == null || widget.relays.isEmpty || accounts.isEmpty) {
+      return;
+    }
+    try {
+      final query = await relayService.queryEvents(
+        {
+          'kinds': [0],
+          'authors': [for (final account in accounts) account.pubkey],
+        },
+        widget.relays,
+      );
+      final profiles = <String, ProfileMetadata>{};
+      for (final event in query.events) {
+        final parsed = ProfileMetadata.fromKind0(event);
+        if (parsed != null) profiles[event.pubkey] = parsed;
+      }
+      if (mounted && profiles.isNotEmpty) {
+        setState(() => _profiles = profiles);
+      }
+    } catch (_) {
+      // Names are best-effort only.
     }
   }
 
@@ -196,20 +239,25 @@ class _AccountSwitcherSheetState extends State<AccountSwitcherSheet> {
                         : null,
                     child: ListTile(
                       leading: MolStrAvatar(
-                        name: account.npub,
-                        picture: null,
+                        name: _profiles[account.pubkey]?.bestName ??
+                            account.npub,
+                        picture: _profiles[account.pubkey]?.picture,
                         loadImages: false,
                         radius: 18,
                       ),
                       title: Text(
-                        _shortNpub(account.npub),
+                        _profiles[account.pubkey]?.bestName ??
+                            _shortNpub(account.npub),
                         style: TextStyle(
                           fontWeight:
                               isActive ? FontWeight.bold : FontWeight.normal,
                         ),
                       ),
                       subtitle: Text(
-                        '${isActive ? 'Active · ' : ''}${account.type.label}',
+                        _profiles[account.pubkey]?.bestName == null
+                            ? '${isActive ? 'Active · ' : ''}${account.type.label}'
+                            : '${_shortNpub(account.npub)} · '
+                                '${isActive ? 'Active · ' : ''}${account.type.label}',
                         style: TextStyle(
                           color: isActive ? theme.colorScheme.primary : null,
                         ),
