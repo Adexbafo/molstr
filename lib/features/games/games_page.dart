@@ -73,7 +73,9 @@ class _GamesPageState extends State<GamesPage> {
 
     try {
       final me = await widget.identityService.currentIdentity();
-      final result = await _service.loadGames(viewerPubkey: me?.pubkey);
+      final result = await _service
+          .loadGames(viewerPubkey: me?.pubkey)
+          .timeout(const Duration(seconds: 15));
       if (!mounted) return;
 
       setState(() {
@@ -90,7 +92,8 @@ class _GamesPageState extends State<GamesPage> {
       setState(() {
         _loading = false;
         _loadedOnce = true;
-        _error = 'Could not load games from your relays.';
+        _error = 'Could not load games from your relays. '
+            'Check your connection and try again.';
       });
     }
   }
@@ -603,6 +606,7 @@ class GameCommunityPage extends StatefulWidget {
 class _GameCommunityPageState extends State<GameCommunityPage> {
   List<NostrEvent> _notes = const [];
   bool _loading = true;
+  String? _error;
 
   @override
   void initState() {
@@ -611,12 +615,26 @@ class _GameCommunityPageState extends State<GameCommunityPage> {
   }
 
   Future<void> _load() async {
-    final notes = await widget.service.loadCommunity(widget.gameTag);
-    if (!mounted) return;
     setState(() {
-      _notes = notes;
-      _loading = false;
+      _loading = true;
+      _error = null;
     });
+    try {
+      final notes = await widget.service
+          .loadCommunity(widget.gameTag)
+          .timeout(const Duration(seconds: 12));
+      if (!mounted) return;
+      setState(() {
+        _notes = notes;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Could not load community notes. Try again.';
+      });
+    }
   }
 
   @override
@@ -635,7 +653,14 @@ class _GameCommunityPageState extends State<GameCommunityPage> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : _notes.isEmpty
+          : _error != null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(_error!, textAlign: TextAlign.center),
+                  ),
+                )
+              : _notes.isEmpty
               ? const Center(
                   child: Padding(
                     padding: EdgeInsets.all(24),
