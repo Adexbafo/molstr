@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../core/network/tor_proxy_service.dart';
@@ -107,7 +108,17 @@ class _TorProxySettingsCardState extends State<TorProxySettingsCard> {
       );
       _showMessage('SOCKS5 proxy connection successful.');
     } catch (error) {
-      _showMessage('Tor proxy test failed: $error');
+      final String message;
+      if (error is SocketException) {
+        message = 'No Tor proxy answered at '
+            '${_hostController.text}:${_readPort()}. Start Orbot (or your '
+            'Tor service) and try again — or switch Tor off. While the proxy '
+            'is unreachable connections fail closed: nothing leaks, but '
+            'nothing loads.';
+      } else {
+        message = 'Tor proxy test failed: $error';
+      }
+      _showMessage(message);
     } finally {
       if (mounted) setState(() => _testing = false);
     }
@@ -169,7 +180,8 @@ class _TorProxySettingsCardState extends State<TorProxySettingsCard> {
             const SizedBox(height: 8),
             const Text(
               'Run Tor separately (Orbot on Android, system Tor elsewhere). '
-              'iOS support is not available yet.',
+              'iOS support is not available yet. If the test says no proxy '
+              'answered, start Orbot and test again.',
             ),
             const SizedBox(height: 12),
             Wrap(
