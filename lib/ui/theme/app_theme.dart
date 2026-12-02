@@ -2,12 +2,16 @@ import 'package:flutter/material.dart';
 
 import 'app_design_tokens.dart';
 
+/// Brand palette (beta redesign #7 — user's starting palette):
+/// primary purple #7845D5, accent lavender #B99AFF, base #100B1D,
+/// surface #1B142B, primary text #F5F1FC (via onSurface), secondary text
+/// #A69AB9.
 class MolStrColors {
-  static const purple = Color(0xFF7C3AED);
+  static const purple = Color(0xFF7845D5);
   static const deepPurple = Color(0xFF4C1D95);
-  static const lightPurple = Color(0xFFA78BFA);
-  static const ink = Color(0xFF0F0A1E);
-  static const cardDark = Color(0xFF18112C);
+  static const lightPurple = Color(0xFFB99AFF);
+  static const ink = Color(0xFF100B1D);
+  static const cardDark = Color(0xFF1B142B);
 }
 
 enum MolStrPreset {
@@ -99,7 +103,7 @@ class MolStrTheme {
           accentPrimary: MolStrColors.lightPurple,
           statusSecure: const Color(0xFF34D399),
           statusWarning: const Color(0xFFFBBF24),
-          textMuted: const Color(0xFFA79EC4),
+          textMuted: const Color(0xFFA69AB9),
         ),
       MolStrPreset.paper => AppDesignTokens(
           surfaceBase: const Color(0xFFFAF7F2),
@@ -159,12 +163,27 @@ class MolStrTheme {
         foregroundColor: scheme.onPrimary,
       ),
       // Crisp 1px hairlines instead of heavy drop shadows.
+      // Component standard (beta redesign #7): card radius 16, input
+      // radius 12, screen padding 16, crisp hairlines instead of shadows.
       cardTheme: CardThemeData(
         elevation: 0,
         color: tokens.surfaceCard,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(16),
           side: BorderSide(color: tokens.borderSubtle),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: tokens.borderSubtle),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: tokens.accentPrimary, width: 1.5),
         ),
       ),
       dialogTheme: DialogThemeData(

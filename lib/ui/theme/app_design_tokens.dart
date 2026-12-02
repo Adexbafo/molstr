@@ -49,13 +49,13 @@ class AppDesignTokens extends ThemeExtension<AppDesignTokens> {
   final TextStyle mono;
 
   static const _fallback = AppDesignTokens(
-    surfaceBase: Color(0xFF0F0A1E),
-    surfaceCard: Color(0xFF18112C),
+    surfaceBase: Color(0xFF100B1D),
+    surfaceCard: Color(0xFF1B142B),
     borderSubtle: Color(0x1FFFFFFF),
-    accentPrimary: Color(0xFFA78BFA),
+    accentPrimary: Color(0xFFB99AFF),
     statusSecure: Color(0xFF34D399),
     statusWarning: Color(0xFFFBBF24),
-    textMuted: Color(0xFFA79EC4),
+    textMuted: Color(0xFFA69AB9),
     mono: TextStyle(
       fontFamily: 'JetBrains Mono',
       fontSize: 12.5,

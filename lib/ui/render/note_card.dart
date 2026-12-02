@@ -281,20 +281,25 @@ class NoteCard extends StatelessWidget {
                         ),
                       ),
                     ),
+                    // Timestamp deliberately quiet (beta redesign #5):
+                    // small, monospace, muted.
                     Text(
                       formatTimestamp(event.createdAt),
-                      style: textTheme.bodySmall
-                          ?.copyWith(color: tokens.textMuted),
+                      style: tokens.mono.copyWith(
+                        fontSize: 11,
+                        color: tokens.textMuted,
+                      ),
                     ),
                     IconButton(
                       tooltip: 'Copy author npub',
+                      visualDensity: VisualDensity.compact,
                       onPressed: () =>
                           _copy(context, npub, 'Author npub copied.'),
                       icon: const Icon(Icons.copy, size: 16),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 if (event.contentWarning != null)
                   _ContentWarningGate(
                     reason: event.contentWarning!,
