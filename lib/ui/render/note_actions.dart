@@ -310,7 +310,10 @@ class _NoteActionBarState extends State<NoteActionBar> {
         ],
       ),
     );
-    controller.dispose();
+    // Deliberately not disposing here: the dialog's exit animation still
+    // has the TextField attached; disposing mid-animation corrupts the
+    // element tree and crashes with the framework's _dependents.isEmpty
+    // assert (beta finding: quote red screen).
     if (commentary == null || commentary.isEmpty || !mounted) return;
     final ok = await _run((i) => i.quote(widget.event, commentary), 'Quoted');
     if (ok && mounted) setState(() => _repostDelta++);

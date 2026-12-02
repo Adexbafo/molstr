@@ -109,8 +109,9 @@ class _MoneroWalletSectionState extends State<MoneroWalletSection> {
         ],
       ),
     );
-    controller.dispose();
-
+    // Deliberately not disposing here (see note_actions.dart): the dialog
+    // exit animation still holds the TextField — same red-screen crash as
+    // the quote dialog (beta finding: Monero add red screen).
     if (newAddress == null || newAddress.isEmpty) return;
 
     if (!isValidMoneroAddress(newAddress)) {
