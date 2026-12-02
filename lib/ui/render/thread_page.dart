@@ -261,7 +261,9 @@ class _ThreadPageState extends State<ThreadPage> {
                           children: [
                             NoteCard(
                               event: widget.parent,
-                              profile: widget.parentProfile,
+                              profile: _interactions
+                                      ?.profiles[widget.parent.pubkey] ??
+                                  widget.parentProfile,
                               provenance: '',
                               loadImages: widget.loadImages,
                               engagement: parentEngagement,

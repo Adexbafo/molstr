@@ -301,13 +301,17 @@ class _ToolsPageState extends State<ToolsPage> {
                         SelectableText(_identity!.pubkey,
                             style: const TextStyle(fontSize: 12)),
                         const SizedBox(height: 12),
-                        Row(
+                        const Row(
                           children: [
-                            const Icon(Icons.lock_outline,
+                            Icon(Icons.lock_outline,
                                 size: 16, color: Colors.green),
-                            const SizedBox(width: 6),
-                            const Text(
-                                'Private key secured in OS Keyring / Secure Storage'),
+                            SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'Private key secured in OS Keyring / Secure '
+                                'Storage',
+                              ),
+                            ),
                           ],
                         ),
                       ],

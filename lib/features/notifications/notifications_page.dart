@@ -157,13 +157,13 @@ class _NotificationsPageState extends State<NotificationsPage> {
   String _label(NostrEvent event) {
     return switch (event.kind) {
       1 when event.tags.any((tag) => tag.isNotEmpty && tag.first == 'q') =>
-        'quoted you',
+        'quoted your note',
       1 when event.tags.any((tag) => tag.isNotEmpty && tag.first == 'e') =>
-        'replied to you',
+        'replied to your note',
       1 => 'mentioned you',
       3 => 'followed you',
-      6 => 'reposted you',
-      7 => 'liked you',
+      6 => 'reposted your note',
+      7 => 'liked your note',
       1018 => 'voted on your poll',
       9735 => 'zapped you ${parseZapReceiptAmountMsats(event) ~/ 1000} sats',
       _ => 'interacted with you',

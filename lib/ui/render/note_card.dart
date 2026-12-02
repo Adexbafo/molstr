@@ -337,10 +337,14 @@ class NoteCard extends StatelessWidget {
                     ),
                     if (provenance.isNotEmpty) ...[
                       const SizedBox(width: 12),
-                      Text(
-                        provenance,
-                        style: textTheme.bodySmall
-                            ?.copyWith(color: tokens.textMuted),
+                      Flexible(
+                        child: Text(
+                          provenance,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.bodySmall
+                              ?.copyWith(color: tokens.textMuted),
+                        ),
                       ),
                     ],
                     if (difficulty != null) ...[

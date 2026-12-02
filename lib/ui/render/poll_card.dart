@@ -338,6 +338,12 @@ class _OptionTile extends StatelessWidget {
   final bool multiple;
   final VoidCallback onTap;
 
+  static String _voteShare(int votes, int? totalVoters) {
+    final total = totalVoters;
+    if (total == null || total <= 0) return '$votes';
+    return '${((votes / total) * 100).round()}%';
+  }
+
   @override
   Widget build(BuildContext context) {
     final color = Theme.of(context).colorScheme.primary;
@@ -380,7 +386,14 @@ class _OptionTile extends StatelessWidget {
                   ),
                   const SizedBox(width: 8),
                   Expanded(child: Text(label)),
-                  if (votes != null) Text('$votes'),
+                  if (votes != null)
+                    Text(
+                      _voteShare(votes!, totalVoters),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                 ],
               ),
             ),
