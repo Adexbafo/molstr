@@ -479,7 +479,6 @@ class _MolStrShellState extends State<MolStrShell> {
       relayService: widget.relayService,
       relays: widget.relays,
       loadImages: widget.loadImages,
-      onOpenSupport: _openSupport,
       onRemoveIdentity: _removeIdentity,
       onAccountsChanged: _loadIdentity,
     );

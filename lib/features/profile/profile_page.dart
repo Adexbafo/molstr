@@ -27,7 +27,6 @@ class ProfilePage extends StatefulWidget {
     required this.relays,
     required this.loadImages,
     required this.identityService,
-    required this.onOpenSupport,
     required this.onRemoveIdentity,
     required this.onAccountsChanged,
   });
@@ -37,7 +36,6 @@ class ProfilePage extends StatefulWidget {
   final RelayService relayService;
   final List<String> relays;
   final bool loadImages;
-  final VoidCallback onOpenSupport;
   final VoidCallback onRemoveIdentity;
   final VoidCallback onAccountsChanged;
 
@@ -317,7 +315,7 @@ class _ProfilePageState extends State<ProfilePage>
         child: Column(
           children: [
             SizedBox(
-              height: hasBanner ? 110 : 72,
+              height: hasBanner ? 84 : 60,
               width: double.infinity,
               child: hasBanner
                   ? Image.network(
@@ -328,7 +326,7 @@ class _ProfilePageState extends State<ProfilePage>
                   : _bannerGradient(),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -336,7 +334,7 @@ class _ProfilePageState extends State<ProfilePage>
                     name: name,
                     picture: picture,
                     loadImages: widget.loadImages,
-                    radius: 40,
+                    radius: 34,
                   ),
                   const SizedBox(width: 16),
                   Expanded(
@@ -435,11 +433,6 @@ class _ProfilePageState extends State<ProfilePage>
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  OutlinedButton.icon(
-                    onPressed: widget.onOpenSupport,
-                    icon: const Icon(Icons.favorite_outline),
-                    label: const Text('Support MolStr'),
-                  ),
                   TextButton.icon(
                     onPressed: () => launchUrl(
                       Uri.parse('https://njump.me/${widget.identity.npub}'),
