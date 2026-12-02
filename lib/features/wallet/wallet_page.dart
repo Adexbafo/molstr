@@ -55,8 +55,13 @@ class _WalletPageState extends State<WalletPage> {
   }
 
   Future<void> _restore() async {
-    final connection = await _store.load();
-    final encryption = await _store.loadEncryption();
+    final me = await widget.identityService.currentIdentity();
+    if (me == null) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+    final connection = await _store.load(me.pubkey);
+    final encryption = await _store.loadEncryption(me.pubkey);
     if (!mounted) return;
 
     if (connection == null) {
@@ -88,6 +93,16 @@ class _WalletPageState extends State<WalletPage> {
       _error = null;
     });
 
+    final me = await widget.identityService.currentIdentity();
+    if (!mounted) return;
+    if (me == null) {
+      setState(() {
+        _busy = false;
+        _error = 'Connect a key in Profile to use the wallet.';
+      });
+      return;
+    }
+
     try {
       final connection = NwcConnection.parse(uri);
       final info = await fetchWalletInfo(
@@ -104,8 +119,8 @@ class _WalletPageState extends State<WalletPage> {
         return;
       }
 
-      await _store.save(uri);
-      await _store.saveEncryption(NwcEncryption.nip44V2);
+      await _store.save(me.pubkey, uri);
+      await _store.saveEncryption(me.pubkey, NwcEncryption.nip44V2);
       if (!mounted) return;
 
       _uriController.clear();
@@ -136,6 +151,11 @@ class _WalletPageState extends State<WalletPage> {
   Future<void> _checkStatus() async {
     final connection = _connection;
     if (connection == null || _busy) return;
+    final me = await widget.identityService.currentIdentity();
+    if (me == null) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
 
     setState(() {
       _busy = true;
@@ -165,7 +185,7 @@ class _WalletPageState extends State<WalletPage> {
       if (response == null) continue;
 
       _encryption = mode;
-      await _store.saveEncryption(mode);
+      await _store.saveEncryption(me.pubkey, mode);
       if (!mounted) return;
 
       if (!response.success) {
@@ -246,8 +266,10 @@ class _WalletPageState extends State<WalletPage> {
       ),
     );
 
-    if (confirmed != true) return;
-    await _store.clear();
+    if (confirmed != true || !mounted) return;
+    final me = await widget.identityService.currentIdentity();
+    if (me == null || !mounted) return;
+    await _store.clear(me.pubkey);
     if (!mounted) return;
 
     setState(() {

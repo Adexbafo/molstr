@@ -97,8 +97,14 @@ class _ZapSheetState extends State<ZapSheet> {
 
   Future<void> _loadWallet() async {
     try {
-      final connection = await _nwcStore.load();
-      final encryption = await _nwcStore.loadEncryption();
+      final me = await widget.identityService.currentIdentity();
+      if (me == null) {
+        if (!mounted) return;
+        setState(() => _walletLoading = false);
+        return;
+      }
+      final connection = await _nwcStore.load(me.pubkey);
+      final encryption = await _nwcStore.loadEncryption(me.pubkey);
 
       if (!mounted) return;
 

@@ -41,7 +41,12 @@ class _ToolsPageState extends State<ToolsPage> {
 
   Future<void> _testNwcConnection() async {
     final store = NwcStore();
-    final connection = await store.load();
+    final me = _identity;
+    if (me == null) {
+      _message('Connect a key in Profile first.');
+      return;
+    }
+    final connection = await store.load(me.pubkey);
     if (connection == null) {
       _message('No NWC wallet connected. Connect one in Wallet first.');
       return;
@@ -49,7 +54,8 @@ class _ToolsPageState extends State<ToolsPage> {
 
     setState(() => _testingNwc = true);
     try {
-      final NwcEncryption encryption = await store.loadEncryption();
+      final NwcEncryption encryption =
+          await store.loadEncryption(me.pubkey);
       final response = await walletGetInfo(
         connection: connection,
         relayService: widget.relayService,
