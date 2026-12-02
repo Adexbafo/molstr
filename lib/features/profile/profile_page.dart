@@ -349,9 +349,20 @@ class _ProfilePageState extends State<ProfilePage>
                         InkWell(
                           onTap: () =>
                               _copy(widget.identity.npub, 'npub copied.'),
-                          child: Text(
-                            shortNpub(widget.identity.npub),
-                            style: textTheme.bodySmall,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                shortNpub(widget.identity.npub),
+                                style: textTheme.bodySmall,
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.copy,
+                                size: 12,
+                                color: textTheme.bodySmall?.color,
+                              ),
+                            ],
                           ),
                         ),
                         if (profile?.nip05 != null) ...[
@@ -369,7 +380,10 @@ class _ProfilePageState extends State<ProfilePage>
                         ),
                         if (profile?.about != null) ...[
                           const SizedBox(height: 8),
-                          Text(profile!.about!),
+                          Text(
+                            profile!.about!,
+                            style: textTheme.bodySmall,
+                          ),
                         ],
                         if (lud16 != null) ...[
                           const SizedBox(height: 8),
@@ -427,87 +441,135 @@ class _ProfilePageState extends State<ProfilePage>
               ),
             ),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  TextButton.icon(
-                    onPressed: () => launchUrl(
-                      Uri.parse('https://njump.me/${widget.identity.npub}'),
-                      mode: LaunchMode.externalApplication,
-                    ),
-                    icon: const Icon(Icons.open_in_new),
-                    label: const Text('View on njump'),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      final saved = await Navigator.of(context).push<bool>(
-                        MaterialPageRoute<bool>(
-                          builder: (_) => ProfileEditorPage(
+                  // Primary actions (beta redesign #3): what you do often.
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final saved =
+                                await Navigator.of(context).push<bool>(
+                              MaterialPageRoute<bool>(
+                                builder: (_) => ProfileEditorPage(
+                                  identityService: widget.identityService,
+                                  relayService: widget.relayService,
+                                  relays: widget.relays,
+                                  current: profile,
+                                  loadImages: widget.loadImages,
+                                ),
+                              ),
+                            );
+                            if (saved == true) _load();
+                          },
+                          icon: const Icon(Icons.edit_outlined),
+                          label: const Text('Edit profile'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            final interactions = InteractionsScope.of(context);
+                            if (interactions == null) return;
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => SavedNotesPage(
+                                  interactions: interactions,
+                                  loadImages: widget.loadImages,
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.bookmarks_outlined),
+                          label: const Text('Saved'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => showAccountSwitcherSheet(
+                            context: context,
                             identityService: widget.identityService,
+                            activeIdentity: widget.identity,
+                            onRefresh: widget.onAccountsChanged,
                             relayService: widget.relayService,
                             relays: widget.relays,
-                            current: profile,
-                            loadImages: widget.loadImages,
+                          ),
+                          icon: const Icon(Icons.switch_account),
+                          label: const Text('Accounts'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  // Secondary + destructive actions live behind ⋮ so they
+                  // stop competing with the primary row. 'Remove' routes
+                  // into main.dart's confirmation dialog — destructive
+                  // account operations never fire directly (beta #3).
+                  PopupMenuButton<String>(
+                    tooltip: 'More profile actions',
+                    icon: const Icon(Icons.more_vert),
+                    onSelected: (value) {
+                      if (value == 'njump') {
+                        launchUrl(
+                          Uri.parse(
+                            'https://njump.me/${widget.identity.npub}',
+                          ),
+                          mode: LaunchMode.externalApplication,
+                        );
+                      } else if (value == 'remove') {
+                        widget.onRemoveIdentity();
+                      }
+                    },
+                    itemBuilder: (context) => <PopupMenuEntry<String>>[
+                      const PopupMenuItem(
+                        value: 'njump',
+                        child: ListTile(
+                          leading: Icon(Icons.open_in_new),
+                          title: Text('View on njump'),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'remove',
+                        child: ListTile(
+                          leading: Icon(
+                            Icons.delete_outline,
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                          title: Text(
+                            widget.identity.type == IdentityType.localKey
+                                ? 'Remove local key'
+                                : 'Remove account',
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
                           ),
                         ),
-                      );
-                      if (saved == true) _load();
-                    },
-                    icon: const Icon(Icons.edit_outlined),
-                    label: const Text('Edit profile'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      final interactions = InteractionsScope.of(context);
-                      if (interactions == null) return;
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => SavedNotesPage(
-                            interactions: interactions,
-                            loadImages: widget.loadImages,
-                          ),
-                        ),
-                      );
-                    },
-                    icon: const Icon(Icons.bookmarks_outlined),
-                    label: const Text('Saved'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () => showAccountSwitcherSheet(
-                      context: context,
-                      identityService: widget.identityService,
-                      activeIdentity: widget.identity,
-                      onRefresh: widget.onAccountsChanged,
-                      relayService: widget.relayService,
-                      relays: widget.relays,
-                    ),
-                    icon: const Icon(Icons.switch_account),
-                    label: const Text('Accounts'),
-                  ),
-                  const SizedBox(width: 8),
-                  TextButton.icon(
-                    onPressed: widget.onRemoveIdentity,
-                    icon: const Icon(Icons.delete_outline),
-                    label: Text(
-                      widget.identity.type == IdentityType.localKey
-                          ? 'Remove local key'
-                          : 'Remove account',
-                    ),
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
             const SizedBox(height: 12),
+            // Stats presentation (beta redesign #4): number above label,
+            // tap to switch section; the tabs themselves stay plain.
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+              child: _ProfileStatsBar(
+                notes: notes.length + _pinned.length,
+                polls: pollCount,
+                replies: replies.length,
+                controller: _tabs,
+              ),
+            ),
+            const SizedBox(height: 4),
             TabBar(
               controller: _tabs,
-              tabs: [
-                Tab(text: 'Notes (${notes.length + _pinned.length})'),
-                Tab(text: 'Polls ($pollCount)'),
-                Tab(text: 'Replies (${replies.length})'),
+              tabs: const [
+                Tab(text: 'Notes'),
+                Tab(text: 'Polls'),
+                Tab(text: 'Replies'),
               ],
             ),
             Expanded(
@@ -542,4 +604,52 @@ class _ProfilePageState extends State<ProfilePage>
           ),
         ),
       );
+}
+
+/// Number-above-label statistics row (beta redesign #4). Each cell taps
+/// through to its section via [controller].
+class _ProfileStatsBar extends StatelessWidget {
+  const _ProfileStatsBar({
+    required this.notes,
+    required this.polls,
+    required this.replies,
+    required this.controller,
+  });
+
+  final int notes;
+  final int polls;
+  final int replies;
+  final TabController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    Widget cell(int count, String label, int index) => Expanded(
+          child: InkWell(
+            onTap: () => controller.animateTo(index),
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Column(
+                children: [
+                  Text(
+                    '$count',
+                    style: textTheme.titleLarge
+                        ?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                  Text(label, style: textTheme.bodySmall),
+                ],
+              ),
+            ),
+          ),
+        );
+
+    return Row(
+      children: [
+        cell(notes, 'Notes', 0),
+        cell(polls, 'Polls', 1),
+        cell(replies, 'Replies', 2),
+      ],
+    );
+  }
 }
