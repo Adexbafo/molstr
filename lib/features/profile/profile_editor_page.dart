@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -84,15 +83,11 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
       type: FileType.custom,
       allowedExtensions: ['png', 'jpg', 'jpeg', 'webp'],
     );
-    if (result == null || result.isEmpty) return;
+    if (result.isEmpty) return;
 
     final picked = result.single;
     final bytes = await picked.readAsBytes();
 
-    if (bytes == null) {
-      _message('Could not read the image.');
-      return;
-    }
     if (bytes.length > 5 * 1024 * 1024) {
       _message('Image is larger than 5 MB.');
       return;
@@ -143,14 +138,6 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
           }
         });
       }
-    }
-  }
-
-  Future<List<int>?> _readPath(String path) async {
-    try {
-      return await File(path).readAsBytes();
-    } catch (_) {
-      return null;
     }
   }
 

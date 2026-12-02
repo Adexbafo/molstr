@@ -1,4 +1,3 @@
-import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -161,14 +160,10 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
       type: FileType.custom,
       allowedExtensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'],
     );
-    if (result == null || result.isEmpty) return;
+    if (result.isEmpty) return;
     final picked = result.single;
 
     final bytes = await picked.readAsBytes();
-    if (bytes == null) {
-      _showMessage('Could not read the image.');
-      return;
-    }
     if (bytes.length > 5 * 1024 * 1024) {
       _showMessage('Image is larger than 5 MB.');
       return;
@@ -201,7 +196,7 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
       allowedExtensions: ['mp4', 'webm', 'mov'],
     );
 
-    if (result == null || result.isEmpty) return;
+    if (result.isEmpty) return;
 
     final picked = result.single;
     final mimeType = VideoPolicy.mimeTypeForFilename(picked.name);
@@ -292,14 +287,6 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
       if (mounted) {
         setState(() => _attaching = false);
       }
-    }
-  }
-
-  Future<List<int>?> _readPath(String path) async {
-    try {
-      return await File(path).readAsBytes();
-    } catch (_) {
-      return null;
     }
   }
 
