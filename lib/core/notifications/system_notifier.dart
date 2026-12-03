@@ -5,7 +5,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 /// Decision core (pure, unit-tested): should a system notification fire for
 /// the current unread deltas? Returns null when nothing should be shown.
-@visibleForTesting
+/// Public production API — called from the shell's unread listener.
 ({bool show, int notifications, int messages})? decideSystemNotification({
   required int notifications,
   required int messages,
