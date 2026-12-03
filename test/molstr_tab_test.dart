@@ -23,8 +23,8 @@ void main() {
         MolStrTab.discover,
         MolStrTab.messages,
         MolStrTab.notifications,
-        MolStrTab.profile,
         MolStrTab.wallet,
+        MolStrTab.profile,
       ]);
       expect(MolStrTab.primary.length, 6);
       // Secondary destinations stay out of the bottom bar.

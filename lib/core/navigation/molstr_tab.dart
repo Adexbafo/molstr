@@ -9,8 +9,8 @@ import 'package:flutter/material.dart';
 ///
 /// Layout contract (beta redesign, user-approved):
 ///  * [primary] — the six destinations shown in the phone bottom bar
-///    (icons only). Home · Discover · Messages · Notifications · Profile ·
-///    Wallet.
+///    (icons only). Home · Discover · Messages · Notifications · Wallet ·
+///    Profile (profile outermost, beta day-2 preference).
 ///  * [games] and [settings] are secondary: reachable from the top bar
 ///    (gear icon and the ⋮ menu) and from the desktop rail, not the bottom
 ///    bar.
@@ -30,8 +30,8 @@ enum MolStrTab {
     discover,
     messages,
     notifications,
-    profile,
     wallet,
+    profile,
   ];
 
   String get label => switch (this) {
