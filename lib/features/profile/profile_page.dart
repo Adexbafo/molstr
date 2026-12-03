@@ -309,11 +309,17 @@ class _ProfilePageState extends State<ProfilePage>
     final hasBanner =
         banner != null && widget.loadImages && banner.startsWith('https://');
 
+    // Beta day-2 #3/#4: ONE unified scroll — banner, identity and actions
+    // scroll away with the note cards; the Notes/Polls/Replies tabs stay
+    // pinned (NestedScrollView).
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 760),
-        child: Column(
-          children: [
+        child: NestedScrollView(
+          headerSliverBuilder: (context, innerBoxIsScrolled) => [
+            SliverToBoxAdapter(
+              child: Column(
+                children: [
             SizedBox(
               height: hasBanner ? 84 : 60,
               width: double.infinity,
@@ -447,59 +453,11 @@ class _ProfilePageState extends State<ProfilePage>
                 children: [
                   // Primary actions (beta redesign #3): what you do often.
                   Expanded(
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: () async {
-                            final saved =
-                                await Navigator.of(context).push<bool>(
-                              MaterialPageRoute<bool>(
-                                builder: (_) => ProfileEditorPage(
-                                  identityService: widget.identityService,
-                                  relayService: widget.relayService,
-                                  relays: widget.relays,
-                                  current: profile,
-                                  loadImages: widget.loadImages,
-                                ),
-                              ),
-                            );
-                            if (saved == true) _load();
-                          },
-                          icon: const Icon(Icons.edit_outlined),
-                          label: const Text('Edit profile'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: () {
-                            final interactions = InteractionsScope.of(context);
-                            if (interactions == null) return;
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => SavedNotesPage(
-                                  interactions: interactions,
-                                  loadImages: widget.loadImages,
-                                ),
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.bookmarks_outlined),
-                          label: const Text('Saved'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: () => showAccountSwitcherSheet(
-                            context: context,
-                            identityService: widget.identityService,
-                            activeIdentity: widget.identity,
-                            onRefresh: widget.onAccountsChanged,
-                            relayService: widget.relayService,
-                            relays: widget.relays,
-                          ),
-                          icon: const Icon(Icons.switch_account),
-                          label: const Text('Accounts'),
-                        ),
-                      ],
+                    child: _ProfileActions(
+                      compact: MediaQuery.sizeOf(context).width < 600,
+                      onEdit: _openEditor,
+                      onSaved: _openSaved,
+                      onAccounts: _openAccounts,
                     ),
                   ),
                   // Secondary + destructive actions live behind ⋮ so they
@@ -551,40 +509,83 @@ class _ProfilePageState extends State<ProfilePage>
                 ],
               ),
             ),
-            const SizedBox(height: 12),
-            // Beta day-2 finding #13: the stats bar duplicated the tabs
-            // (two Notes/Polls/Replies rows). Counts live in the tab bar
-            // only.
-            TabBar(
-              controller: _tabs,
-              tabs: [
-                Tab(text: 'Notes (${notes.length + _pinned.length})'),
-                Tab(text: 'Polls ($pollCount)'),
-                Tab(text: 'Replies (${replies.length})'),
-              ],
-            ),
-            Expanded(
-              child: TabBarView(
-                controller: _tabs,
-                children: [
-                  ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: _notesWithPins(notes),
-                  ),
-                  ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: _pollCards(),
-                  ),
-                  ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: _notesTab(replies),
-                  ),
+            const SizedBox(height: 4),
                 ],
               ),
             ),
+            // Counts live in the tab labels only (beta day-2 #13).
+            SliverPersistentHeader(
+              pinned: true,
+              delegate: _PinnedTabBarDelegate(
+                tabBar: TabBar(
+                  controller: _tabs,
+                  tabs: [
+                    Tab(text: 'Notes (${notes.length + _pinned.length})'),
+                    Tab(text: 'Polls ($pollCount)'),
+                    Tab(text: 'Replies (${replies.length})'),
+                  ],
+                ),
+              ),
+            ),
           ],
+          body: TabBarView(
+            controller: _tabs,
+            children: [
+              ListView(
+                padding: const EdgeInsets.all(16),
+                children: _notesWithPins(notes),
+              ),
+              ListView(
+                padding: const EdgeInsets.all(16),
+                children: _pollCards(),
+              ),
+              ListView(
+                padding: const EdgeInsets.all(16),
+                children: _notesTab(replies),
+              ),
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  Future<void> _openEditor() async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => ProfileEditorPage(
+          identityService: widget.identityService,
+          relayService: widget.relayService,
+          relays: widget.relays,
+          current: _result?.profiles[widget.identity.pubkey],
+          loadImages: widget.loadImages,
+        ),
+      ),
+    );
+    if (saved == true) _load();
+  }
+
+  void _openSaved() {
+    final interactions = InteractionsScope.of(context);
+    if (interactions == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SavedNotesPage(
+          interactions: interactions,
+          loadImages: widget.loadImages,
+        ),
+      ),
+    );
+  }
+
+  void _openAccounts() {
+    showAccountSwitcherSheet(
+      context: context,
+      identityService: widget.identityService,
+      activeIdentity: widget.identity,
+      onRefresh: widget.onAccountsChanged,
+      relayService: widget.relayService,
+      relays: widget.relays,
     );
   }
 
@@ -595,4 +596,98 @@ class _ProfilePageState extends State<ProfilePage>
           ),
         ),
       );
+}
+
+/// Keeps the Notes/Polls/Replies tabs visible while the profile header
+/// scrolls away (beta day-2 #3: one unified scroll).
+class _PinnedTabBarDelegate extends SliverPersistentHeaderDelegate {
+  const _PinnedTabBarDelegate({required this.tabBar});
+
+  final TabBar tabBar;
+
+  @override
+  double get minExtent => tabBar.preferredSize.height;
+
+  @override
+  double get maxExtent => tabBar.preferredSize.height;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    return ColoredBox(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: tabBar,
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _PinnedTabBarDelegate oldDelegate) => false;
+}
+
+/// Primary profile actions: icons only on compact (phone) widths —
+/// beta day-2 #3 — labeled buttons retained on desktop widths.
+class _ProfileActions extends StatelessWidget {
+  const _ProfileActions({
+    required this.compact,
+    required this.onEdit,
+    required this.onSaved,
+    required this.onAccounts,
+  });
+
+  final bool compact;
+  final VoidCallback onEdit;
+  final VoidCallback onSaved;
+  final VoidCallback onAccounts;
+
+  @override
+  Widget build(BuildContext context) {
+    if (compact) {
+      return Row(
+        children: [
+          IconButton(
+            tooltip: 'Edit profile',
+            onPressed: onEdit,
+            icon: const Icon(Icons.edit_outlined),
+          ),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: 'Saved notes',
+            onPressed: onSaved,
+            icon: const Icon(Icons.bookmarks_outlined),
+          ),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: 'Accounts',
+            onPressed: onAccounts,
+            icon: const Icon(Icons.switch_account),
+          ),
+        ],
+      );
+    }
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        OutlinedButton.icon(
+          onPressed: onEdit,
+          icon: const Icon(Icons.edit_outlined),
+          label: const Text('Edit profile'),
+        ),
+        OutlinedButton.icon(
+          onPressed: onSaved,
+          icon: const Icon(Icons.bookmarks_outlined),
+          label: const Text('Saved'),
+        ),
+        OutlinedButton.icon(
+          onPressed: onAccounts,
+          icon: const Icon(Icons.switch_account),
+          label: const Text('Accounts'),
+        ),
+      ],
+    );
+  }
 }
