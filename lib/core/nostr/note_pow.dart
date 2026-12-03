@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import 'nostr_event.dart';
@@ -59,6 +62,9 @@ int? powDifficultyFromTags(List<List<String>> tags) {
   return null;
 }
 
+/// The highest difficulty the composer ladder offers.
+const maxPowBits = 24;
+
 Future<MinedNote> mineTextNote({
   required String pubkey,
   required int createdAt,
@@ -66,8 +72,9 @@ Future<MinedNote> mineTextNote({
   required List<List<String>> tags,
   required int bits,
 }) {
-  if (bits < 1 || bits > 12) {
-    throw const NotePowException('Choose a difficulty between 1 and 12 bits.');
+  if (bits < 1 || bits > maxPowBits) {
+    throw const NotePowException(
+        'Choose a difficulty between 1 and 24 bits.');
   }
 
   return compute(
@@ -90,12 +97,71 @@ MinedNote _mine(_Work work) {
     nonceTag,
   ];
 
-  final stopwatch = Stopwatch()..start();
-  for (var nonce = 0;
-      nonce < 65536 && stopwatch.elapsedMilliseconds < 4000;
-      nonce++) {
-    nonceTag[1] = '$nonce';
+  // Serialize the event exactly once and locate the nonce inside the
+  // serialized JSON. Every attempt then only splices the new nonce into the
+  // byte buffer and re-hashes — no jsonEncode per attempt, which makes the
+  // upper half of the difficulty ladder (16/20/24) practical on phones.
+  final serialized = jsonEncode([
+    0,
+    work.pubkey,
+    work.createdAt,
+    1,
+    tags,
+    work.content,
+  ]);
+  const marker = '"nonce","';
+  final markerIdx = serialized.lastIndexOf(marker);
+  final closeQuote =
+      markerIdx < 0 ? -1 : serialized.indexOf('"', markerIdx + marker.length);
 
+  final Stopwatch stopwatch = Stopwatch()..start();
+  if (markerIdx >= 0 && closeQuote > markerIdx) {
+    final prefix = utf8.encode(serialized.substring(0, markerIdx + marker.length));
+    final suffix = utf8.encode(serialized.substring(closeQuote));
+    final buffer = Uint8List(prefix.length + 20 + suffix.length);
+    buffer.setRange(0, prefix.length, prefix);
+
+    for (var nonce = 0; ; nonce++) {
+      if (stopwatch.elapsed > const Duration(minutes: 2)) {
+        throw const NotePowException(
+            'Proof of work took over two minutes. Try a lower difficulty.');
+      }
+      final digits = utf8.encode('$nonce');
+      buffer.setRange(prefix.length, prefix.length + digits.length, digits);
+      buffer.setRange(
+          prefix.length + digits.length,
+          prefix.length + digits.length + suffix.length,
+          suffix);
+      final id = sha256
+          .convert(buffer.sublist(0, prefix.length + digits.length + suffix.length))
+          .toString();
+      if (leadingZeroBits(id) >= work.bits) {
+        nonceTag[1] = '$nonce';
+        // Fail-safe: the spliced bytes must hash identically to the regular
+        // serialization path, otherwise never publish.
+        final canonical = NostrEvent.computeId(
+          pubkey: work.pubkey,
+          createdAt: work.createdAt,
+          kind: 1,
+          tags: tags,
+          content: work.content,
+        );
+        if (canonical != id) {
+          throw const NotePowException(
+              'Mined proof of work did not match the event. Nothing was sent.');
+        }
+        return (id: id, createdAt: work.createdAt, tags: tags);
+      }
+    }
+  }
+
+  // Fallback: canonical path (should not normally be reached).
+  for (var nonce = 0; ; nonce++) {
+    if (stopwatch.elapsed > const Duration(minutes: 2)) {
+      throw const NotePowException(
+          'Proof of work took over two minutes. Try a lower difficulty.');
+    }
+    nonceTag[1] = '$nonce';
     final id = NostrEvent.computeId(
       pubkey: work.pubkey,
       createdAt: work.createdAt,
@@ -103,13 +169,8 @@ MinedNote _mine(_Work work) {
       tags: tags,
       content: work.content,
     );
-
     if (leadingZeroBits(id) >= work.bits) {
       return (id: id, createdAt: work.createdAt, tags: tags);
     }
   }
-
-  throw const NotePowException(
-    'Proof of work wasn’t found in time. Try 8 bits or turn it off.',
-  );
 }

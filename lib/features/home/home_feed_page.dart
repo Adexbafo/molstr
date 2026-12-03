@@ -435,14 +435,20 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
           },
         ),
         const SizedBox(height: 8),
+        // Compact chips so all four fit ~2 rows on a 340px phone instead of
+        // stacking into four full-height rows (beta day-3 feedback).
         Wrap(
-          spacing: 8,
-          runSpacing: 8,
+          spacing: 6,
+          runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             FilterChip(
               label: const Text('Hide replies'),
               selected: _hideReplies,
+              labelStyle: const TextStyle(fontSize: 13),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
               onSelected: (selected) {
                 setState(() => _hideReplies = selected);
               },
@@ -450,6 +456,10 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
             FilterChip(
               label: const Text('Named authors only'),
               selected: _namedOnly,
+              labelStyle: const TextStyle(fontSize: 13),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
               onSelected: (selected) {
                 setState(() => _namedOnly = selected);
               },
@@ -463,6 +473,10 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
                   _loadingTrust ? 'Loading trust list…' : 'Web of Trust only',
                 ),
                 selected: _trustedAuthors != null,
+                labelStyle: const TextStyle(fontSize: 13),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              visualDensity: VisualDensity.compact,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 onSelected: widget.viewerPubkey == null || _loadingTrust
                     ? null
                     : (selected) {
@@ -482,6 +496,10 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
               child: FilterChip(
                 label: const Text('Hide repeated notes'),
                 selected: _hideRepeats,
+                labelStyle: const TextStyle(fontSize: 13),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              visualDensity: VisualDensity.compact,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 onSelected: (selected) {
                   setState(() => _hideRepeats = selected);
                 },

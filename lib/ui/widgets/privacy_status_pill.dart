@@ -189,38 +189,35 @@ class _InspectorBody extends StatelessWidget {
               style: textTheme.bodySmall?.copyWith(color: tokens.textMuted),
             )
           else
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 220),
-              child: ListView(
-                shrinkWrap: true,
-                children: [
-                  for (final relay in relays)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 3),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.dns_outlined,
-                            size: 14,
-                            color: tokens.textMuted,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              relay,
-                              style: tokens.mono.copyWith(
-                                fontSize: 12,
-                                color: textTheme.bodyMedium?.color,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
+            // Plain Column, NOT a ListView: AlertDialog sizes its content by
+            // intrinsic dimensions and RenderShrinkWrappingViewport throws on
+            // intrinsic queries — the dialog used to fail layout behind the
+            // modal barrier ("app dims and stops responding"). The outer
+            // SingleChildScrollView already handles overflow.
+            for (final relay in relays)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.dns_outlined,
+                      size: 14,
+                      color: tokens.textMuted,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        relay,
+                        style: tokens.mono.copyWith(
+                          fontSize: 12,
+                          color: textTheme.bodyMedium?.color,
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                ],
+                  ],
+                ),
               ),
-            ),
           const SizedBox(height: 16),
           Wrap(
             spacing: 8,
