@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../core/network/tor_proxy_service.dart';
+import '../../ui/theme/app_design_tokens.dart';
 
 class TorProxySettingsCard extends StatefulWidget {
   const TorProxySettingsCard({super.key, required this.service});
@@ -18,6 +19,12 @@ class _TorProxySettingsCardState extends State<TorProxySettingsCard> {
   late bool _enabled;
   bool _saving = false;
   bool _testing = false;
+
+  /// Result of the last MANUAL proxy test. Never populated automatically:
+  /// probing the proxy is a network action, so it fires only when the user
+  /// taps 'Test connection'.
+  bool? _lastTestOk;
+  String? _lastTestDetail;
 
   @override
   void initState() {
@@ -106,7 +113,12 @@ class _TorProxySettingsCardState extends State<TorProxySettingsCard> {
         host: _hostController.text,
         port: _readPort(),
       );
-      _showMessage('SOCKS5 proxy connection successful.');
+      if (!mounted) return;
+      setState(() {
+        _lastTestOk = true;
+        _lastTestDetail =
+            'SOCKS5 proxy answered at ${_hostController.text}:${_readPort()}.';
+      });
     } catch (error) {
       final String message;
       if (error is SocketException) {
@@ -118,7 +130,11 @@ class _TorProxySettingsCardState extends State<TorProxySettingsCard> {
       } else {
         message = 'Tor proxy test failed: $error';
       }
-      _showMessage(message);
+      if (!mounted) return;
+      setState(() {
+        _lastTestOk = false;
+        _lastTestDetail = message;
+      });
     } finally {
       if (mounted) setState(() => _testing = false);
     }
@@ -178,10 +194,21 @@ class _TorProxySettingsCardState extends State<TorProxySettingsCard> {
               ],
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Run Tor separately (Orbot on Android, system Tor elsewhere). '
-              'iOS support is not available yet. If the test says no proxy '
-              'answered, start Orbot and test again.',
+            const Text('Setting this up'),
+            const SizedBox(height: 4),
+            _SetupBullet(
+              text: 'Android — install Orbot (Guardian Project) from the Play '
+                  'Store or F-Droid, tap Start, then test here. Default SOCKS '
+                  'port: 9050.',
+            ),
+            _SetupBullet(
+              text: 'Linux — install tor (e.g. sudo apt install tor) and start '
+                  'it (sudo systemctl start tor). It listens on '
+                  '127.0.0.1:9050 by default.',
+            ),
+            _SetupBullet(
+              text: 'iOS is not supported yet. Traffic fails closed while the '
+                  'proxy is unreachable: nothing leaks, but nothing loads.',
             ),
             const SizedBox(height: 12),
             Wrap(
@@ -204,8 +231,50 @@ class _TorProxySettingsCardState extends State<TorProxySettingsCard> {
                 ),
               ],
             ),
+            if (_lastTestOk != null) ...[
+              const SizedBox(height: 12),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    _lastTestOk!
+                        ? Icons.check_circle_outline
+                        : Icons.error_outline,
+                    size: 20,
+                    color: _lastTestOk!
+                        ? context.tokens.statusSecure
+                        : context.tokens.statusWarning,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(_lastTestDetail!),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _SetupBullet extends StatelessWidget {
+  const _SetupBullet({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodySmall;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('•  '),
+          Expanded(child: Text(text, style: style)),
+        ],
       ),
     );
   }
