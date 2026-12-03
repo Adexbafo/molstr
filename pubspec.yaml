@@ -42,6 +42,17 @@ flutter:
     - assets/logo/molstr_icon.svg
 
   fonts:
+    # Inter (OFL, rsms/inter v4.1) — bundled per beta day-2 finding #10.
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/inter/Inter-Regular.ttf
+        - asset: assets/fonts/inter/Inter-Italic.ttf
+          style: italic
+        - asset: assets/fonts/inter/Inter-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/inter/Inter-Bold.ttf
+          weight: 700
+
     - family: Atkinson Hyperlegible
       fonts:
         - asset: assets/fonts/atkinson_hyperlegible/AtkinsonHyperlegible-Regular.ttf

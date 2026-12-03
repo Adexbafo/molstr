@@ -16,12 +16,16 @@ class MolStrColors {
 
 enum MolStrPreset {
   nightInk,
+  plum,
+  slate,
   paper,
   highContrast,
   orchid;
 
   String get label => switch (this) {
         nightInk => 'Night Ink',
+        plum => 'Plum',
+        slate => 'Slate',
         paper => 'Paper',
         highContrast => 'High Contrast',
         orchid => 'Orchid',
@@ -31,12 +35,14 @@ enum MolStrPreset {
 enum MolStrFont {
   system,
   atkinson,
-  jetbrainsMono;
+  jetbrainsMono,
+  inter;
 
   String get label => switch (this) {
         system => 'System default',
         atkinson => 'Atkinson Hyperlegible',
         jetbrainsMono => 'JetBrains Mono',
+        inter => 'Inter',
       };
 
   /// Family name must match the `family:` in pubspec.yaml.
@@ -45,6 +51,7 @@ enum MolStrFont {
         system => null,
         atkinson => 'Atkinson Hyperlegible',
         jetbrainsMono => 'JetBrains Mono',
+        inter => 'Inter',
       };
 }
 
@@ -58,6 +65,8 @@ class MolStrTheme {
 
     final background = switch (preset) {
       MolStrPreset.nightInk => MolStrColors.ink,
+      MolStrPreset.plum => const Color(0xFF1A0F2E),
+      MolStrPreset.slate => const Color(0xFF0F1219),
       MolStrPreset.paper => const Color(0xFFFAF7F2),
       MolStrPreset.highContrast => Colors.black,
       MolStrPreset.orchid => const Color(0xFF261033),
@@ -65,6 +74,8 @@ class MolStrTheme {
 
     final surface = switch (preset) {
       MolStrPreset.nightInk => MolStrColors.cardDark,
+      MolStrPreset.plum => const Color(0xFF261645),
+      MolStrPreset.slate => const Color(0xFF181D28),
       MolStrPreset.paper => Colors.white,
       MolStrPreset.highContrast => Colors.black,
       MolStrPreset.orchid => const Color(0xFF391B49),
@@ -72,6 +83,8 @@ class MolStrTheme {
 
     final accent = switch (preset) {
       MolStrPreset.nightInk => MolStrColors.lightPurple,
+      MolStrPreset.plum => const Color(0xFFC084FC),
+      MolStrPreset.slate => const Color(0xFFA5B4FC),
       MolStrPreset.paper => MolStrColors.deepPurple,
       MolStrPreset.highContrast => Colors.white,
       MolStrPreset.orchid => const Color(0xFFF0ABFC),
@@ -113,6 +126,24 @@ class MolStrTheme {
           statusSecure: const Color(0xFF059669),
           statusWarning: const Color(0xFFB45309),
           textMuted: const Color(0xFF6B6478),
+        ),
+      MolStrPreset.plum => AppDesignTokens(
+          surfaceBase: const Color(0xFF1A0F2E),
+          surfaceCard: const Color(0xFF261645),
+          borderSubtle: const Color(0x2BFFFFFF),
+          accentPrimary: const Color(0xFFC084FC),
+          statusSecure: const Color(0xFF34D399),
+          statusWarning: const Color(0xFFFBBF24),
+          textMuted: const Color(0xFFB8A6D9),
+        ),
+      MolStrPreset.slate => AppDesignTokens(
+          surfaceBase: const Color(0xFF0F1219),
+          surfaceCard: const Color(0xFF181D28),
+          borderSubtle: const Color(0x24FFFFFF),
+          accentPrimary: const Color(0xFFA5B4FC),
+          statusSecure: const Color(0xFF34D399),
+          statusWarning: const Color(0xFFFBBF24),
+          textMuted: const Color(0xFF9AA5B8),
         ),
       MolStrPreset.highContrast => AppDesignTokens(
           surfaceBase: Colors.black,
