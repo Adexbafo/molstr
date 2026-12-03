@@ -10,6 +10,7 @@ import '../../core/payments/monero.dart';
 import '../../core/payments/zap_watch.dart';
 import '../payments/monero_sheet.dart';
 import '../payments/zap_sheet.dart';
+import '../theme/app_design_tokens.dart';
 import 'thread_page.dart';
 
 class NoteActionBar extends StatefulWidget {
@@ -277,25 +278,26 @@ class _NoteActionBarState extends State<NoteActionBar> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Quote note'),
-        content: SizedBox(
-          width: 440,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: controller,
-                autofocus: true,
-                minLines: 3,
-                maxLines: 6,
-                decoration: const InputDecoration(
-                  hintText: 'Add your thoughts… #hashtags',
-                  border: OutlineInputBorder(),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  minLines: 3,
+                  maxLines: 6,
+                  decoration: const InputDecoration(
+                    hintText: 'Add your thoughts… #hashtags',
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              Text(preview, style: Theme.of(context).textTheme.bodySmall),
-            ],
+                const SizedBox(height: 12),
+                Text(preview, style: Theme.of(context).textTheme.bodySmall),
+              ],
+            ),
           ),
         ),
         actions: [
@@ -465,7 +467,7 @@ class _NoteActionBarState extends State<NoteActionBar> {
                     : 'Zap with Bitcoin Lightning (observed on your relays)',
                 icon: Icons.bolt,
                 label: zapSats > 0 ? formatSats(zapSats) : null,
-                color: zapSats > 0 ? Colors.amber : null,
+                color: zapSats > 0 ? context.tokens.statusWarning : null,
                 pending: pending,
                 onTap: _busy ? null : _openZap,
               );
@@ -549,8 +551,9 @@ class _ActionCountButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final textStyle =
-        Theme.of(context).textTheme.bodySmall?.copyWith(color: color);
+    final textStyle = tabularStyle(
+      Theme.of(context).textTheme.bodySmall?.copyWith(color: color),
+    );
     final text = label ?? (count != null ? '$count' : null);
 
     return Tooltip(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/nostr/identity_service.dart';
+import '../../ui/theme/app_design_tokens.dart';
 
 class ImportKeyPage extends StatefulWidget {
   const ImportKeyPage({super.key});
@@ -59,53 +60,58 @@ class _ImportKeyPageState extends State<ImportKeyPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Import key')),
-      body: ListView(
-        padding: const EdgeInsets.all(24),
-        children: [
-          Text(
-            'Import your Nostr identity',
-            style: Theme.of(context).textTheme.headlineSmall,
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'Paste your nsec key. MolStr stores it in the operating system '
-            'secure storage. Never share your nsec with anyone.',
-          ),
-          const SizedBox(height: 24),
-          TextField(
-            controller: _controller,
-            obscureText: _obscure,
-            autocorrect: false,
-            enableSuggestions: false,
-            minLines: 1,
-            maxLines: _obscure ? 1 : 5,
-            decoration: InputDecoration(
-              labelText: 'nsec key',
-              border: const OutlineInputBorder(),
-              suffixIcon: IconButton(
-                tooltip: _obscure ? 'Show key' : 'Hide key',
-                onPressed: () {
-                  setState(() => _obscure = !_obscure);
-                },
-                icon: Icon(
-                  _obscure ? Icons.visibility : Icons.visibility_off,
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: MolStrWidths.formMax),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
+            shrinkWrap: true,
+            children: [
+              Text(
+                'Import your Nostr identity',
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Paste your nsec key. MolStr stores it in the operating system '
+                'secure storage. Never share your nsec with anyone.',
+              ),
+              const SizedBox(height: 24),
+              TextField(
+                controller: _controller,
+                obscureText: _obscure,
+                autocorrect: false,
+                enableSuggestions: false,
+                minLines: 1,
+                maxLines: _obscure ? 1 : 5,
+                decoration: InputDecoration(
+                  labelText: 'nsec key',
+                  suffixIcon: IconButton(
+                    tooltip: _obscure ? 'Show key' : 'Hide key',
+                    onPressed: () {
+                      setState(() => _obscure = !_obscure);
+                    },
+                    icon: Icon(
+                      _obscure ? Icons.visibility : Icons.visibility_off,
+                    ),
+                  ),
                 ),
               ),
-            ),
+              const SizedBox(height: 20),
+              FilledButton.icon(
+                onPressed: _saving ? null : _submit,
+                icon: _saving
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.login),
+                label: Text(_saving ? 'Importing...' : 'Import key'),
+              ),
+            ],
           ),
-          const SizedBox(height: 20),
-          FilledButton.icon(
-            onPressed: _saving ? null : _submit,
-            icon: _saving
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.login),
-            label: Text(_saving ? 'Importing...' : 'Import key'),
-          ),
-        ],
+        ),
       ),
     );
   }

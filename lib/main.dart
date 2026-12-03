@@ -29,6 +29,7 @@ import 'features/discover/discover_page.dart';
 
 const _themeKey = 'appearance.theme';
 const _fontKey = 'appearance.font';
+const _fontScaleKey = 'appearance.fontScale';
 const _imagesKey = 'privacy.loadImages';
 const _introDoneKey = 'onboarding.introDone';
 
@@ -74,6 +75,7 @@ class _MolStrAppState extends State<MolStrApp> {
   late bool _introDone;
   late MolStrPreset _preset;
   late MolStrFont _font;
+  late MolStrFontScale _fontScale;
   late bool _loadImages;
   late List<String> _relays;
 
@@ -100,6 +102,11 @@ class _MolStrAppState extends State<MolStrApp> {
       MolStrFont.values,
       widget.preferences.getString(_fontKey),
       MolStrFont.system,
+    );
+    _fontScale = _readEnum(
+      MolStrFontScale.values,
+      widget.preferences.getString(_fontScaleKey),
+      MolStrFontScale.standard,
     );
     _loadImages = widget.preferences.getBool(_imagesKey) ?? false;
     _introDone = widget.preferences.getBool(_introDoneKey) ?? false;
@@ -129,6 +136,11 @@ class _MolStrAppState extends State<MolStrApp> {
   Future<void> _changeFont(MolStrFont f) async {
     setState(() => _font = f);
     await _savePreference(_fontKey, f.name);
+  }
+
+  Future<void> _changeFontScale(MolStrFontScale s) async {
+    setState(() => _fontScale = s);
+    await _savePreference(_fontScaleKey, s.name);
   }
 
   Future<void> _changeLoadImages(bool value) async {
@@ -161,9 +173,11 @@ class _MolStrAppState extends State<MolStrApp> {
   Widget _buildShell() => MolStrShell(
         preset: _preset,
         font: _font,
+        fontScale: _fontScale,
         loadImages: _loadImages,
         onPresetChanged: _changePreset,
         onFontChanged: _changeFont,
+        onFontScaleChanged: _changeFontScale,
         onLoadImagesChanged: _changeLoadImages,
         relays: _relays,
         relayService: _relayService,
@@ -181,17 +195,22 @@ class _MolStrAppState extends State<MolStrApp> {
         theme: MolStrTheme.forPreset(
           MolStrTheme.resolvePreset(
             _preset,
-            WidgetsBinding.instance.platformDispatcher.platformBrightness,
+            MediaQuery.platformBrightnessOf(context),
           ),
           _font,
         ),
         builder: (context, child) {
-          // Beta day-2 #11: keep OS text scaling moderate — large fonts
-          // stay readable without breaking layouts on phones.
-          final scaler = MediaQuery.textScalerOf(context)
-              .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.15);
+          // Combine OS accessibility scaling with the user's in-app font
+          // size choice while keeping bounds layout-safe across viewports.
+          final osScale = MediaQuery.textScalerOf(context)
+              .scale(1.0)
+              .clamp(0.85, 1.25);
+          final effectiveScale =
+              (osScale * _fontScale.factor).clamp(0.85, 1.35);
           return MediaQuery(
-            data: MediaQuery.of(context).copyWith(textScaler: scaler),
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(effectiveScale),
+            ),
             child: child!,
           );
         },
@@ -206,9 +225,11 @@ class MolStrShell extends StatefulWidget {
     super.key,
     required this.preset,
     required this.font,
+    required this.fontScale,
     required this.loadImages,
     required this.onPresetChanged,
     required this.onFontChanged,
+    required this.onFontScaleChanged,
     required this.onLoadImagesChanged,
     required this.relays,
     required this.relayService,
@@ -221,9 +242,11 @@ class MolStrShell extends StatefulWidget {
 
   final MolStrPreset preset;
   final MolStrFont font;
+  final MolStrFontScale fontScale;
   final bool loadImages;
   final Future<void> Function(MolStrPreset) onPresetChanged;
   final Future<void> Function(MolStrFont) onFontChanged;
+  final Future<void> Function(MolStrFontScale) onFontScaleChanged;
   final Future<void> Function(bool) onLoadImagesChanged;
   final List<String> relays;
   final RelayService relayService;
@@ -497,32 +520,46 @@ class _MolStrShellState extends State<MolStrShell> {
     final identity = _identity;
     if (identity == null) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.person_outline, size: 64),
-            const SizedBox(height: 12),
-            const Text('No Nostr identity connected'),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _openOnboarding,
-              icon: const Icon(Icons.key_outlined),
-              label: const Text('Get started'),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.person_outline,
+                  size: 56,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'No Nostr identity connected',
+                  style: Theme.of(context).textTheme.titleMedium,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: _openOnboarding,
+                  icon: const Icon(Icons.key_outlined),
+                  label: const Text('Get started'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () => showAccountSwitcherSheet(
+                    context: context,
+                    identityService: _identityService,
+                    activeIdentity: null,
+                    onRefresh: _loadIdentity,
+                    relayService: widget.relayService,
+                    relays: widget.relays,
+                  ),
+                  icon: const Icon(Icons.switch_account),
+                  label: const Text('Switch / Manage Accounts'),
+                ),
+              ],
             ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: () => showAccountSwitcherSheet(
-                context: context,
-                identityService: _identityService,
-                activeIdentity: null,
-                onRefresh: _loadIdentity,
-                relayService: widget.relayService,
-                relays: widget.relays,
-              ),
-              icon: const Icon(Icons.switch_account),
-              label: const Text('Switch / Manage Accounts'),
-            ),
-          ],
+          ),
         ),
       );
     }
@@ -602,8 +639,10 @@ class _MolStrShellState extends State<MolStrShell> {
         SettingsPage(
           preset: widget.preset,
           font: widget.font,
+          fontScale: widget.fontScale,
           onPresetChanged: widget.onPresetChanged,
           onFontChanged: widget.onFontChanged,
+          onFontScaleChanged: widget.onFontScaleChanged,
           loadImages: widget.loadImages,
           onLoadImagesChanged: widget.onLoadImagesChanged,
           relays: widget.relays,

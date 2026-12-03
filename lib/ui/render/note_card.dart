@@ -261,12 +261,16 @@ class NoteCard extends StatelessWidget {
                           children: [
                             Text(
                               bestName,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                               style: textTheme.titleSmall
-                                  ?.copyWith(fontWeight: FontWeight.bold),
+                                  ?.copyWith(fontWeight: FontWeight.w700),
                             ),
                             if (bestName != shortNpub(npub))
                               Text(
                                 shortNpub(npub),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: tokens.mono.copyWith(
                                   fontSize: 11.5,
                                   color: tokens.textMuted,
@@ -285,9 +289,11 @@ class NoteCard extends StatelessWidget {
                     // small, monospace, muted.
                     Text(
                       formatTimestamp(event.createdAt),
-                      style: tokens.mono.copyWith(
-                        fontSize: 11,
-                        color: tokens.textMuted,
+                      style: tabularStyle(
+                        tokens.mono.copyWith(
+                          fontSize: 11,
+                          color: tokens.textMuted,
+                        ),
                       ),
                     ),
                     IconButton(
@@ -325,50 +331,55 @@ class NoteCard extends StatelessWidget {
                   ],
                 ],
                 const SizedBox(height: 10),
-                Row(
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Icon(
-                      Icons.verified_user_outlined,
-                      size: 12,
-                      color: tokens.statusSecure,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      'signature verified',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: tokens.textMuted,
-                      ),
-                    ),
-                    if (provenance.isNotEmpty) ...[
-                      const SizedBox(width: 12),
-                      Flexible(
-                        child: Text(
-                          provenance,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.bodySmall
-                              ?.copyWith(color: tokens.textMuted),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.verified_user_outlined,
+                          size: 13,
+                          color: tokens.statusSecure,
                         ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'signature verified',
+                          style: textTheme.labelSmall?.copyWith(
+                            color: tokens.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (provenance.isNotEmpty)
+                      Text(
+                        provenance,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.bodySmall
+                            ?.copyWith(color: tokens.textMuted),
                       ),
-                    ],
-                    if (difficulty != null) ...[
-                      const SizedBox(width: 12),
+                    if (difficulty != null)
                       Tooltip(
                         message: 'Proof of work: $difficulty bits (NIP-13)',
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.speed, size: 12),
-                            const SizedBox(width: 2),
+                            Icon(Icons.speed, size: 13, color: tokens.textMuted),
+                            const SizedBox(width: 3),
                             Text(
                               '$difficulty',
-                              style: const TextStyle(fontSize: 11),
+                              style: tabularStyle(
+                                textTheme.labelSmall?.copyWith(
+                                  color: tokens.textMuted,
+                                ),
+                              ),
                             ),
                           ],
                         ),
                       ),
-                    ],
                   ],
                 ),
                 if (event.kind == 1)

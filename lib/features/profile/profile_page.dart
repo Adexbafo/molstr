@@ -202,7 +202,13 @@ class _ProfilePageState extends State<ProfilePage>
   List<Widget> _notesTab(List<NostrEvent> notes) {
     if (notes.isEmpty) return _emptyNotes();
     final result = _result!;
-    return [for (final note in notes) _card(note, result)];
+    return [
+      for (final note in notes)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: _card(note, result),
+        ),
+    ];
   }
 
   /// The Notes tab: a Pinned section first, then the rest.
@@ -224,13 +230,21 @@ class _ProfilePageState extends State<ProfilePage>
           ],
         ),
       ),
-      for (final event in _pinned) _card(event, result),
+      for (final event in _pinned)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: _card(event, result),
+        ),
       if (notes.isNotEmpty)
         Padding(
-          padding: const EdgeInsets.only(top: 8, bottom: 8),
+          padding: const EdgeInsets.only(top: 6, bottom: 8),
           child: Text('Notes', style: theme.textTheme.titleSmall),
         ),
-      for (final note in notes) _card(note, result),
+      for (final note in notes)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: _card(note, result),
+        ),
     ];
   }
 
@@ -251,13 +265,16 @@ class _ProfilePageState extends State<ProfilePage>
     }
     return [
       for (final poll in parsed)
-        PollCard(
-          key: ValueKey(poll.event.id),
-          poll: poll,
-          profile: result.profiles[poll.event.pubkey],
-          provenance: relayProvenance(result.noteRelays[poll.event.id]),
-          loadImages: widget.loadImages,
-          engagement: _engagement[poll.event.id],
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: PollCard(
+            key: ValueKey(poll.event.id),
+            poll: poll,
+            profile: result.profiles[poll.event.pubkey],
+            provenance: relayProvenance(result.noteRelays[poll.event.id]),
+            loadImages: widget.loadImages,
+            engagement: _engagement[poll.event.id],
+          ),
         ),
     ];
   }
@@ -265,6 +282,7 @@ class _ProfilePageState extends State<ProfilePage>
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final tokens = context.tokens;
     final profile = _result?.profiles[widget.identity.pubkey];
     final lud16 = profile?.lud16;
     final moneroAddress = profile?.moneroAddress;
@@ -315,202 +333,239 @@ class _ProfilePageState extends State<ProfilePage>
     // pinned (NestedScrollView).
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 760),
+        constraints: const BoxConstraints(maxWidth: MolStrWidths.profileMax),
         child: NestedScrollView(
           headerSliverBuilder: (context, innerBoxIsScrolled) => [
             SliverToBoxAdapter(
               child: Column(
                 children: [
-            SizedBox(
-              height: hasBanner ? 84 : 60,
-              width: double.infinity,
-              child: hasBanner
-                  ? Image.network(
-                      banner,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => _bannerGradient(),
-                    )
-                  : _bannerGradient(),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  MolStrAvatar(
-                    name: name,
-                    picture: picture,
-                    loadImages: widget.loadImages,
-                    radius: 34,
+                  SizedBox(
+                    height: hasBanner ? 104 : 64,
+                    width: double.infinity,
+                    child: hasBanner
+                        ? Image.network(
+                            banner,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => _bannerGradient(),
+                          )
+                        : _bannerGradient(),
                   ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                    child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          name,
-                          style: textTheme.headlineSmall
-                              ?.copyWith(fontWeight: FontWeight.bold),
+                        MolStrAvatar(
+                          name: name,
+                          picture: picture,
+                          loadImages: widget.loadImages,
+                          radius: 34,
                         ),
-                        InkWell(
-                          onTap: () =>
-                              _copy(widget.identity.npub, 'npub copied.'),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                shortNpub(widget.identity.npub),
-                                style: textTheme.bodySmall,
+                                name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: textTheme.headlineSmall
+                                    ?.copyWith(fontWeight: FontWeight.bold),
                               ),
-                              const SizedBox(width: 4),
-                              Icon(
-                                Icons.copy,
-                                size: 12,
-                                color: textTheme.bodySmall?.color,
+                              const SizedBox(height: 2),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () => _copy(
+                                    widget.identity.npub, 'npub copied.'),
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 2),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          shortNpub(widget.identity.npub),
+                                          overflow: TextOverflow.ellipsis,
+                                          style: tokens.mono.copyWith(
+                                            fontSize: 12,
+                                            color: tokens.textMuted,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Icon(
+                                        Icons.copy,
+                                        size: 13,
+                                        color: tokens.textMuted,
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               ),
+                              if (profile?.nip05 != null) ...[
+                                const SizedBox(height: 4),
+                                Nip05Badge(
+                                  identifier: profile!.nip05!,
+                                  pubkey: widget.identity.pubkey,
+                                ),
+                              ],
+                              const SizedBox(height: 6),
+                              SocialCountsLine(
+                                pubkey: widget.identity.pubkey,
+                                relayService: widget.relayService,
+                                relays: widget.relays,
+                              ),
+                              if (profile?.about != null) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  profile!.about!,
+                                  style: textTheme.bodyMedium,
+                                ),
+                              ],
+                              if (lud16 != null) ...[
+                                const SizedBox(height: 8),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(6),
+                                  onTap: () => _copy(
+                                      lud16, 'Lightning address copied.'),
+                                  child: Padding(
+                                    padding:
+                                        const EdgeInsets.symmetric(vertical: 2),
+                                    child: Row(
+                                      children: [
+                                        Icon(Icons.bolt,
+                                            size: 16,
+                                            color: tokens.statusWarning),
+                                        const SizedBox(width: 6),
+                                        Flexible(
+                                          child: Text(
+                                            lud16,
+                                            style: tokens.mono.copyWith(
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .onSurface,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              if (moneroAddress != null) ...[
+                                const SizedBox(height: 4),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(6),
+                                  onTap: () => _copy(moneroAddress,
+                                      'Monero address copied.'),
+                                  child: Padding(
+                                    padding:
+                                        const EdgeInsets.symmetric(vertical: 2),
+                                    child: Row(
+                                      children: [
+                                        Icon(Icons.lock_outline,
+                                            size: 16,
+                                            color: tokens.accentPrimary),
+                                        const SizedBox(width: 6),
+                                        Flexible(
+                                          child: Text(
+                                            moneroAddress,
+                                            style: tokens.mono.copyWith(
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .onSurface,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
-                        if (profile?.nip05 != null) ...[
-                          const SizedBox(height: 4),
-                          Nip05Badge(
-                            identifier: profile!.nip05!,
-                            pubkey: widget.identity.pubkey,
-                          ),
-                        ],
-                        const SizedBox(height: 6),
-                        SocialCountsLine(
-                          pubkey: widget.identity.pubkey,
-                          relayService: widget.relayService,
-                          relays: widget.relays,
+                        IconButton(
+                          tooltip: 'Refresh',
+                          onPressed: _loading ? null : _load,
+                          icon: _loading
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2),
+                                )
+                              : const Icon(Icons.refresh),
                         ),
-                        if (profile?.about != null) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            profile!.about!,
-                            style: textTheme.bodySmall,
-                          ),
-                        ],
-                        if (lud16 != null) ...[
-                          const SizedBox(height: 8),
-                          InkWell(
-                            onTap: () =>
-                                _copy(lud16, 'Lightning address copied.'),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.bolt, size: 16),
-                                const SizedBox(width: 4),
-                                Flexible(
-                                  child: Text(
-                                    lud16,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                        if (moneroAddress != null) ...[
-                          const SizedBox(height: 4),
-                          InkWell(
-                            onTap: () =>
-                                _copy(moneroAddress, 'Monero address copied.'),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.lock_outline, size: 16),
-                                const SizedBox(width: 4),
-                                Flexible(
-                                  child: Text(
-                                    moneroAddress,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ),
-                  IconButton(
-                    tooltip: 'Refresh',
-                    onPressed: _loading ? null : _load,
-                    icon: _loading
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.refresh),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  // Primary actions (beta redesign #3): what you do often.
-                  Expanded(
-                    child: _ProfileActions(
-                      compact: MediaQuery.sizeOf(context).width < 600,
-                      onEdit: _openEditor,
-                      onSaved: _openSaved,
-                      onAccounts: _openAccounts,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        // Primary actions (beta redesign #3): what you do often.
+                        Expanded(
+                          child: _ProfileActions(
+                            compact: MediaQuery.sizeOf(context).width < 600,
+                            onEdit: _openEditor,
+                            onSaved: _openSaved,
+                            onAccounts: _openAccounts,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        // Secondary + destructive actions live behind ⋮ so they
+                        // stop competing with the primary row.
+                        PopupMenuButton<String>(
+                          tooltip: 'More profile actions',
+                          icon: const Icon(Icons.more_vert),
+                          onSelected: (value) {
+                            if (value == 'njump') {
+                              launchUrl(
+                                Uri.parse(
+                                  'https://njump.me/${widget.identity.npub}',
+                                ),
+                                mode: LaunchMode.externalApplication,
+                              );
+                            } else if (value == 'remove') {
+                              widget.onRemoveIdentity();
+                            }
+                          },
+                          itemBuilder: (context) => <PopupMenuEntry<String>>[
+                            const PopupMenuItem(
+                              value: 'njump',
+                              child: ListTile(
+                                leading: Icon(Icons.open_in_new),
+                                title: Text('View on njump'),
+                              ),
+                            ),
+                            PopupMenuItem(
+                              value: 'remove',
+                              child: ListTile(
+                                leading: Icon(
+                                  Icons.delete_outline,
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
+                                title: Text(
+                                  widget.identity.type == IdentityType.localKey
+                                      ? 'Remove local key'
+                                      : 'Remove account',
+                                  style: TextStyle(
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                  // Secondary + destructive actions live behind ⋮ so they
-                  // stop competing with the primary row. 'Remove' routes
-                  // into main.dart's confirmation dialog — destructive
-                  // account operations never fire directly (beta #3).
-                  PopupMenuButton<String>(
-                    tooltip: 'More profile actions',
-                    icon: const Icon(Icons.more_vert),
-                    onSelected: (value) {
-                      if (value == 'njump') {
-                        launchUrl(
-                          Uri.parse(
-                            'https://njump.me/${widget.identity.npub}',
-                          ),
-                          mode: LaunchMode.externalApplication,
-                        );
-                      } else if (value == 'remove') {
-                        widget.onRemoveIdentity();
-                      }
-                    },
-                    itemBuilder: (context) => <PopupMenuEntry<String>>[
-                      const PopupMenuItem(
-                        value: 'njump',
-                        child: ListTile(
-                          leading: Icon(Icons.open_in_new),
-                          title: Text('View on njump'),
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'remove',
-                        child: ListTile(
-                          leading: Icon(
-                            Icons.delete_outline,
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                          title: Text(
-                            widget.identity.type == IdentityType.localKey
-                                ? 'Remove local key'
-                                : 'Remove account',
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 4),
                 ],
               ),
             ),
@@ -520,6 +575,8 @@ class _ProfilePageState extends State<ProfilePage>
               delegate: _PinnedTabBarDelegate(
                 tabBar: TabBar(
                   controller: _tabs,
+                  labelStyle: tabularStyle(textTheme.labelLarge),
+                  unselectedLabelStyle: tabularStyle(textTheme.labelLarge),
                   tabs: [
                     Tab(text: 'Notes (${notes.length + _pinned.length})'),
                     Tab(text: 'Polls ($pollCount)'),
@@ -533,15 +590,15 @@ class _ProfilePageState extends State<ProfilePage>
             controller: _tabs,
             children: [
               ListView(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                 children: _notesWithPins(notes),
               ),
               ListView(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                 children: _pollCards(),
               ),
               ListView(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                 children: _notesTab(replies),
               ),
             ],
@@ -614,8 +671,15 @@ class _PinnedTabBarDelegate extends SliverPersistentHeaderDelegate {
     double shrinkOffset,
     bool overlapsContent,
   ) {
-    return ColoredBox(
-      color: Theme.of(context).scaffoldBackgroundColor,
+    final tokens = context.tokens;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        border: Border(
+          top: BorderSide(color: tokens.borderSubtle),
+          bottom: BorderSide(color: tokens.borderSubtle),
+        ),
+      ),
       child: tabBar,
     );
   }
@@ -641,25 +705,36 @@ class _ProfileActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.tokens;
     if (compact) {
-      return Row(
+      return Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          IconButton(
+          IconButton.outlined(
             tooltip: 'Edit profile',
+            style: IconButton.styleFrom(
+              side: BorderSide(color: tokens.borderSubtle),
+            ),
             onPressed: onEdit,
-            icon: const Icon(Icons.edit_outlined),
+            icon: const Icon(Icons.edit_outlined, size: 20),
           ),
-          const SizedBox(width: 4),
-          IconButton(
+          IconButton.outlined(
             tooltip: 'Saved notes',
+            style: IconButton.styleFrom(
+              side: BorderSide(color: tokens.borderSubtle),
+            ),
             onPressed: onSaved,
-            icon: const Icon(Icons.bookmarks_outlined),
+            icon: const Icon(Icons.bookmarks_outlined, size: 20),
           ),
-          const SizedBox(width: 4),
-          IconButton(
+          IconButton.outlined(
             tooltip: 'Accounts',
+            style: IconButton.styleFrom(
+              side: BorderSide(color: tokens.borderSubtle),
+            ),
             onPressed: onAccounts,
-            icon: const Icon(Icons.switch_account),
+            icon: const Icon(Icons.switch_account, size: 20),
           ),
         ],
       );

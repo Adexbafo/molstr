@@ -10,6 +10,7 @@ import '../../core/nostr/relay_service.dart';
 import '../../core/nostr/unread_inbox.dart';
 import '../../ui/render/note_card.dart';
 import '../../ui/render/thread_page.dart';
+import '../../ui/theme/app_design_tokens.dart';
 import '../../ui/widgets/molstr_avatar.dart';
 import '../profile/user_profile_page.dart';
 import '../../core/navigation/molstr_tab.dart';
@@ -243,28 +244,71 @@ class _NotificationsPageState extends State<NotificationsPage> {
     );
   }
 
+  IconData _iconFor(NostrEvent event) {
+    return switch (event.kind) {
+      1 when event.tags.any((tag) => tag.isNotEmpty && tag.first == 'q') =>
+        Icons.format_quote,
+      1 when event.tags.any((tag) => tag.isNotEmpty && tag.first == 'e') =>
+        Icons.chat_bubble_outline,
+      1 => Icons.alternate_email,
+      3 => Icons.person_add_outlined,
+      6 => Icons.repeat,
+      7 => Icons.favorite_border,
+      1018 => Icons.how_to_vote_outlined,
+      9735 => Icons.bolt,
+      _ => Icons.notifications_none,
+    };
+  }
+
+  Color _iconColorFor(NostrEvent event, AppDesignTokens tokens) {
+    return switch (event.kind) {
+      9735 => tokens.statusWarning,
+      7 => tokens.accentPrimary,
+      3 => tokens.statusSecure,
+      _ => tokens.textMuted,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final tokens = context.tokens;
+
     if (widget.pubkey == null) {
-      return const Center(
-        child: Text('Connect a key to see notifications.'),
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'Connect a key to see notifications.',
+            style: textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
+            textAlign: TextAlign.center,
+          ),
+        ),
       );
     }
 
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
           child: Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Notifications observed on your selected relays.',
+                  style: textTheme.bodySmall?.copyWith(color: tokens.textMuted),
                 ),
               ),
+              const SizedBox(width: 12),
               FilledButton.icon(
                 onPressed: _loading ? null : _load,
-                icon: const Icon(Icons.refresh),
+                icon: _loading
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh, size: 18),
                 label: Text(_loading ? 'Loading…' : 'Load'),
               ),
             ],
@@ -273,28 +317,114 @@ class _NotificationsPageState extends State<NotificationsPage> {
         const Divider(height: 1),
         Expanded(
           child: _failed
-              ? const Center(child: Text('No relay responded.'))
-              : ListView.separated(
-                  itemCount: _events.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1),
-                  itemBuilder: (context, index) {
-                    final event = _events[index];
-                    final profile = _profiles[event.pubkey];
-                    final name =
-                        profile?.bestName ?? shortNpub(event.authorNpub);
-
-                    return ListTile(
-                      leading: MolStrAvatar(
-                        name: name,
-                        picture: profile?.picture,
-                        loadImages: widget.loadImages,
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      'No relay responded.',
+                      style: textTheme.bodyMedium
+                          ?.copyWith(color: tokens.textMuted),
+                    ),
+                  ),
+                )
+              : _events.isEmpty && !_loading
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.notifications_none,
+                                size: 44, color: tokens.textMuted),
+                            const SizedBox(height: 10),
+                            Text(
+                              'No notifications yet',
+                              style: textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Replies, likes, reposts, and zaps from your '
+                              'selected relays appear here.',
+                              style: textTheme.bodySmall
+                                  ?.copyWith(color: tokens.textMuted),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        ),
                       ),
-                      title: Text('$name ${_label(event)}'),
-                      subtitle: Text(formatTimestamp(event.createdAt)),
-                      onTap: () => _open(event),
-                    );
-                  },
-                ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.only(bottom: 24),
+                      itemCount: _events.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final event = _events[index];
+                        final profile = _profiles[event.pubkey];
+                        final name =
+                            profile?.bestName ?? shortNpub(event.authorNpub);
+
+                        return InkWell(
+                          onTap: () => _open(event),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 10,
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                MolStrAvatar(
+                                  name: name,
+                                  picture: profile?.picture,
+                                  loadImages: widget.loadImages,
+                                  radius: 18,
+                                ),
+                                const SizedBox(width: 10),
+                                Icon(
+                                  _iconFor(event),
+                                  size: 16,
+                                  color: _iconColorFor(event, tokens),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text.rich(
+                                    TextSpan(
+                                      style: textTheme.bodyMedium,
+                                      children: [
+                                        TextSpan(
+                                          text: name,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        TextSpan(
+                                          text: ' ${_label(event)}',
+                                          style: tabularStyle(
+                                            textTheme.bodyMedium,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  formatTimestamp(event.createdAt),
+                                  style: tabularStyle(
+                                    tokens.mono.copyWith(
+                                      fontSize: 11,
+                                      color: tokens.textMuted,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
         ),
       ],
     );

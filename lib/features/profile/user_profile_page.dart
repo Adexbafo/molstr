@@ -365,6 +365,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final tokens = context.tokens;
     final profile = _result?.profiles[widget.pubkey];
     final bestName = profile?.bestName ?? shortNpub(_npub);
     final isOwn = _me?.pubkey == widget.pubkey;
@@ -400,174 +401,189 @@ class _UserProfilePageState extends State<UserProfilePage> {
         interactions: widget.interactions,
         child: RefreshIndicator(
           onRefresh: _load,
-          child: ListView(
-            padding: EdgeInsets.zero,
-            children: [
-              Container(
-                height: 96,
-                decoration: const BoxDecoration(
-                  gradient: MolStrBrand.bannerGradient,
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    MolStrAvatar(
-                      name: bestName,
-                      picture: profile?.picture,
-                      loadImages: widget.loadImages,
-                      radius: 40,
+          child: Center(
+            child: ConstrainedBox(
+              constraints:
+                  const BoxConstraints(maxWidth: MolStrWidths.profileMax),
+              child: ListView(
+                padding: const EdgeInsets.only(bottom: 32),
+                children: [
+                  Container(
+                    height: 96,
+                    decoration: const BoxDecoration(
+                      gradient: MolStrBrand.bannerGradient,
                     ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        MolStrAvatar(
+                          name: bestName,
+                          picture: profile?.picture,
+                          loadImages: widget.loadImages,
+                          radius: 36,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                bestName,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: textTheme.headlineSmall?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              SelectableText(
+                                shortNpub(_npub),
+                                style: tokens.mono.copyWith(
+                                  fontSize: 12,
+                                  color: tokens.textMuted,
+                                ),
+                              ),
+                              if (profile?.nip05 != null) ...[
+                                const SizedBox(height: 4),
+                                Nip05Badge(
+                                  identifier: profile!.nip05!,
+                                  pubkey: widget.pubkey,
+                                ),
+                              ],
+                              const SizedBox(height: 6),
+                              SocialCountsLine(
+                                pubkey: widget.pubkey,
+                                relayService: widget.interactions.relayService,
+                                relays: widget.interactions.relays,
+                              ),
+                              if (profile?.about != null) ...[
+                                const SizedBox(height: 8),
+                                Text(profile!.about!),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!isOwn)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Text(
-                            bestName,
-                            style: textTheme.headlineSmall?.copyWith(
-                              fontWeight: FontWeight.bold,
+                          if (_me == null)
+                            OutlinedButton.icon(
+                              onPressed: () => _message(
+                                  'Connect a key in Profile to follow.'),
+                              icon: const Icon(Icons.key_outlined),
+                              label: const Text('Connect a key to follow'),
+                            )
+                          else if (_following)
+                            OutlinedButton.icon(
+                              onPressed: _followBusy ? null : _toggleFollow,
+                              icon: const Icon(Icons.check),
+                              label: Text(
+                                _followBusy
+                                    ? 'Updating…'
+                                    : 'Following · tap to unfollow',
+                              ),
+                            )
+                          else
+                            FilledButton.icon(
+                              onPressed: _followBusy ? null : _toggleFollow,
+                              icon: _followBusy
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.person_add),
+                              label: const Text('Follow'),
                             ),
-                          ),
-                          SelectableText(
-                            shortNpub(_npub),
-                            style: textTheme.bodySmall,
-                          ),
-                          if (profile?.nip05 != null)
-                            Nip05Badge(
-                              identifier: profile!.nip05!,
-                              pubkey: widget.pubkey,
+                          if (_me != null) ...[
+                            OutlinedButton.icon(
+                              onPressed: _openChat,
+                              icon: const Icon(Icons.mail_outline),
+                              label: const Text('Message'),
                             ),
-                          const SizedBox(height: 6),
-                          SocialCountsLine(
-                            pubkey: widget.pubkey,
-                            relayService: widget.interactions.relayService,
-                            relays: widget.interactions.relays,
-                          ),
-                          if (profile?.about != null) ...[
-                            const SizedBox(height: 8),
-                            Text(profile!.about!),
+                            OutlinedButton.icon(
+                              onPressed: _zapProfile,
+                              icon: const Icon(Icons.bolt),
+                              label: const Text('Zap'),
+                            ),
                           ],
+                          OutlinedButton.icon(
+                            onPressed: _muteBusy ? null : _toggleMute,
+                            icon: _muteBusy
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : Icon(
+                                    _muted
+                                        ? Icons.volume_up_outlined
+                                        : Icons.volume_off_outlined,
+                                  ),
+                            label: Text(
+                              _muteBusy
+                                  ? 'Updating…'
+                                  : _muted
+                                      ? 'Muted · tap to unmute'
+                                      : 'Mute',
+                            ),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _shareProfile,
+                            icon: const Icon(Icons.share_outlined),
+                            label: const Text('Share'),
+                          ),
                         ],
                       ),
                     ),
-                  ],
-                ),
-              ),
-              if (!isOwn)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (_me == null)
-                        OutlinedButton.icon(
-                          onPressed: () =>
-                              _message('Connect a key in Profile to follow.'),
-                          icon: const Icon(Icons.key_outlined),
-                          label: const Text('Connect a key to follow'),
-                        )
-                      else if (_following)
-                        OutlinedButton.icon(
-                          onPressed: _followBusy ? null : _toggleFollow,
-                          icon: const Icon(Icons.check),
-                          label: Text(
-                            _followBusy
-                                ? 'Updating…'
-                                : 'Following · tap to unfollow',
-                          ),
-                        )
-                      else
-                        FilledButton.icon(
-                          onPressed: _followBusy ? null : _toggleFollow,
-                          icon: _followBusy
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.person_add),
-                          label: const Text('Follow'),
-                        ),
-                      if (_me != null) ...[
-                        OutlinedButton.icon(
-                          onPressed: _openChat,
-                          icon: const Icon(Icons.mail_outline),
-                          label: const Text('Message'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: _zapProfile,
-                          icon: const Icon(Icons.bolt),
-                          label: const Text('Zap'),
-                        ),
-                      ],
-                      OutlinedButton.icon(
-                        onPressed: _muteBusy ? null : _toggleMute,
-                        icon: _muteBusy
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : Icon(
-                                _muted
-                                    ? Icons.volume_up_outlined
-                                    : Icons.volume_off_outlined,
-                              ),
-                        label: Text(
-                          _muteBusy
-                              ? 'Updating…'
-                              : _muted
-                                  ? 'Muted · tap to unmute'
-                                  : 'Mute',
-                        ),
+                  const Divider(height: 1),
+                  const SizedBox(height: 12),
+                  if (_loading && _result == null)
+                    const Padding(
+                      padding: EdgeInsets.all(32),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else if (!hasAnything)
+                    const Padding(
+                      padding: EdgeInsets.all(32),
+                      child: Text(
+                        'No notes found on your relays for this user yet.',
                       ),
-                      OutlinedButton.icon(
-                        onPressed: _shareProfile,
-                        icon: const Icon(Icons.share_outlined),
-                        label: const Text('Share'),
-                      ),
+                    )
+                  else ...[
+                    if (_pinned.isNotEmpty) ...[
+                      _sectionTitle('Pinned', icon: Icons.push_pin),
+                      for (final event in _pinned)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                          child: _card(event),
+                        ),
+                      if (notes.isNotEmpty) _sectionTitle('Notes'),
                     ],
-                  ),
-                ),
-              const Divider(),
-              if (_loading && _result == null)
-                const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              else if (!hasAnything)
-                const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Text(
-                    'No notes found on your relays for this user yet.',
-                  ),
-                )
-              else ...[
-                if (_pinned.isNotEmpty) ...[
-                  _sectionTitle('Pinned', icon: Icons.push_pin),
-                  for (final event in _pinned)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: _card(event),
-                    ),
-                  if (notes.isNotEmpty) _sectionTitle('Notes'),
+                    for (final note in notes)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                        child: _card(note),
+                      ),
+                  ],
                 ],
-                for (final note in notes)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: _card(note),
-                  ),
-              ],
-            ],
+              ),
+            ),
           ),
         ),
       ),

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../core/nostr/feed_curation.dart';
@@ -5,6 +7,7 @@ import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/note_engagement.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../ui/render/note_card.dart';
+import '../../ui/theme/app_design_tokens.dart';
 
 /// Common Nostr-ecosystem hashtags offered as one-tap starting points.
 /// Deliberately curated (beta finding #11) so the default view surfaces
@@ -260,177 +263,238 @@ class _DiscoverPageState extends State<DiscoverPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.tokens;
     final visible = _results.where(_passesFilters).toList();
     final filteredOut = _results.length - visible.length;
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Row(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxChipLabelWidth =
+            math.min(200.0, math.max(110.0, constraints.maxWidth - 72));
+
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
           children: [
-            Expanded(
-              child: TextField(
-                controller: _controller,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: const InputDecoration(
-                  labelText: 'Explore a hashtag',
-                  hintText: '#molstr',
-                  border: OutlineInputBorder(),
-                  isDense: true,
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _controller,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Explore a hashtag',
+                      hintText: '#molstr',
+                      isDense: true,
+                    ),
+                    onSubmitted: _explore,
+                  ),
                 ),
-                onSubmitted: _explore,
-              ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed:
+                      _searching ? null : () => _explore(_controller.text),
+                  child: const Text('Explore'),
+                ),
+              ],
             ),
-            const SizedBox(width: 8),
-            FilledButton(
-              onPressed: _searching ? null : () => _explore(_controller.text),
-              child: const Text('Explore'),
+            const SizedBox(height: 20),
+            Text('Popular on Nostr', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final tag in _curatedHashtags)
+                  ActionChip(
+                    label: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxChipLabelWidth),
+                      child: Text(
+                        '#$tag',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    onPressed: _searching ? null : () => _explore(tag),
+                  ),
+              ],
             ),
-          ],
-        ),
-        const SizedBox(height: 20),
-        Text('Popular on Nostr', style: theme.textTheme.titleMedium),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final tag in _curatedHashtags)
-              ActionChip(
-                label: Text('#$tag'),
-                onPressed: _searching ? null : () => _explore(tag),
-              ),
-          ],
-        ),
-        const SizedBox(height: 20),
-        Row(
-          children: [
-            Text('Trending hashtags', style: theme.textTheme.titleMedium),
-            const Spacer(),
-            IconButton(
-              tooltip: 'Refresh trending',
-              onPressed: _trendingLoading ? null : _loadTrending,
-              icon: _trendingLoading
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.refresh, size: 18),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Trending hashtags',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Refresh trending',
+                  onPressed: _trendingLoading ? null : _loadTrending,
+                  icon: _trendingLoading
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh, size: 18),
+                ),
+              ],
             ),
+            const SizedBox(height: 8),
+            if (_trendingError != null)
+              Text(_trendingError!,
+                  style: TextStyle(color: theme.colorScheme.error))
+            else if (_trendingLoading && !_trendingLoaded)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_trending.isEmpty)
+              Text(
+                'No hashtags observed on your relays yet.',
+                style: theme.textTheme.bodyMedium
+                    ?.copyWith(color: tokens.textMuted),
+              )
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final entry in _trending.take(8))
+                    ActionChip(
+                      label: ConstrainedBox(
+                        constraints:
+                            BoxConstraints(maxWidth: maxChipLabelWidth),
+                        child: Text(
+                          '#${entry.key} · ${entry.value}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: tabularStyle(theme.textTheme.labelMedium),
+                        ),
+                      ),
+                      onPressed: _searching ? null : () => _explore(entry.key),
+                    ),
+                ],
+              ),
+            const SizedBox(height: 24),
+            if (_activeTag != null) ...[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        ConstrainedBox(
+                          constraints:
+                              BoxConstraints(maxWidth: maxChipLabelWidth),
+                          child: Text(
+                            '#$_activeTag',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium,
+                          ),
+                        ),
+                        Text(
+                          '${visible.length} notes'
+                          '${filteredOut > 0 ? ' · $filteredOut filtered' : ''}',
+                          style: tabularStyle(
+                            theme.textTheme.bodySmall?.copyWith(
+                              color: tokens.textMuted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _activeTag = null;
+                      _results = const [];
+                      _engagement = const {};
+                    }),
+                    child: const Text('Clear'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilterChip(
+                    label: const Text('Hide no-profile accounts'),
+                    selected: _hideNoProfile,
+                    onSelected: (value) =>
+                        setState(() => _hideNoProfile = value),
+                  ),
+                  FilterChip(
+                    label: const Text('Hide repeated posts'),
+                    selected: _hideRepeated,
+                    onSelected: (value) =>
+                        setState(() => _hideRepeated = value),
+                  ),
+                  Tooltip(
+                    message: _trustFailed
+                        ? 'Trust list unavailable — enable Web of Trust on Home once, then return here.'
+                        : 'Never hides accounts inside your Web of Trust',
+                    child: FilterChip(
+                      label: Text(_loadingTrust
+                          ? 'Loading trust…'
+                          : 'Trusted authors only'),
+                      selected: _trustedAuthors != null,
+                      onSelected: _loadingTrust
+                          ? null
+                          : (value) {
+                              if (value) {
+                                _loadTrust();
+                              } else {
+                                setState(() {
+                                  _trustedAuthors = null;
+                                  _trustFailed = false;
+                                });
+                              }
+                            },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              if (_searching)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (visible.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    filteredOut == _results.length && _results.isNotEmpty
+                        ? 'All notes were filtered out. Loosen the filters above.'
+                        : 'No notes with this hashtag on your relays.',
+                  ),
+                )
+              else
+                for (final note in visible)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: NoteCard(
+                      key: ValueKey('discover:${note.id}'),
+                      event: note,
+                      profile: _profiles[note.pubkey],
+                      provenance: '',
+                      loadImages: widget.loadImages,
+                      engagement: _engagement[note.id],
+                    ),
+                  ),
+            ],
           ],
-        ),
-        const SizedBox(height: 8),
-        if (_trendingError != null)
-          Text(_trendingError!,
-              style: TextStyle(color: theme.colorScheme.error))
-        else if (_trendingLoading && !_trendingLoaded)
-          const Center(child: CircularProgressIndicator())
-        else if (_trending.isEmpty)
-          const Text('No hashtags observed on your relays yet.')
-        else
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final entry in _trending.take(8))
-                ActionChip(
-                  label: Text('#${entry.key} · ${entry.value}'),
-                  onPressed: _searching ? null : () => _explore(entry.key),
-                ),
-            ],
-          ),
-        const SizedBox(height: 24),
-        if (_activeTag != null) ...[
-          Row(
-            children: [
-              Text('#$_activeTag', style: theme.textTheme.titleMedium),
-              const SizedBox(width: 8),
-              Text('${visible.length} notes', style: theme.textTheme.bodySmall),
-              if (filteredOut > 0)
-                Text(
-                  ' · $filteredOut filtered',
-                  style: theme.textTheme.bodySmall,
-                ),
-              const Spacer(),
-              TextButton(
-                onPressed: () => setState(() {
-                  _activeTag = null;
-                  _results = const [];
-                  _engagement = const {};
-                }),
-                child: const Text('Clear'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilterChip(
-                label: const Text('Hide no-profile accounts'),
-                selected: _hideNoProfile,
-                onSelected: (value) => setState(() => _hideNoProfile = value),
-              ),
-              FilterChip(
-                label: const Text('Hide repeated posts'),
-                selected: _hideRepeated,
-                onSelected: (value) => setState(() => _hideRepeated = value),
-              ),
-              Tooltip(
-                message: _trustFailed
-                    ? 'Trust list unavailable — enable Web of Trust on Home once, then return here.'
-                    : 'Never hides accounts inside your Web of Trust',
-                child: FilterChip(
-                  label: Text(_loadingTrust
-                      ? 'Loading trust…'
-                      : 'Trusted authors only'),
-                  selected: _trustedAuthors != null,
-                  onSelected: _loadingTrust
-                      ? null
-                      : (value) {
-                          if (value) {
-                            _loadTrust();
-                          } else {
-                            setState(() {
-                              _trustedAuthors = null;
-                              _trustFailed = false;
-                            });
-                          }
-                        },
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          if (_searching)
-            const Center(child: CircularProgressIndicator())
-          else if (visible.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                filteredOut == _results.length && _results.isNotEmpty
-                    ? 'All notes were filtered out. Loosen the filters above.'
-                    : 'No notes with this hashtag on your relays.',
-              ),
-            )
-          else
-            for (final note in visible)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: NoteCard(
-                  key: ValueKey('discover:${note.id}'),
-                  event: note,
-                  profile: _profiles[note.pubkey],
-                  provenance: '',
-                  loadImages: widget.loadImages,
-                  engagement: _engagement[note.id],
-                ),
-              ),
-        ],
-      ],
+        );
+      },
     );
   }
 }

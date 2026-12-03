@@ -1,5 +1,77 @@
 import 'package:flutter/material.dart';
 
+/// Unified spacing scale shared across MolStr screens.
+class AppSpacing {
+  AppSpacing._();
+
+  static const double xs = 4;
+  static const double sm = 8;
+  static const double md = 12;
+  static const double lg = 16;
+  static const double xl = 24;
+  static const double xxl = 32;
+
+  /// Bottom clearance for scrollable feeds that sit behind a floating action
+  /// button on compact mobile viewports.
+  static const double fabScrollClearance = 96;
+}
+
+/// Unified corner radius scale.
+class AppRadius {
+  AppRadius._();
+
+  static const double sm = 8;
+  static const double md = 12;
+  static const double lg = 16;
+  static const double pill = 999;
+}
+
+/// Canonical responsive width constraints across phones and desktop windows.
+class MolStrWidths {
+  MolStrWidths._();
+
+  static const double formMax = 560;
+  static const double feedMax = 680;
+  static const double profileMax = 760;
+}
+
+/// Returns [base] with tabular figures (`tnum`) enabled so numeric counters,
+/// timestamps, sats amounts, and relay metrics align cleanly without jitter.
+TextStyle tabularStyle(TextStyle? base) {
+  final style = base ?? const TextStyle();
+  final existing = style.fontFeatures ?? const <FontFeature>[];
+  if (existing.contains(FontFeature.tabularFigures())) {
+    return style;
+  }
+  return style.copyWith(
+    fontFeatures: [...existing, const FontFeature.tabularFigures()],
+  );
+}
+
+/// Centers [child] within a bounded reading/form column on wider viewports
+/// while staying edge-to-edge on compact mobile screens.
+class ResponsiveCenter extends StatelessWidget {
+  const ResponsiveCenter({
+    super.key,
+    required this.child,
+    this.maxWidth = MolStrWidths.feedMax,
+  });
+
+  final Widget child;
+  final double maxWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxWidth),
+        child: child,
+      ),
+    );
+  }
+}
+
 /// Semantic design tokens shared by every MolStr surface.
 ///
 /// Registered as a [ThemeExtension] on the root [ThemeData] built by
@@ -18,7 +90,9 @@ class AppDesignTokens extends ThemeExtension<AppDesignTokens> {
     this.mono = const TextStyle(
       fontFamily: 'JetBrains Mono',
       fontSize: 12.5,
-      height: 1.35,
+      height: 1.4,
+      letterSpacing: 0.1,
+      fontFeatures: [FontFeature.tabularFigures()],
       fontFamilyFallback: ['monospace'],
     ),
   });

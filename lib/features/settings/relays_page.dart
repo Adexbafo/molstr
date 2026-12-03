@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/nostr/relay_settings.dart';
+import '../../ui/theme/app_design_tokens.dart';
 
 class RelaySettingsTile extends StatelessWidget {
   const RelaySettingsTile({super.key});
@@ -118,70 +119,89 @@ class _RelaysPageState extends State<RelaysPage> {
                   : const CircularProgressIndicator(),
             )
           : ListView(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
               children: [
-                const Text(
-                  'Changes are saved on this device. Adding a relay here '
-                  'does not connect to it yet.',
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: _url,
-                  enabled: !_saving,
-                  autocorrect: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Relay URL',
-                    hintText: 'wss://relay.damus.io',
-                    border: OutlineInputBorder(),
-                  ),
-                  onSubmitted: (_) => _add(),
-                ),
-                const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: FilledButton(
-                    onPressed: _saving ? null : _add,
-                    child: const Text('Add relay'),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                if (_relays.isEmpty) const Text('No relays configured.'),
-                for (final relay in _relays)
-                  Card(
-                    child: Column(
-                      children: [
-                        ListTile(
-                          title: Text(relay.url),
-                          trailing: IconButton(
-                            tooltip: 'Remove relay',
-                            icon: const Icon(Icons.delete_outline),
-                            onPressed: _saving
-                                ? null
-                                : () => _save(
-                                      _relays
-                                          .where((r) => r.url != relay.url)
-                                          .toList(),
+                ResponsiveCenter(
+                  maxWidth: MolStrWidths.formMax,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'Changes are saved on this device. Adding a relay here '
+                        'does not connect to it yet.',
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _url,
+                        enabled: !_saving,
+                        autocorrect: false,
+                        decoration: const InputDecoration(
+                          labelText: 'Relay URL',
+                          hintText: 'wss://relay.damus.io',
+                        ),
+                        onSubmitted: (_) => _add(),
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: FilledButton(
+                          onPressed: _saving ? null : _add,
+                          child: const Text('Add relay'),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      if (_relays.isEmpty) const Text('No relays configured.'),
+                      for (final relay in _relays)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Card(
+                            child: Column(
+                              children: [
+                                ListTile(
+                                  title: Text(
+                                    relay.url,
+                                    style: context.tokens.mono.copyWith(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurface,
                                     ),
+                                  ),
+                                  trailing: IconButton(
+                                    tooltip: 'Remove relay',
+                                    icon: const Icon(Icons.delete_outline),
+                                    onPressed: _saving
+                                        ? null
+                                        : () => _save(
+                                              _relays
+                                                  .where(
+                                                      (r) => r.url != relay.url)
+                                                  .toList(),
+                                            ),
+                                  ),
+                                ),
+                                SwitchListTile(
+                                  title: const Text('Read'),
+                                  value: relay.read,
+                                  onChanged: _saving
+                                      ? null
+                                      : (value) =>
+                                          _update(relay.copyWith(read: value)),
+                                ),
+                                SwitchListTile(
+                                  title: const Text('Write'),
+                                  value: relay.write,
+                                  onChanged: _saving
+                                      ? null
+                                      : (value) =>
+                                          _update(relay.copyWith(write: value)),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                        SwitchListTile(
-                          title: const Text('Read'),
-                          value: relay.read,
-                          onChanged: _saving
-                              ? null
-                              : (value) => _update(relay.copyWith(read: value)),
-                        ),
-                        SwitchListTile(
-                          title: const Text('Write'),
-                          value: relay.write,
-                          onChanged: _saving
-                              ? null
-                              : (value) =>
-                                  _update(relay.copyWith(write: value)),
-                        ),
-                      ],
-                    ),
+                    ],
                   ),
+                ),
               ],
             ),
     );

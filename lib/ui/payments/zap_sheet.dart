@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -10,6 +12,7 @@ import '../../core/payments/nwc.dart';
 import '../../core/payments/nwc_cipher.dart';
 import '../../core/payments/nwc_store.dart';
 import '../../core/payments/zap_service.dart';
+import '../theme/app_design_tokens.dart';
 import '../widgets/molstr_qr_box.dart';
 
 Future<void> showZapSheet({
@@ -331,203 +334,221 @@ class _ZapSheetState extends State<ZapSheet> {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final tokens = context.tokens;
 
-    return Padding(
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom,
-      ),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (_phase == 'form') ...[
-              Text(
-                'Zap ${widget.recipientName}',
-                style: textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                widget.recipientLud16,
-                style: textTheme.bodySmall,
-              ),
-              if (widget.noteEvent != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  widget.noteEvent!.content.length > 120
-                      ? '${widget.noteEvent!.content.substring(0, 120)}…'
-                      : widget.noteEvent!.content,
-                  style: textTheme.bodySmall,
-                ),
-              ],
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final preset in _presets)
-                    ChoiceChip(
-                      label: Text('$preset'),
-                      selected: _amountController.text.trim() == '$preset',
-                      onSelected: (_) {
-                        setState(() {
-                          _amountController.text = '$preset';
-                        });
-                      },
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          child: ResponsiveCenter(
+            maxWidth: 520,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_phase == 'form') ...[
+                  Text(
+                    'Zap ${widget.recipientName}',
+                    style: textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    widget.recipientLud16,
+                    style: tokens.mono.copyWith(color: tokens.textMuted),
+                  ),
+                  if (widget.noteEvent != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      widget.noteEvent!.content.length > 120
+                          ? '${widget.noteEvent!.content.substring(0, 120)}…'
+                          : widget.noteEvent!.content,
+                      style: textTheme.bodySmall,
                     ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _amountController,
-                keyboardType: TextInputType.number,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                ],
-                decoration: const InputDecoration(
-                  labelText: 'Amount (sats)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _commentController,
-                maxLines: 2,
-                maxLength: 140,
-                decoration: const InputDecoration(
-                  labelText: 'Comment (optional, public)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Zaps are public. Resolving the address reveals your IP to '
-                'the recipient server.',
-                style: textTheme.bodySmall,
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _startZap,
-                  icon: const Icon(Icons.bolt),
-                  label: const Text('Get Lightning invoice'),
-                ),
-              ),
-            ],
-            if (_phase == 'loading') ...[
-              const Center(child: CircularProgressIndicator()),
-              const SizedBox(height: 16),
-              Center(child: Text(_status)),
-            ],
-            if (_phase == 'invoice') ...[
-              Text(
-                'Pay $_sats sats in your wallet',
-                style: textTheme.titleLarge,
-              ),
-              const SizedBox(height: 12),
-              Center(
-                child: MolStrQrBox(data: _invoice, size: 200),
-              ),
-              const SizedBox(height: 12),
-              SelectableText(
-                _invoice,
-                style: const TextStyle(fontSize: 11),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _copyInvoice,
-                      icon: const Icon(Icons.copy),
-                      label: const Text('Copy'),
+                  ],
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final preset in _presets)
+                        ChoiceChip(
+                          label: Text(
+                            '$preset',
+                            style: tabularStyle(textTheme.labelMedium),
+                          ),
+                          selected: _amountController.text.trim() == '$preset',
+                          onSelected: (_) {
+                            setState(() {
+                              _amountController.text = '$preset';
+                            });
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _amountController,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                    ],
+                    decoration: const InputDecoration(
+                      labelText: 'Amount (sats)',
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: _openWallet,
-                      icon: const Icon(Icons.open_in_new),
-                      label: const Text('Open wallet'),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _commentController,
+                    maxLines: 2,
+                    maxLength: 140,
+                    decoration: const InputDecoration(
+                      labelText: 'Comment (optional, public)',
                     ),
                   ),
-                ],
-              ),
-              if (_walletLoading) ...[
-                const SizedBox(height: 12),
-                const Text('Checking for a connected wallet…'),
-              ],
-              if (!_walletLoading && _walletConnection != null) ...[
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed:
-                        _payingWallet || _walletPaid ? null : _payWithWallet,
-                    icon: _payingWallet
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.account_balance_wallet_outlined),
-                    label: Text(
-                      _payingWallet
-                          ? 'Paying…'
-                          : _walletPaid
-                              ? 'Paid with connected wallet'
-                              : 'Pay $_sats sats with connected wallet',
-                    ),
-                  ),
-                ),
-                if (_walletStatus != null) ...[
                   const SizedBox(height: 8),
-                  Text(_walletStatus!),
-                ],
-              ],
-              if (!_walletLoading && _walletConnection == null) ...[
-                const SizedBox(height: 12),
-                const Text(
-                  'No NWC wallet connected. Connect one in Wallet, or use '
-                  'Open wallet / Copy invoice.',
-                ),
-              ],
-              const SizedBox(height: 12),
-              Text(
-                'After paying, the server should publish a zap receipt. '
-                'Receipt tracking arrives later.',
-                style: textTheme.bodySmall,
-              ),
-            ],
-            if (_phase == 'error') ...[
-              const Icon(Icons.error_outline, size: 40),
-              const SizedBox(height: 12),
-              Text(_error),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () {
-                        setState(() {
-                          _phase = 'form';
-                        });
-                      },
-                      child: const Text('Back'),
-                    ),
+                  Text(
+                    'Zaps are public. Resolving the address reveals your IP to '
+                    'the recipient server.',
+                    style: textTheme.bodySmall,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: FilledButton(
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
                       onPressed: _startZap,
-                      child: const Text('Retry'),
+                      icon: const Icon(Icons.bolt),
+                      label: const Text('Get Lightning invoice'),
                     ),
                   ),
                 ],
-              ),
-            ],
-          ],
+                if (_phase == 'loading') ...[
+                  const Center(child: CircularProgressIndicator()),
+                  const SizedBox(height: 16),
+                  Center(child: Text(_status)),
+                ],
+                if (_phase == 'invoice') ...[
+                  Text(
+                    'Pay $_sats sats in your wallet',
+                    style: tabularStyle(textTheme.titleLarge),
+                  ),
+                  const SizedBox(height: 12),
+                  Center(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) => MolStrQrBox(
+                        data: _invoice,
+                        size: math.min(
+                          200.0,
+                          math.max(120.0, constraints.maxWidth - 24),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SelectableText(
+                    _invoice,
+                    style: tokens.mono.copyWith(
+                      fontSize: 11.5,
+                      color: tokens.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: _copyInvoice,
+                        icon: const Icon(Icons.copy, size: 18),
+                        label: const Text('Copy'),
+                      ),
+                      FilledButton.icon(
+                        onPressed: _openWallet,
+                        icon: const Icon(Icons.open_in_new, size: 18),
+                        label: const Text('Open wallet'),
+                      ),
+                    ],
+                  ),
+                  if (_walletLoading) ...[
+                    const SizedBox(height: 12),
+                    const Text('Checking for a connected wallet…'),
+                  ],
+                  if (!_walletLoading && _walletConnection != null) ...[
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: _payingWallet || _walletPaid
+                            ? null
+                            : _payWithWallet,
+                        icon: _payingWallet
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.account_balance_wallet_outlined),
+                        label: Text(
+                          _payingWallet
+                              ? 'Paying…'
+                              : _walletPaid
+                                  ? 'Paid with connected wallet'
+                                  : 'Pay $_sats sats with connected wallet',
+                        ),
+                      ),
+                    ),
+                    if (_walletStatus != null) ...[
+                      const SizedBox(height: 8),
+                      Text(_walletStatus!),
+                    ],
+                  ],
+                  if (!_walletLoading && _walletConnection == null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      'No NWC wallet connected. Connect one in Wallet, or use '
+                      'Open wallet / Copy invoice.',
+                      style: textTheme.bodySmall,
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  Text(
+                    'After paying, the server should publish a zap receipt. '
+                    'Receipt tracking arrives later.',
+                    style: textTheme.bodySmall,
+                  ),
+                ],
+                if (_phase == 'error') ...[
+                  Icon(Icons.error_outline,
+                      size: 40, color: Theme.of(context).colorScheme.error),
+                  const SizedBox(height: 12),
+                  Text(_error),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton(
+                        onPressed: () {
+                          setState(() {
+                            _phase = 'form';
+                          });
+                        },
+                        child: const Text('Back'),
+                      ),
+                      FilledButton(
+                        onPressed: _startZap,
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
     );

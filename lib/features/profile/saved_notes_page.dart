@@ -4,6 +4,7 @@ import '../../core/nostr/interactions.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/nostr_lists.dart';
 import '../../ui/render/note_card.dart';
+import '../../ui/theme/app_design_tokens.dart';
 
 /// Your bookmarks (private) and pinned notes (public), read from relays.
 class SavedNotesPage extends StatefulWidget {
@@ -134,18 +135,25 @@ class _SavedNotesPageState extends State<SavedNotesPage> {
         ),
       );
     }
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        for (final note in notes)
-          NoteCard(
-            key: ValueKey('saved:${note.id}'),
-            event: note,
-            profile: _profiles[note.pubkey],
-            provenance: '',
-            loadImages: widget.loadImages,
-          ),
-      ],
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: MolStrWidths.feedMax),
+        child: ListView.separated(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+          itemCount: notes.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 10),
+          itemBuilder: (context, index) {
+            final note = notes[index];
+            return NoteCard(
+              key: ValueKey('saved:${note.id}'),
+              event: note,
+              profile: _profiles[note.pubkey],
+              provenance: '',
+              loadImages: widget.loadImages,
+            );
+          },
+        ),
+      ),
     );
   }
 

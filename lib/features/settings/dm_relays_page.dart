@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/relay_service.dart';
+import '../../ui/theme/app_design_tokens.dart';
 import '../messages/message_service.dart';
 
 class DmRelaysPage extends StatefulWidget {
@@ -128,6 +129,7 @@ class _DmRelaysPageState extends State<DmRelaysPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.tokens;
 
     if (_loading) {
       return Scaffold(
@@ -139,102 +141,125 @@ class _DmRelaysPageState extends State<DmRelaysPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('DM relays (NIP-17)')),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
         children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                'This public list tells other clients which relays to send '
-                'your private messages to. It is not private. Publishing '
-                'replaces your previous list.',
-                style: theme.textTheme.bodySmall,
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Text('Currently published', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 8),
-          if (_published.isEmpty)
-            const Text(
-              'No list published yet. MolStr currently falls back to your '
-              'selected relays.',
-            )
-          else
-            for (final relay in _published)
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.dns_outlined, size: 18),
-                title: Text(relay),
-              ),
-          const Divider(height: 32),
-          Text('Choose DM relays', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 8),
-          for (final relay in widget.selectedRelays)
-            CheckboxListTile(
-              title: Text(relay),
-              value: _chosen.contains(relay),
-              onChanged: _publishing
-                  ? null
-                  : (value) => setState(() {
-                        if (value == true) {
-                          _chosen.add(relay);
-                        } else {
-                          _chosen.remove(relay);
-                        }
-                      }),
-            ),
-          for (final relay
-              in _chosen.where((e) => !widget.selectedRelays.contains(e)))
-            CheckboxListTile(
-              title: Text(relay),
-              value: true,
-              onChanged: _publishing
-                  ? null
-                  : (value) => setState(() {
-                        if (value != true) _chosen.remove(relay);
-                      }),
-            ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _customController,
-                  enabled: !_publishing,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Add wss:// relay',
-                    hintText: 'wss://relay.example.com',
-                    border: OutlineInputBorder(),
-                    isDense: true,
+          ResponsiveCenter(
+            maxWidth: MolStrWidths.formMax,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(
+                      'This public list tells other clients which relays to send '
+                      'your private messages to. It is not private. Publishing '
+                      'replaces your previous list.',
+                      style: theme.textTheme.bodySmall,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton(
-                onPressed: _publishing ? null : _addCustom,
-                child: const Text('Add'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: _publishing ? null : _publish,
-            icon: _publishing
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                const SizedBox(height: 16),
+                Text('Currently published', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 8),
+                if (_published.isEmpty)
+                  const Text(
+                    'No list published yet. MolStr currently falls back to your '
+                    'selected relays.',
                   )
-                : const Icon(Icons.publish),
-            label: Text(_publishing ? 'Publishing…' : 'Publish DM relay list'),
+                else
+                  for (final relay in _published)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.dns_outlined, size: 18),
+                      title: Text(
+                        relay,
+                        style: tokens.mono.copyWith(
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                const Divider(height: 32),
+                Text('Choose DM relays', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 8),
+                for (final relay in widget.selectedRelays)
+                  CheckboxListTile(
+                    title: Text(
+                      relay,
+                      style: tokens.mono.copyWith(
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                    value: _chosen.contains(relay),
+                    onChanged: _publishing
+                        ? null
+                        : (value) => setState(() {
+                              if (value == true) {
+                                _chosen.add(relay);
+                              } else {
+                                _chosen.remove(relay);
+                              }
+                            }),
+                  ),
+                for (final relay
+                    in _chosen.where((e) => !widget.selectedRelays.contains(e)))
+                  CheckboxListTile(
+                    title: Text(
+                      relay,
+                      style: tokens.mono.copyWith(
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                    value: true,
+                    onChanged: _publishing
+                        ? null
+                        : (value) => setState(() {
+                              if (value != true) _chosen.remove(relay);
+                            }),
+                  ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _customController,
+                        enabled: !_publishing,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        decoration: const InputDecoration(
+                          labelText: 'Add wss:// relay',
+                          hintText: 'wss://relay.example.com',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: _publishing ? null : _addCustom,
+                      child: const Text('Add'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: _publishing ? null : _publish,
+                  icon: _publishing
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.publish),
+                  label:
+                      Text(_publishing ? 'Publishing…' : 'Publish DM relay list'),
+                ),
+                if (_resultText != null) ...[
+                  const SizedBox(height: 12),
+                  Text(_resultText!),
+                ],
+              ],
+            ),
           ),
-          if (_resultText != null) ...[
-            const SizedBox(height: 12),
-            Text(_resultText!),
-          ],
         ],
       ),
     );

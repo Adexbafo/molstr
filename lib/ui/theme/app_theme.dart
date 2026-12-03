@@ -55,6 +55,33 @@ enum MolStrFont {
         jetbrainsMono => 'JetBrains Mono',
         inter => 'Inter',
       };
+
+  List<String> get fallback => switch (this) {
+        jetbrainsMono => const ['monospace', 'Inter', 'sans-serif'],
+        _ => const ['Inter', 'sans-serif'],
+      };
+}
+
+/// User-selectable text scale presets in Settings -> Appearance.
+enum MolStrFontScale {
+  compact,
+  standard,
+  large,
+  extraLarge;
+
+  String get label => switch (this) {
+        compact => 'Small',
+        standard => 'Default',
+        large => 'Large',
+        extraLarge => 'Extra large',
+      };
+
+  double get factor => switch (this) {
+        compact => 0.92,
+        standard => 1.0,
+        large => 1.12,
+        extraLarge => 1.24,
+      };
 }
 
 class MolStrTheme {
@@ -65,6 +92,112 @@ class MolStrTheme {
     return brightness == Brightness.dark
         ? MolStrPreset.nightInk
         : MolStrPreset.paper;
+  }
+
+  static TextTheme _buildTextTheme({
+    required Color foreground,
+    required Color muted,
+    required MolStrFont font,
+  }) {
+    final isMono = font == MolStrFont.jetbrainsMono;
+    final bodyLetterSpacing = isMono ? 0.0 : 0.1;
+    final headingLetterSpacing = isMono ? -0.3 : -0.25;
+    final family = font.family;
+    final fallback = font.fallback;
+
+    TextStyle style({
+      required double size,
+      required FontWeight weight,
+      required double height,
+      double letterSpacing = 0.0,
+      Color? color,
+    }) {
+      return TextStyle(
+        fontFamily: family,
+        fontFamilyFallback: fallback,
+        fontSize: size,
+        fontWeight: weight,
+        height: height,
+        letterSpacing: letterSpacing,
+        color: color ?? foreground,
+      );
+    }
+
+    return TextTheme(
+      headlineLarge: style(
+        size: 30,
+        weight: FontWeight.w700,
+        height: 1.2,
+        letterSpacing: headingLetterSpacing - 0.15,
+      ),
+      headlineMedium: style(
+        size: 25,
+        weight: FontWeight.w700,
+        height: 1.24,
+        letterSpacing: headingLetterSpacing,
+      ),
+      headlineSmall: style(
+        size: 21,
+        weight: FontWeight.w700,
+        height: 1.26,
+        letterSpacing: headingLetterSpacing + 0.05,
+      ),
+      titleLarge: style(
+        size: 18.5,
+        weight: FontWeight.w600,
+        height: 1.28,
+        letterSpacing: -0.1,
+      ),
+      titleMedium: style(
+        size: 16,
+        weight: FontWeight.w600,
+        height: 1.32,
+        letterSpacing: 0.0,
+      ),
+      titleSmall: style(
+        size: 14,
+        weight: FontWeight.w600,
+        height: 1.34,
+        letterSpacing: 0.05,
+      ),
+      bodyLarge: style(
+        size: 15.5,
+        weight: FontWeight.w400,
+        height: 1.5,
+        letterSpacing: bodyLetterSpacing,
+      ),
+      bodyMedium: style(
+        size: 14,
+        weight: FontWeight.w400,
+        height: 1.45,
+        letterSpacing: bodyLetterSpacing,
+      ),
+      bodySmall: style(
+        size: 12.5,
+        weight: FontWeight.w400,
+        height: 1.4,
+        letterSpacing: 0.15,
+        color: muted,
+      ),
+      labelLarge: style(
+        size: 14,
+        weight: FontWeight.w600,
+        height: 1.25,
+        letterSpacing: 0.1,
+      ),
+      labelMedium: style(
+        size: 12,
+        weight: FontWeight.w600,
+        height: 1.25,
+        letterSpacing: 0.15,
+      ),
+      labelSmall: style(
+        size: 11,
+        weight: FontWeight.w500,
+        height: 1.25,
+        letterSpacing: 0.2,
+      ),
+    );
   }
 
   static ThemeData forPreset(
@@ -78,7 +211,7 @@ class MolStrTheme {
       WidgetsBinding.instance.platformDispatcher.platformBrightness,
     );
     final brightness =
-        preset == MolStrPreset.paper ? Brightness.light : Brightness.dark;
+        resolved == MolStrPreset.paper ? Brightness.light : Brightness.dark;
 
     // Defensive 'system' arms are unreachable in normal flow (resolved
     // above) but keep the switches total for the analyzer.
@@ -114,19 +247,6 @@ class MolStrTheme {
 
     final foreground =
         brightness == Brightness.dark ? Colors.white : const Color(0xFF21172E);
-
-    final scheme = ColorScheme.fromSeed(
-      seedColor: MolStrColors.purple,
-      brightness: brightness,
-    ).copyWith(
-      primary: accent,
-      onPrimary: brightness == Brightness.dark ? Colors.black : Colors.white,
-      surface: surface,
-      onSurface: foreground,
-      onSurfaceVariant:
-          preset == MolStrPreset.highContrast ? Colors.white : null,
-      outline: preset == MolStrPreset.highContrast ? Colors.white : null,
-    );
 
     /// Semantic tokens per preset. Every widget reading `context.tokens`
     /// adapts automatically when the user switches themes in Settings.
@@ -196,16 +316,42 @@ class MolStrTheme {
         ),
     };
 
-    final theme = ThemeData(
+    final isHighContrast = resolved == MolStrPreset.highContrast;
+    final scheme = ColorScheme.fromSeed(
+      seedColor: MolStrColors.purple,
+      brightness: brightness,
+    ).copyWith(
+      primary: accent,
+      onPrimary: brightness == Brightness.dark ? Colors.black : Colors.white,
+      surface: surface,
+      onSurface: foreground,
+      onSurfaceVariant: isHighContrast ? Colors.white : tokens.textMuted,
+      outline: isHighContrast ? Colors.white : tokens.borderSubtle,
+      outlineVariant: tokens.borderSubtle,
+    );
+
+    final textTheme = _buildTextTheme(
+      foreground: foreground,
+      muted: tokens.textMuted,
+      font: font,
+    );
+
+    return ThemeData(
       useMaterial3: true,
       brightness: brightness,
       colorScheme: scheme,
       scaffoldBackgroundColor: background,
+      textTheme: textTheme,
       appBarTheme: AppBarTheme(
         backgroundColor: background,
         foregroundColor: foreground,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
+        titleTextStyle: textTheme.titleLarge,
+      ),
+      dividerTheme: DividerThemeData(
+        color: tokens.borderSubtle,
+        thickness: 1,
       ),
       bottomNavigationBarTheme: BottomNavigationBarThemeData(
         backgroundColor: surface,
@@ -214,15 +360,81 @@ class MolStrTheme {
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: surface,
-        indicatorColor: scheme.primaryContainer,
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: isHighContrast
+            ? Colors.white.withValues(alpha: 0.22)
+            : accent.withValues(alpha: 0.16),
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return IconThemeData(
+            color: selected ? accent : tokens.textMuted,
+            size: 22,
+          );
+        }),
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: surface,
-        indicatorColor: scheme.primaryContainer,
+        indicatorColor: isHighContrast
+            ? Colors.white.withValues(alpha: 0.22)
+            : accent.withValues(alpha: 0.16),
+        selectedIconTheme: IconThemeData(color: accent),
+        unselectedIconTheme: IconThemeData(color: tokens.textMuted),
+        selectedLabelTextStyle: textTheme.labelMedium?.copyWith(color: accent),
+        unselectedLabelTextStyle:
+            textTheme.labelMedium?.copyWith(color: tokens.textMuted),
+      ),
+      tabBarTheme: TabBarThemeData(
+        labelColor: accent,
+        unselectedLabelColor: tokens.textMuted,
+        indicatorColor: accent,
+        dividerColor: tokens.borderSubtle,
+        labelStyle: textTheme.labelLarge,
+        unselectedLabelStyle: textTheme.labelLarge,
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: surface,
+        selectedColor: accent.withValues(alpha: isHighContrast ? 0.24 : 0.16),
+        side: BorderSide(color: tokens.borderSubtle),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.md),
+        ),
+        labelStyle: textTheme.labelMedium,
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: accent,
         foregroundColor: scheme.onPrimary,
+        elevation: 2,
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 42),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.md),
+          ),
+          textStyle: textTheme.labelLarge,
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 42),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          side: BorderSide(color: tokens.borderSubtle),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.md),
+          ),
+          textStyle: textTheme.labelLarge,
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          minimumSize: const Size(0, 40),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.md),
+          ),
+          textStyle: textTheme.labelLarge,
+        ),
       ),
       // Crisp 1px hairlines instead of heavy drop shadows.
       // Component standard (beta redesign #7): card radius 16, input
@@ -230,35 +442,59 @@ class MolStrTheme {
       cardTheme: CardThemeData(
         elevation: 0,
         color: tokens.surfaceCard,
+        surfaceTintColor: Colors.transparent,
+        margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           side: BorderSide(color: tokens.borderSubtle),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadius.md),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadius.md),
           borderSide: BorderSide(color: tokens.borderSubtle),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadius.md),
           borderSide: BorderSide(color: tokens.accentPrimary, width: 1.5),
         ),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: tokens.surfaceCard,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           side: BorderSide(color: tokens.borderSubtle),
         ),
       ),
-    );
-
-    return theme.copyWith(
-      textTheme: theme.textTheme.apply(fontFamily: font.family),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: tokens.surfaceCard,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(AppRadius.lg),
+          ),
+          side: BorderSide(color: tokens.borderSubtle),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.md),
+        ),
+      ),
+      scrollbarTheme: ScrollbarThemeData(
+        thumbColor: WidgetStateProperty.all(
+          tokens.textMuted.withValues(alpha: 0.4),
+        ),
+        radius: const Radius.circular(AppRadius.pill),
+        thickness: WidgetStateProperty.all(6),
+      ),
       extensions: [tokens],
     );
   }

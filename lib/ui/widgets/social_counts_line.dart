@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/nostr/relay_service.dart';
 import '../../core/nostr/social_stats.dart';
+import '../theme/app_design_tokens.dart';
 
 class SocialCountsLine extends StatefulWidget {
   const SocialCountsLine({
@@ -44,10 +45,18 @@ class _SocialCountsLineState extends State<SocialCountsLine> {
 
   @override
   Widget build(BuildContext context) {
-    if (_stats == null) return const Text('Loading social counts…');
+    final style = tabularStyle(
+      Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: context.tokens.textMuted,
+          ),
+    );
+    if (_stats == null) {
+      return Text('Loading social counts…', style: style);
+    }
     return Text(
       'Following ${_count(_stats!.following)} · '
       'Followers ${_count(_stats!.followers)}',
+      style: style,
     );
   }
 }

@@ -11,12 +11,14 @@ class PrivacyStatusPill extends StatelessWidget {
     required this.relays,
     required this.onOpenRelaySettings,
     this.onOpenTorSettings,
+    this.compact = false,
   });
 
   final bool torEnabled;
   final List<String> relays;
   final VoidCallback onOpenRelaySettings;
   final VoidCallback? onOpenTorSettings;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -40,7 +42,10 @@ class PrivacyStatusPill extends StatelessWidget {
             onOpenTorSettings: onOpenTorSettings,
           ),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 8 : 10,
+              vertical: compact ? 5 : 6,
+            ),
             decoration: ShapeDecoration(
               shape: StadiumBorder(
                 side: BorderSide(color: tokens.borderSubtle),
@@ -52,13 +57,15 @@ class PrivacyStatusPill extends StatelessWidget {
               children: [
                 Icon(
                   Icons.shield_outlined,
-                  size: 15,
+                  size: compact ? 14 : 15,
                   color: dot,
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 5),
                 Text(
                   '${torEnabled ? 'Tor On' : 'Tor Off'} · ${relays.length}',
-                  style: Theme.of(context).textTheme.labelSmall,
+                  style: tabularStyle(Theme.of(context).textTheme.labelSmall),
+                  maxLines: 1,
+                  softWrap: false,
                 ),
               ],
             ),
@@ -95,8 +102,8 @@ Future<void> showPrivacyInspector({
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Privacy status'),
-        content: SizedBox(
-          width: 420,
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
           child: _InspectorBody(
             torEnabled: torEnabled,
             relays: relays,
@@ -134,11 +141,16 @@ class _InspectorBody extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 520),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
           Row(
             children: [
               Icon(
@@ -234,6 +246,8 @@ class _InspectorBody extends StatelessWidget {
             ],
           ),
         ],
+      ),
+        ),
       ),
     );
   }

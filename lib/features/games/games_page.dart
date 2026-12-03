@@ -420,7 +420,7 @@ class _GamesPageState extends State<GamesPage> {
           child: _loading && _games.isEmpty
               ? const Center(child: CircularProgressIndicator())
               : ListView(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                   children: [
                     _featuredCard(),
                     if (_friendGames.isNotEmpty) ...[
@@ -547,6 +547,7 @@ class _GameCard extends StatelessWidget {
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
+              runSpacing: 8,
               children: [
                 FilledButton.icon(
                   onPressed: onTry,

@@ -9,6 +9,7 @@ import '../../core/nostr/relay_service.dart';
 import '../../ui/render/article_card.dart';
 import '../../ui/render/note_card.dart';
 import '../../ui/render/poll_card.dart';
+import '../../ui/theme/app_design_tokens.dart';
 
 /// The Home feed: recent notes, polls, and articles from the selected relays,
 /// with opt-in filters. Nothing loads until the user asks for it.
@@ -161,11 +162,12 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
       (_trustedAuthors?.contains(pubkey) ?? true);
 
   Widget _connectPrompt(TextTheme textTheme) {
+    final tokens = context.tokens;
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
+        constraints: const BoxConstraints(maxWidth: MolStrWidths.formMax),
         child: ListView(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, AppSpacing.fabScrollClearance),
           shrinkWrap: true,
           children: [
             Text(
@@ -174,10 +176,11 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 12),
-            const Text(
+            Text(
               'MolStr does not connect automatically on startup. Loading the '
               'feed contacts only the relays listed below and verifies the '
               'signature on every note.',
+              style: textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 20),
@@ -194,13 +197,18 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
                         children: [
                           Text(
                             'Configured relays (${widget.relays.length})',
-                            style: textTheme.titleSmall,
+                            style: tabularStyle(textTheme.titleSmall),
                           ),
                           const SizedBox(height: 8),
                           for (final relay in widget.relays)
                             Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 2),
-                              child: Text(relay),
+                              padding: const EdgeInsets.symmetric(vertical: 3),
+                              child: Text(
+                                relay,
+                                style: tokens.mono.copyWith(
+                                  color: Theme.of(context).colorScheme.onSurface,
+                                ),
+                              ),
                             ),
                         ],
                       ),
@@ -362,83 +370,106 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
         '${result.connectedRelays.length}/${widget.relays.length} relays '
         'connected · ${feedItems.length} items$repeatNote';
 
+    final tokens = context.tokens;
+
     // Beta day-2 #4: one scrollable body — the filter chips scroll away
     // with the notes instead of eating vertical space above the list.
+    // Bottom clearance prevents the floating compose button on compact phones
+    // from overlapping the final card's action bar or text.
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      padding: const EdgeInsets.fromLTRB(
+        16,
+        12,
+        16,
+        AppSpacing.fabScrollClearance,
+      ),
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Text(statusText, style: textTheme.bodySmall),
-              FilterChip(
-                label: const Text('Hide replies'),
-                selected: _hideReplies,
-                onSelected: (selected) {
-                  setState(() => _hideReplies = selected);
-                },
-              ),
-              FilterChip(
-                label: const Text('Named authors only'),
-                selected: _namedOnly,
-                onSelected: (selected) {
-                  setState(() => _namedOnly = selected);
-                },
-              ),
-              Tooltip(
-                message:
-                    'Shows your posts, posts from people you follow, and posts '
-                    'from people they follow. Uses your selected relays.',
-                child: FilterChip(
-                  label: Text(
-                    _loadingTrust ? 'Loading trust list…' : 'Web of Trust only',
-                  ),
-                  selected: _trustedAuthors != null,
-                  onSelected: widget.viewerPubkey == null || _loadingTrust
-                      ? null
-                      : (selected) {
-                          if (selected) {
-                            _enableTrustFilter();
-                          } else {
-                            setState(() => _trustedAuthors = null);
-                          }
-                        },
+            Expanded(
+              child: Text(
+                statusText,
+                style: tabularStyle(
+                  textTheme.bodySmall?.copyWith(color: tokens.textMuted),
                 ),
               ),
-              Tooltip(
-                message:
-                    'Keeps only the newest copy when the same author posts '
-                    'identical text. Off by default, because someone posting '
-                    '"gm" every day is not spam.',
-                child: FilterChip(
-                  label: const Text('Hide repeated notes'),
-                  selected: _hideRepeats,
-                  onSelected: (selected) {
-                    setState(() => _hideRepeats = selected);
-                  },
-                ),
-              ),
-              TextButton.icon(
-                onPressed: _loading ? null : _loadFeed,
-                icon: _loading
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh, size: 18),
-                label: Text(_loading ? 'Refreshing…' : 'Refresh'),
-              ),
-              TextButton.icon(
-                onPressed: widget.onOpenRelaySettings,
-                icon: const Icon(Icons.tune, size: 18),
-                label: const Text('Relays'),
-              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton.icon(
+              onPressed: _loading ? null : _loadFeed,
+              icon: _loading
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh, size: 18),
+              label: Text(_loading ? 'Refreshing…' : 'Refresh'),
+            ),
+            TextButton.icon(
+              onPressed: widget.onOpenRelaySettings,
+              icon: const Icon(Icons.tune, size: 18),
+              label: const Text('Relays'),
+            ),
           ],
         ),
-        const Divider(height: 16),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            FilterChip(
+              label: const Text('Hide replies'),
+              selected: _hideReplies,
+              onSelected: (selected) {
+                setState(() => _hideReplies = selected);
+              },
+            ),
+            FilterChip(
+              label: const Text('Named authors only'),
+              selected: _namedOnly,
+              onSelected: (selected) {
+                setState(() => _namedOnly = selected);
+              },
+            ),
+            Tooltip(
+              message:
+                  'Shows your posts, posts from people you follow, and posts '
+                  'from people they follow. Uses your selected relays.',
+              child: FilterChip(
+                label: Text(
+                  _loadingTrust ? 'Loading trust list…' : 'Web of Trust only',
+                ),
+                selected: _trustedAuthors != null,
+                onSelected: widget.viewerPubkey == null || _loadingTrust
+                    ? null
+                    : (selected) {
+                        if (selected) {
+                          _enableTrustFilter();
+                        } else {
+                          setState(() => _trustedAuthors = null);
+                        }
+                      },
+              ),
+            ),
+            Tooltip(
+              message:
+                  'Keeps only the newest copy when the same author posts '
+                  'identical text. Off by default, because someone posting '
+                  '"gm" every day is not spam.',
+              child: FilterChip(
+                label: const Text('Hide repeated notes'),
+                selected: _hideRepeats,
+                onSelected: (selected) {
+                  setState(() => _hideRepeats = selected);
+                },
+              ),
+            ),
+          ],
+        ),
+        const Divider(height: 20),
         if (feedItems.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 48),
@@ -447,7 +478,11 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
             ),
           )
         else ...[
-          for (final item in feedItems) item.$2,
+          for (final item in feedItems)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: item.$2,
+            ),
         ],
       ],
     );

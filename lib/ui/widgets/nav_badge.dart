@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../theme/app_design_tokens.dart';
+
 /// Draws a count over a navigation icon. Renders the child alone when count
 /// is zero, so no empty badge appears.
 class NavBadge extends StatelessWidget {
@@ -35,10 +37,13 @@ class NavBadge extends StatelessWidget {
             ),
             child: Text(
               label,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 9,
-                fontWeight: FontWeight.bold,
+              style: tabularStyle(
+                const TextStyle(
+                  color: Colors.white,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.bold,
+                  height: 1.1,
+                ),
               ),
             ),
           ),

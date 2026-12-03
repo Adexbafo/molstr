@@ -5,6 +5,7 @@ import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/note_engagement.dart';
 import '../../core/nostr/poll_results.dart';
 import '../../features/profile/user_profile_page.dart';
+import '../theme/app_design_tokens.dart';
 import '../widgets/molstr_avatar.dart';
 import 'note_actions.dart';
 import 'note_card.dart' show formatTimestamp, shortNpub;
@@ -182,6 +183,7 @@ class _PollCardState extends State<PollCard> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.tokens;
     final event = poll.event;
     final npub = event.authorNpub;
     final name = widget.profile?.bestName ?? shortNpub(npub);
@@ -207,24 +209,39 @@ class _PollCardState extends State<PollCard> {
                     children: [
                       Text(
                         name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleSmall?.copyWith(
                           fontWeight: FontWeight.bold,
                         ),
                       ),
                       if (name != shortNpub(npub))
-                        Text(shortNpub(npub), style: theme.textTheme.bodySmall),
+                        Text(
+                          shortNpub(npub),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: tokens.mono.copyWith(
+                            fontSize: 11.5,
+                            color: tokens.textMuted,
+                          ),
+                        ),
                     ],
                   ),
                 ),
                 Text(
                   formatTimestamp(event.createdAt),
-                  style: theme.textTheme.bodySmall,
+                  style: tabularStyle(
+                    tokens.mono.copyWith(
+                      fontSize: 11,
+                      color: tokens.textMuted,
+                    ),
+                  ),
                 ),
               ],
             ),
             const SizedBox(height: 12),
             Text(event.content, style: theme.textTheme.titleMedium),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             for (final option in poll.options) ...[
               _OptionTile(
                 label: option.label,
@@ -237,8 +254,10 @@ class _PollCardState extends State<PollCard> {
               ),
               const SizedBox(height: 6),
             ],
+            const SizedBox(height: 4),
             Wrap(
               spacing: 8,
+              runSpacing: 8,
               children: [
                 Chip(
                   label: Text(
@@ -246,9 +265,19 @@ class _PollCardState extends State<PollCard> {
                   ),
                 ),
                 if (poll.endsAt != null)
-                  Chip(label: Text(_endsAt(poll.endsAt!))),
+                  Chip(
+                    label: Text(
+                      _endsAt(poll.endsAt!),
+                      style: tabularStyle(theme.textTheme.labelMedium),
+                    ),
+                  ),
                 if (_results?.available == true)
-                  Chip(label: Text('Voters observed: ${voters.length}')),
+                  Chip(
+                    label: Text(
+                      'Voters observed: ${voters.length}',
+                      style: tabularStyle(theme.textTheme.labelMedium),
+                    ),
+                  ),
               ],
             ),
             const SizedBox(height: 8),
@@ -389,9 +418,10 @@ class _OptionTile extends StatelessWidget {
                   if (votes != null)
                     Text(
                       _voteShare(votes!, totalVoters),
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                      style: tabularStyle(
+                        Theme.of(context).textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
                       ),
                     ),
                 ],

@@ -5,6 +5,7 @@ import '../../core/nostr/relay_service.dart';
 import '../../core/payments/nwc.dart';
 import '../../core/payments/nwc_cipher.dart';
 import '../../core/payments/nwc_store.dart';
+import '../../ui/theme/app_design_tokens.dart';
 import 'monero_wallet_section.dart';
 
 class WalletPage extends StatefulWidget {
@@ -289,6 +290,7 @@ class _WalletPageState extends State<WalletPage> {
 
   Widget _buildLightning(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.tokens;
 
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
@@ -296,51 +298,63 @@ class _WalletPageState extends State<WalletPage> {
 
     if (_connection == null) {
       return ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
         children: [
-          Icon(Icons.bolt, size: 56, color: theme.colorScheme.primary),
-          const SizedBox(height: 16),
-          Text(
-            'Connect a Nostr Wallet Connect (NWC) wallet',
-            style: theme.textTheme.titleLarge,
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Paste the connection string from your Lightning wallet. '
-            'MolStr stores the secret only in secure storage.',
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 16),
-          if (_error != null) ...[
-            Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
-            const SizedBox(height: 12),
-          ],
-          TextField(
-            controller: _uriController,
-            enabled: !_busy,
-            autocorrect: false,
-            enableSuggestions: false,
-            enableIMEPersonalizedLearning: false,
-            maxLines: 1,
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'nostr+walletconnect://…',
-              helperText: 'Spending credential — keep this private.',
-              border: OutlineInputBorder(),
+          ResponsiveCenter(
+            maxWidth: MolStrWidths.formMax,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Icon(Icons.bolt, size: 52, color: tokens.accentPrimary),
+                const SizedBox(height: 16),
+                Text(
+                  'Connect a Nostr Wallet Connect (NWC) wallet',
+                  style: theme.textTheme.titleLarge,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Paste the connection string from your Lightning wallet. '
+                  'MolStr stores the secret only in secure storage.',
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(color: tokens.textMuted),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 20),
+                if (_error != null) ...[
+                  Text(
+                    _error!,
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                TextField(
+                  controller: _uriController,
+                  enabled: !_busy,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
+                  maxLines: 1,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'nostr+walletconnect://…',
+                    helperText: 'Spending credential — keep this private.',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: _busy ? null : _connect,
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.link),
+                  label: Text(_busy ? 'Connecting…' : 'Connect wallet'),
+                ),
+              ],
             ),
-          ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: _busy ? null : _connect,
-            icon: _busy
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.link),
-            label: Text(_busy ? 'Connecting…' : 'Connect wallet'),
           ),
         ],
       );
@@ -348,87 +362,127 @@ class _WalletPageState extends State<WalletPage> {
 
     final connection = _connection!;
     return ListView(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.check_circle,
-                        color: Colors.green, size: 20),
-                    const SizedBox(width: 8),
-                    Text('Wallet connected',
-                        style: theme.textTheme.titleMedium),
-                  ],
+        ResponsiveCenter(
+          maxWidth: MolStrWidths.formMax,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.check_circle,
+                              color: tokens.statusSecure, size: 20),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Wallet connected',
+                              style: theme.textTheme.titleMedium,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Text('Wallet service',
+                          style: theme.textTheme.labelMedium
+                              ?.copyWith(color: tokens.textMuted)),
+                      const SizedBox(height: 2),
+                      SelectableText(
+                        _shortHex(connection.walletPubkey),
+                        style: tokens.mono.copyWith(
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text('Relay',
+                          style: theme.textTheme.labelMedium
+                              ?.copyWith(color: tokens.textMuted)),
+                      const SizedBox(height: 2),
+                      for (final relay in connection.relays)
+                        Text(
+                          relay,
+                          style: tokens.mono.copyWith(
+                            color: theme.colorScheme.onSurface,
+                          ),
+                        ),
+                      const SizedBox(height: 10),
+                      Text('Encryption',
+                          style: theme.textTheme.labelMedium
+                              ?.copyWith(color: tokens.textMuted)),
+                      const SizedBox(height: 2),
+                      Text(_encryption.label,
+                          style: theme.textTheme.bodyMedium),
+                      const SizedBox(height: 10),
+                      Text('Can pay invoices',
+                          style: theme.textTheme.labelMedium
+                              ?.copyWith(color: tokens.textMuted)),
+                      const SizedBox(height: 2),
+                      Text(_canPay ? 'Yes' : 'Not confirmed yet',
+                          style: theme.textTheme.bodyMedium),
+                      const SizedBox(height: 10),
+                      Text('Wallet info',
+                          style: theme.textTheme.labelMedium
+                              ?.copyWith(color: tokens.textMuted)),
+                      const SizedBox(height: 2),
+                      SelectableText(_info ?? '—',
+                          style: theme.textTheme.bodySmall),
+                    ],
+                  ),
                 ),
+              ),
+              if (_balanceText != null) ...[
                 const SizedBox(height: 12),
-                Text('Wallet service', style: theme.textTheme.labelSmall),
-                SelectableText(
-                  _shortHex(connection.walletPubkey),
-                  style: theme.textTheme.bodySmall,
+                Card(
+                  child: ListTile(
+                    leading: Icon(Icons.bolt, color: tokens.accentPrimary),
+                    title: Text(
+                      'Balance: $_balanceText',
+                      style: tabularStyle(theme.textTheme.titleMedium),
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 8),
-                Text('Relay', style: theme.textTheme.labelSmall),
-                for (final relay in connection.relays)
-                  Text(relay, style: theme.textTheme.bodySmall),
-                const SizedBox(height: 8),
-                Text('Encryption', style: theme.textTheme.labelSmall),
-                Text(_encryption.label, style: theme.textTheme.bodySmall),
-                const SizedBox(height: 8),
-                Text('Can pay invoices', style: theme.textTheme.labelSmall),
-                Text(_canPay ? 'Yes' : 'Not confirmed yet',
-                    style: theme.textTheme.bodySmall),
-                const SizedBox(height: 8),
-                Text('Wallet info', style: theme.textTheme.labelSmall),
-                SelectableText(_info ?? '—', style: theme.textTheme.bodySmall),
               ],
-            ),
+              if (_statusAt != null) ...[
+                const SizedBox(height: 8),
+                Text('Status checked just now.',
+                    style: theme.textTheme.bodySmall),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+              ],
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _busy ? null : _checkStatus,
+                icon: _busy
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh),
+                label: Text(_busy ? 'Checking…' : 'Check wallet status'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _disconnect,
+                icon: const Icon(Icons.link_off),
+                label: const Text('Disconnect'),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'MolStr contacts your wallet only when you press a button here '
+                'or confirm a zap. It never pays without your confirmation.',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
           ),
-        ),
-        if (_balanceText != null) ...[
-          const SizedBox(height: 12),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.bolt),
-              title: Text('Balance: $_balanceText'),
-            ),
-          ),
-        ],
-        if (_statusAt != null) ...[
-          const SizedBox(height: 8),
-          Text('Status checked just now.', style: theme.textTheme.bodySmall),
-        ],
-        if (_error != null) ...[
-          const SizedBox(height: 8),
-          Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
-        ],
-        const SizedBox(height: 16),
-        FilledButton.icon(
-          onPressed: _busy ? null : _checkStatus,
-          icon: _busy
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.refresh),
-          label: Text(_busy ? 'Checking…' : 'Check wallet status'),
-        ),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: _busy ? null : _disconnect,
-          icon: const Icon(Icons.link_off),
-          label: const Text('Disconnect'),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          'MolStr contacts your wallet only when you press a button here '
-          'or confirm a zap. It never pays without your confirmation.',
-          style: theme.textTheme.bodySmall,
         ),
       ],
     );
@@ -436,32 +490,33 @@ class _WalletPageState extends State<WalletPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Wallet')),
-      body: DefaultTabController(
-        length: 2,
-        child: Column(
-          children: [
-            const TabBar(
+    final tokens = context.tokens;
+    return DefaultTabController(
+      length: 2,
+      child: Column(
+        children: [
+          ColoredBox(
+            color: tokens.surfaceCard,
+            child: const TabBar(
               tabs: [
                 Tab(icon: Icon(Icons.bolt), text: 'Lightning'),
                 Tab(icon: Icon(Icons.lock_outline), text: 'Monero'),
               ],
             ),
-            Expanded(
-              child: TabBarView(
-                children: [
-                  _buildLightning(context),
-                  MoneroWalletSection(
-                    identityService: widget.identityService,
-                    relayService: widget.relayService,
-                    relays: widget.relays,
-                  ),
-                ],
-              ),
+          ),
+          Expanded(
+            child: TabBarView(
+              children: [
+                _buildLightning(context),
+                MoneroWalletSection(
+                  identityService: widget.identityService,
+                  relayService: widget.relayService,
+                  relays: widget.relays,
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

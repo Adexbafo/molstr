@@ -10,6 +10,7 @@ import '../../core/nostr/private_messages.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../core/nostr/unread_inbox.dart';
 import '../../ui/render/note_card.dart' show formatTimestamp;
+import '../../ui/theme/app_design_tokens.dart';
 import '../../ui/widgets/molstr_avatar.dart';
 import 'chat_page.dart';
 import 'message_service.dart';
@@ -316,11 +317,19 @@ class _MessagesPageState extends State<MessagesPage> {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final tokens = context.tokens;
     final pubkey = widget.pubkey;
 
     if (pubkey == null) {
-      return const Center(
-        child: Text('Connect a key in Profile to use private messages.'),
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'Connect a key in Profile to use private messages.',
+            style: textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
+            textAlign: TextAlign.center,
+          ),
+        ),
       );
     }
 
@@ -328,21 +337,22 @@ class _MessagesPageState extends State<MessagesPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Private messages observed on your selected relays.',
+                style: textTheme.bodySmall?.copyWith(color: tokens.textMuted),
               ),
               const SizedBox(height: 12),
               Wrap(
-                spacing: 8,
+                spacing: 10,
                 runSpacing: 8,
                 children: [
                   FilledButton.icon(
                     onPressed: _startNewMessage,
-                    icon: const Icon(Icons.edit_outlined),
+                    icon: const Icon(Icons.edit_outlined, size: 18),
                     label: const Text('New message'),
                   ),
                   OutlinedButton.icon(
@@ -353,54 +363,101 @@ class _MessagesPageState extends State<MessagesPage> {
                             height: 16,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
-                        : const Icon(Icons.refresh),
+                        : const Icon(Icons.refresh, size: 18),
                     label: Text(_loading ? 'Loading…' : 'Load messages'),
                   ),
                 ],
               ),
               if (_loading && _status.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                Text(_status, style: textTheme.bodySmall),
+                Text(
+                  _status,
+                  style: textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                ),
               ],
             ],
           ),
         ),
         const Divider(height: 1),
-        Expanded(child: _buildBody(textTheme, pubkey)),
+        Expanded(child: _buildBody(textTheme, tokens, pubkey)),
       ],
     );
   }
 
-  Widget _centered(String text) {
+  Widget _emptyState({
+    required IconData icon,
+    required String title,
+    required String body,
+    required TextTheme textTheme,
+    required AppDesignTokens tokens,
+  }) {
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Text(text, textAlign: TextAlign.center),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 46, color: tokens.textMuted),
+              const SizedBox(height: 12),
+              Text(
+                title,
+                style: textTheme.titleMedium,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                body,
+                style: textTheme.bodySmall?.copyWith(
+                  color: tokens.textMuted,
+                  height: 1.45,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
 
-  Widget _buildBody(TextTheme textTheme, String pubkey) {
+  Widget _buildBody(
+    TextTheme textTheme,
+    AppDesignTokens tokens,
+    String pubkey,
+  ) {
     if (_loading && _conversations.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
 
     final error = _error;
     if (error != null && _conversations.isEmpty) {
-      return _centered(error);
+      return _emptyState(
+        icon: Icons.cloud_off_outlined,
+        title: 'Could not load messages',
+        body: error,
+        textTheme: textTheme,
+        tokens: tokens,
+      );
     }
 
     if (_conversations.isEmpty) {
-      return _centered(
-        _loadedOnce
-            ? 'No private messages found on your relays yet.\n'
+      return _emptyState(
+        icon: Icons.mail_outline,
+        title: _loadedOnce ? 'No conversations yet' : 'Ready to check relays',
+        body: _loadedOnce
+            ? 'No private messages found on your relays yet. '
                 'Press "New message" to start a conversation.'
-            : 'Press "Load messages" to check your relays,\n'
+            : 'Press "Load messages" to check your relays, '
                 'or "New message" to start a conversation.',
+        textTheme: textTheme,
+        tokens: tokens,
       );
     }
 
     return ListView.separated(
+      padding: const EdgeInsets.only(bottom: 24),
       itemCount: _conversations.length,
       separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (context, index) {
@@ -410,20 +467,39 @@ class _MessagesPageState extends State<MessagesPage> {
             profile?.bestName ?? shortNpubLabel(conversation.partnerPubkey);
 
         return ListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 6,
+          ),
           leading: MolStrAvatar(
             name: name,
             picture: profile?.picture,
             loadImages: widget.loadImages,
+            radius: 20,
           ),
-          title: Text(name, style: textTheme.titleSmall),
-          subtitle: Text(
-            _preview(conversation.lastMessage, pubkey),
+          title: Text(
+            name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
+            style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              _preview(conversation.lastMessage, pubkey),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+            ),
           ),
           trailing: Text(
             formatTimestamp(conversation.lastMessage.createdAt),
-            style: textTheme.bodySmall,
+            style: tabularStyle(
+              tokens.mono.copyWith(
+                fontSize: 11,
+                color: tokens.textMuted,
+              ),
+            ),
           ),
           onTap: () => _openChat(conversation.partnerPubkey),
         );
@@ -470,33 +546,34 @@ class _NewMessageDialogState extends State<_NewMessageDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('New message'),
-      content: SizedBox(
-        width: 440,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Paste the public key (npub) of the person you want to '
-              'message. Check it carefully: MolStr cannot tell whether a '
-              'key belongs to the person you expect.',
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _controller,
-              autofocus: true,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: InputDecoration(
-                labelText: 'Recipient npub',
-                hintText: 'npub1…',
-                errorText: _error,
-                errorMaxLines: 2,
-                border: const OutlineInputBorder(),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Paste the public key (npub) of the person you want to '
+                'message. Check it carefully: MolStr cannot tell whether a '
+                'key belongs to the person you expect.',
               ),
-              onSubmitted: (_) => _submit(),
-            ),
-          ],
+              const SizedBox(height: 12),
+              TextField(
+                controller: _controller,
+                autofocus: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  labelText: 'Recipient npub',
+                  hintText: 'npub1…',
+                  errorText: _error,
+                  errorMaxLines: 2,
+                ),
+                onSubmitted: (_) => _submit(),
+              ),
+            ],
+          ),
         ),
       ),
       actions: [

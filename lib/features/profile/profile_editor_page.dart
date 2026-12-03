@@ -281,53 +281,26 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Edit profile')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
         children: [
-          Text('Banner', style: theme.textTheme.titleSmall),
-          const SizedBox(height: 8),
-          _bannerPreview(theme),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            children: [
-              FilledButton.tonalIcon(
-                onPressed: _uploadingBanner || _saving
-                    ? null
-                    : () => _pickImage(forAvatar: false),
-                icon: _uploadingBanner
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.upload),
-                label: Text(_uploadingBanner ? 'Uploading…' : 'Upload banner'),
-              ),
-              if (_banner.text.trim().isNotEmpty)
-                TextButton(
-                  onPressed:
-                      _saving ? null : () => setState(() => _banner.clear()),
-                  child: const Text('Clear banner URL'),
-                ),
-            ],
-          ),
-          const SizedBox(height: 24),
-          Text('Avatar', style: theme.textTheme.titleSmall),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              _avatarPreview(),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Wrap(
+          ResponsiveCenter(
+            maxWidth: MolStrWidths.formMax,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Banner', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 8),
+                _bannerPreview(theme),
+                const SizedBox(height: 8),
+                Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
                     FilledButton.tonalIcon(
-                      onPressed: _uploadingAvatar || _saving
+                      onPressed: _uploadingBanner || _saving
                           ? null
-                          : () => _pickImage(forAvatar: true),
-                      icon: _uploadingAvatar
+                          : () => _pickImage(forAvatar: false),
+                      icon: _uploadingBanner
                           ? const SizedBox(
                               width: 16,
                               height: 16,
@@ -335,78 +308,120 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
                             )
                           : const Icon(Icons.upload),
                       label: Text(
-                        _uploadingAvatar ? 'Uploading…' : 'Upload avatar',
-                      ),
+                          _uploadingBanner ? 'Uploading…' : 'Upload banner'),
                     ),
-                    if (_picture.text.trim().isNotEmpty)
+                    if (_banner.text.trim().isNotEmpty)
                       TextButton(
                         onPressed: _saving
                             ? null
-                            : () => setState(() => _picture.clear()),
-                        child: const Text('Clear avatar URL'),
+                            : () => setState(() => _banner.clear()),
+                        child: const Text('Clear banner URL'),
                       ),
                   ],
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-          _field('Display name', _name, 'e.g. MolStr'),
-          _field('About', _about, 'A short bio', multiline: true),
-          _field('Picture URL', _picture, 'https://…/avatar.png'),
-          _field('Banner URL', _banner, 'https://…/banner.png'),
-          _field('NIP-05 identifier', _nip05, 'molstr@rizful.com'),
-          _field('Lightning address (lud16)', _lud16, 'molstr@rizful.com'),
-          _field('Monero address', _monero, '4… or 8…'),
-          const SizedBox(height: 8),
-          Theme(
-            data: theme.copyWith(dividerColor: Colors.transparent),
-            child: ExpansionTile(
-              title: const Text('Advanced'),
-              initiallyExpanded: _showAdvanced,
-              onExpansionChanged: (open) =>
-                  setState(() => _showAdvanced = open),
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: TextField(
-                    controller: TextEditingController(text: _blossomServer),
-                    enabled: !_saving && !_uploadingAvatar && !_uploadingBanner,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Blossom server for image uploads',
-                      hintText: 'https://blossom.primal.net',
-                      isDense: true,
-                      border: OutlineInputBorder(),
+                const SizedBox(height: 24),
+                Text('Avatar', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    _avatarPreview(),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: _uploadingAvatar || _saving
+                                ? null
+                                : () => _pickImage(forAvatar: true),
+                            icon: _uploadingAvatar
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.upload),
+                            label: Text(
+                              _uploadingAvatar ? 'Uploading…' : 'Upload avatar',
+                            ),
+                          ),
+                          if (_picture.text.trim().isNotEmpty)
+                            TextButton(
+                              onPressed: _saving
+                                  ? null
+                                  : () => setState(() => _picture.clear()),
+                              child: const Text('Clear avatar URL'),
+                            ),
+                        ],
+                      ),
                     ),
-                    onChanged: (value) => _blossomServer = value.trim(),
+                  ],
+                ),
+                const SizedBox(height: 24),
+                _field('Display name', _name, 'e.g. MolStr'),
+                _field('About', _about, 'A short bio', multiline: true),
+                _field('Picture URL', _picture, 'https://…/avatar.png'),
+                _field('Banner URL', _banner, 'https://…/banner.png'),
+                _field('NIP-05 identifier', _nip05, 'molstr@rizful.com'),
+                _field('Lightning address (lud16)', _lud16,
+                    'molstr@rizful.com'),
+                _field('Monero address', _monero, '4… or 8…'),
+                const SizedBox(height: 8),
+                Theme(
+                  data: theme.copyWith(dividerColor: Colors.transparent),
+                  child: ExpansionTile(
+                    title: const Text('Advanced'),
+                    initiallyExpanded: _showAdvanced,
+                    onExpansionChanged: (open) =>
+                        setState(() => _showAdvanced = open),
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: TextField(
+                          controller:
+                              TextEditingController(text: _blossomServer),
+                          enabled: !_saving &&
+                              !_uploadingAvatar &&
+                              !_uploadingBanner,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          decoration: const InputDecoration(
+                            labelText: 'Blossom server for image uploads',
+                            hintText: 'https://blossom.primal.net',
+                            isDense: true,
+                          ),
+                          onChanged: (value) => _blossomServer = value.trim(),
+                        ),
+                      ),
+                    ],
                   ),
+                ),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(
+                      'Publishes a public kind-0 metadata event to: '
+                      '${widget.relays.join(', ')}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: _saving ? null : _save,
+                  icon: _saving
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.publish),
+                  label: Text(_saving ? 'Publishing…' : 'Save profile'),
                 ),
               ],
             ),
-          ),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(
-                'Publishes a public kind-0 metadata event to: '
-                '${widget.relays.join(', ')}',
-                style: theme.textTheme.bodySmall,
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: _saving ? null : _save,
-            icon: _saving
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.publish),
-            label: Text(_saving ? 'Publishing…' : 'Save profile'),
           ),
         ],
       ),

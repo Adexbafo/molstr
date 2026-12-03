@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/nostr/interactions.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/note_engagement.dart';
+import '../theme/app_design_tokens.dart';
 import '../widgets/molstr_avatar.dart';
 import '../widgets/nip05_badge.dart';
 import 'note_card.dart';
@@ -167,6 +168,8 @@ class _ThreadPageState extends State<ThreadPage> {
             ),
             title: Text(
               name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.bold,
               ),
@@ -175,13 +178,19 @@ class _ThreadPageState extends State<ThreadPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (name != shortNpub(npub))
-                  Text(shortNpub(npub), style: textTheme.bodySmall),
+                  Text(
+                    shortNpub(npub),
+                    style: context.tokens.mono.copyWith(
+                      fontSize: 11.5,
+                      color: context.tokens.textMuted,
+                    ),
+                  ),
                 if (profile?.nip05 != null)
                   Nip05Badge(identifier: profile!.nip05!, pubkey: item.pubkey),
                 Text(
                   '${formatTimestamp(item.createdAt)}'
                   '${provenance.isNotEmpty ? ' · $provenance' : ''}',
-                  style: textTheme.bodySmall,
+                  style: tabularStyle(textTheme.bodySmall),
                 ),
               ],
             ),
@@ -248,10 +257,14 @@ class _ThreadPageState extends State<ThreadPage> {
         ),
         body: InteractionsScope(
           interactions: widget.interactions,
-          child: Column(
-            children: [
-              Expanded(
-                child: NestedScrollView(
+          child: Center(
+            child: ConstrainedBox(
+              constraints:
+                  const BoxConstraints(maxWidth: MolStrWidths.profileMax),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: NestedScrollView(
                   headerSliverBuilder: (context, _) => [
                     SliverToBoxAdapter(
                       child: Padding(
@@ -357,7 +370,9 @@ class _ThreadPageState extends State<ThreadPage> {
                   ),
                 ),
               ),
-            ],
+                ],
+              ),
+            ),
           ),
         ),
       ),

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../core/payments/monero.dart';
 import '../../core/nostr/safe_json.dart';
+import '../../ui/theme/app_design_tokens.dart';
 import '../../ui/widgets/molstr_qr_box.dart';
 
 class MoneroWalletSection extends StatefulWidget {
@@ -162,16 +164,22 @@ class _MoneroWalletSectionState extends State<MoneroWalletSection> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Monero receiving address'),
-        content: TextField(
-          controller: controller,
-          maxLines: 1,
-          autocorrect: false,
-          enableSuggestions: false,
-          decoration: const InputDecoration(
-            labelText: 'Monero address',
-            hintText: '4... or 8...',
-            helperText: '95 or 106 characters, starts with 4 or 8',
-            border: OutlineInputBorder(),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: SingleChildScrollView(
+            child: TextField(
+              controller: controller,
+              minLines: 1,
+              maxLines: 3,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(
+                labelText: 'Monero address',
+                hintText: '4... or 8...',
+                helperText: '95 or 106 characters, starts with 4 or 8',
+                helperMaxLines: 2,
+              ),
+            ),
           ),
         ),
         actions: [
@@ -246,109 +254,133 @@ class _MoneroWalletSectionState extends State<MoneroWalletSection> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.tokens;
 
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
 
     return ListView(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
       children: [
-        Icon(
-          Icons.lock_outline,
-          size: 56,
-          color: theme.colorScheme.primary,
-        ),
-        const SizedBox(height: 16),
-        Text(
-          'Monero',
-          style: theme.textTheme.headlineSmall,
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'Show a Monero address so others can tip you privately. '
-          'MolStr does not hold a seed, run a node, or track payments.',
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: 24),
-        if (_address != null) ...[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  Text(
-                    'Receiving address',
-                    style: theme.textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 12),
-                  MolStrQrBox(data: _address!, size: 180),
-                  const SizedBox(height: 12),
-                  SelectableText(
-                    _address!,
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () async {
-                          await Clipboard.setData(
-                            ClipboardData(text: _address!),
-                          );
-                          _message('Address copied.');
-                        },
-                        icon: const Icon(Icons.copy),
-                        label: const Text('Copy'),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        onPressed: _edit,
-                        icon: const Icon(Icons.edit),
-                        label: const Text('Edit'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: _address == null ? null : _remove,
-                        icon: const Icon(Icons.delete_outline),
-                        label: const Text('Remove'),
-                      ),
-                    ],
-                  ),
-                ],
+        ResponsiveCenter(
+          maxWidth: MolStrWidths.formMax,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Icon(
+                Icons.lock_outline,
+                size: 52,
+                color: tokens.accentPrimary,
               ),
-            ),
-          ),
-        ] else ...[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  const Text('No Monero address set.'),
-                  const SizedBox(height: 12),
-                  FilledButton.icon(
-                    onPressed: _edit,
-                    icon: const Icon(Icons.add),
-                    label: const Text('Add Monero address'),
-                  ),
-                ],
+              const SizedBox(height: 16),
+              Text(
+                'Monero',
+                style: theme.textTheme.headlineSmall,
+                textAlign: TextAlign.center,
               ),
-            ),
-          ),
-        ],
-        const SizedBox(height: 16),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              'Monero payments are private. When someone tips you, MolStr '
-              'opens their external Monero wallet with a payment request. '
-              'MolStr never confirms the payment — only the sender\'s wallet '
-              'and the Monero blockchain know that.',
-              style: theme.textTheme.bodySmall,
-            ),
+              const SizedBox(height: 8),
+              Text(
+                'Show a Monero address so others can tip you privately. '
+                'MolStr does not hold a seed, run a node, or track payments.',
+                style: theme.textTheme.bodyMedium
+                    ?.copyWith(color: tokens.textMuted),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 24),
+              if (_address != null) ...[
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      children: [
+                        Text(
+                          'Receiving address',
+                          style: theme.textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 16),
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final qrSize = math.min(
+                              180.0,
+                              math.max(120.0, constraints.maxWidth - 24),
+                            );
+                            return MolStrQrBox(data: _address!, size: qrSize);
+                          },
+                        ),
+                        const SizedBox(height: 16),
+                        SelectableText(
+                          _address!,
+                          textAlign: TextAlign.center,
+                          style: tokens.mono.copyWith(
+                            fontSize: 12,
+                            color: theme.colorScheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                await Clipboard.setData(
+                                  ClipboardData(text: _address!),
+                                );
+                                _message('Address copied.');
+                              },
+                              icon: const Icon(Icons.copy, size: 18),
+                              label: const Text('Copy'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: _edit,
+                              icon: const Icon(Icons.edit, size: 18),
+                              label: const Text('Edit'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: _address == null ? null : _remove,
+                              icon: const Icon(Icons.delete_outline, size: 18),
+                              label: const Text('Remove'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ] else ...[
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      children: [
+                        const Text('No Monero address set.'),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed: _edit,
+                          icon: const Icon(Icons.add),
+                          label: const Text('Add Monero address'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    'Monero payments are private. When someone tips you, '
+                    'MolStr opens their external Monero wallet with a payment '
+                    'request. MolStr never confirms the payment — only the '
+                    'sender\'s wallet and the Monero blockchain know that.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ],

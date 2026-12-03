@@ -6,6 +6,7 @@ import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/private_messages.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../ui/render/note_card.dart' show formatTimestamp, shortNpub;
+import '../../ui/theme/app_design_tokens.dart';
 import '../../ui/widgets/molstr_avatar.dart';
 import 'message_service.dart';
 import 'dart:async';
@@ -267,41 +268,49 @@ class _ChatPageState extends State<ChatPage> {
       ),
       body: Column(
         children: [
-          Expanded(child: _buildList(theme, me)),
+          Expanded(
+            child: ResponsiveCenter(
+              maxWidth: MolStrWidths.feedMax,
+              child: _buildList(theme, me),
+            ),
+          ),
+          const Divider(height: 1),
           SafeArea(
             top: false,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _controller,
-                      enabled: !_sending && me != null,
-                      minLines: 1,
-                      maxLines: 4,
-                      decoration: InputDecoration(
-                        hintText: me == null
-                            ? 'Connect a key to send messages'
-                            : 'Write a private message…',
-                        isDense: true,
-                        border: const OutlineInputBorder(),
+            child: ResponsiveCenter(
+              maxWidth: MolStrWidths.feedMax,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _controller,
+                        enabled: !_sending && me != null,
+                        minLines: 1,
+                        maxLines: 4,
+                        decoration: InputDecoration(
+                          hintText: me == null
+                              ? 'Connect a key to send messages'
+                              : 'Write a private message…',
+                          isDense: true,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton.icon(
-                    onPressed: _sending || me == null ? null : _send,
-                    icon: _sending
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.send, size: 18),
-                    label: Text(_sending ? 'Sending…' : 'Send'),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
+                      onPressed: _sending || me == null ? null : _send,
+                      icon: _sending
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.send, size: 18),
+                      label: Text(_sending ? 'Sending…' : 'Send'),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -341,16 +350,18 @@ class _ChatPageState extends State<ChatPage> {
       );
     }
 
-    return ListView.builder(
+    final tokens = context.tokens;
+    return ListView.separated(
       controller: _scrollController,
       padding: const EdgeInsets.all(16),
       itemCount: _messages.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final message = _messages[index];
         final isMine = message.senderPubkey == me.toLowerCase();
         final bubbleColor = isMine
             ? theme.colorScheme.primaryContainer
-            : theme.colorScheme.surfaceContainerHighest;
+            : tokens.surfaceCard;
 
         return Align(
           alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
@@ -373,7 +384,12 @@ class _ChatPageState extends State<ChatPage> {
                           ? 'You · ${formatTimestamp(message.createdAt)}'
                           : '${_partnerName()} · '
                               '${formatTimestamp(message.createdAt)}',
-                      style: theme.textTheme.bodySmall,
+                      style: tabularStyle(
+                        tokens.mono.copyWith(
+                          fontSize: 11,
+                          color: tokens.textMuted,
+                        ),
+                      ),
                     ),
                   ],
                 ),

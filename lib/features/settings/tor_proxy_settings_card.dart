@@ -144,23 +144,54 @@ class _TorProxySettingsCardState extends State<TorProxySettingsCard> {
   Widget build(BuildContext context) {
     if (!widget.service.isSupported) return const SizedBox.shrink();
 
+    final textTheme = Theme.of(context).textTheme;
+    final tokens = context.tokens;
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: _enabled,
-              onChanged: _saving ? null : _setEnabled,
-              title: const Text('Use Tor SOCKS5 proxy'),
-              subtitle: const Text(
-                'When enabled, network traffic fails closed if the proxy '
-                'cannot be reached.',
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: _saving ? null : () => _setEnabled(!_enabled),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Use Tor SOCKS5 proxy',
+                            style: textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'When enabled, network traffic fails closed if the '
+                            'proxy cannot be reached.',
+                            style: textTheme.bodySmall?.copyWith(
+                              color: tokens.textMuted,
+                              height: 1.4,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Switch.adaptive(
+                      value: _enabled,
+                      onChanged: _saving ? null : _setEnabled,
+                    ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
@@ -172,7 +203,6 @@ class _TorProxySettingsCardState extends State<TorProxySettingsCard> {
                     decoration: const InputDecoration(
                       labelText: 'SOCKS5 host',
                       hintText: '127.0.0.1',
-                      border: OutlineInputBorder(),
                       isDense: true,
                     ),
                   ),
@@ -186,27 +216,26 @@ class _TorProxySettingsCardState extends State<TorProxySettingsCard> {
                     decoration: const InputDecoration(
                       labelText: 'Port',
                       hintText: '9050',
-                      border: OutlineInputBorder(),
                       isDense: true,
                     ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            const Text('Setting this up'),
+            const SizedBox(height: 12),
+            Text('Setting this up', style: textTheme.titleSmall),
             const SizedBox(height: 4),
-            _SetupBullet(
+            const _SetupBullet(
               text: 'Android — install Orbot (Guardian Project) from the Play '
                   'Store or F-Droid, tap Start, then test here. Default SOCKS '
                   'port: 9050.',
             ),
-            _SetupBullet(
+            const _SetupBullet(
               text: 'Linux — install tor (e.g. sudo apt install tor) and start '
                   'it (sudo systemctl start tor). It listens on '
                   '127.0.0.1:9050 by default.',
             ),
-            _SetupBullet(
+            const _SetupBullet(
               text: 'iOS is not supported yet. Traffic fails closed while the '
                   'proxy is unreachable: nothing leaks, but nothing loads.',
             ),

@@ -6,6 +6,7 @@ import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../features/onboarding/onboarding_page.dart';
+import '../theme/app_design_tokens.dart';
 import 'molstr_avatar.dart';
 
 Future<bool?> showAccountSwitcherSheet({
@@ -197,23 +198,29 @@ class _AccountSwitcherSheetState extends State<AccountSwitcherSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    return Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+        child: ResponsiveCenter(
+          maxWidth: 520,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Accounts', style: theme.textTheme.titleLarge),
-              FilledButton.icon(
-                onPressed: _addAccount,
-                icon: const Icon(Icons.person_add, size: 18),
-                label: const Text('Add Account'),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('Accounts', style: theme.textTheme.titleLarge),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: _addAccount,
+                    icon: const Icon(Icons.person_add, size: 18),
+                    label: const Text('Add Account'),
+                  ),
+                ],
               ),
-            ],
-          ),
           const SizedBox(height: 16),
           if (_loading)
             const Center(child: CircularProgressIndicator())
@@ -296,7 +303,9 @@ class _AccountSwitcherSheetState extends State<AccountSwitcherSheet> {
                 ),
               ),
             ),
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -95,12 +95,13 @@ class AdaptiveShell extends StatelessWidget {
           child: Builder(
             builder: (context) {
               final width = MediaQuery.sizeOf(context).width;
-              final scaffold = width < compactBreakpoint
-                  ? _compact(context)
-                  : width < expandedBreakpoint
-                      ? _medium(context)
-                      : _expanded(context);
-              return Scrollbar(child: scaffold);
+              if (width < compactBreakpoint) {
+                return _compact(context);
+              }
+              if (width < expandedBreakpoint) {
+                return _medium(context);
+              }
+              return _expanded(context);
             },
           ),
         ),
@@ -109,27 +110,38 @@ class AdaptiveShell extends StatelessWidget {
   }
 
   Widget _compact(BuildContext context) {
+    final tokens = context.tokens;
     return Scaffold(
       appBar: _appBar(context),
-      body: SafeArea(child: body),
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: body,
+      ),
       // Six icons-only destinations (beta redesign): labels hid because
       // eight always-shown labels wrapped badly on small phones; secondary
       // destinations live in the top bar.
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: bottomNavSelectedIndex,
-        onDestinationSelected: (i) =>
-            onDestinationSelected(MolStrTab.primary[i].index),
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
-        destinations: [
-          for (final tab in MolStrTab.primary)
-            NavigationDestination(
-              icon: NavBadge(
-                count: unreadCounts[tab.index],
-                child: Icon(icons[tab.index]),
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: tokens.borderSubtle)),
+        ),
+        child: NavigationBar(
+          height: 64,
+          selectedIndex: bottomNavSelectedIndex,
+          onDestinationSelected: (i) =>
+              onDestinationSelected(MolStrTab.primary[i].index),
+          labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
+          destinations: [
+            for (final tab in MolStrTab.primary)
+              NavigationDestination(
+                icon: NavBadge(
+                  count: unreadCounts[tab.index],
+                  child: Icon(icons[tab.index]),
+                ),
+                label: labels[tab.index],
               ),
-              label: labels[tab.index],
-            ),
-        ],
+          ],
+        ),
       ),
       floatingActionButton: currentIndex == 0 ? floatingActionButton : null,
     );
@@ -139,6 +151,7 @@ class AdaptiveShell extends StatelessWidget {
     return Scaffold(
       appBar: _appBar(context),
       body: SafeArea(
+        top: false,
         child: Row(
           children: [
             _rail(context),
@@ -161,6 +174,7 @@ class AdaptiveShell extends StatelessWidget {
     return Scaffold(
       appBar: _appBar(context),
       body: SafeArea(
+        top: false,
         child: Row(
           children: [
             _rail(context),
@@ -186,86 +200,166 @@ class AdaptiveShell extends StatelessWidget {
   }
 
   Widget _rail(BuildContext context) {
-    return NavigationRail(
-      selectedIndex: currentIndex,
-      labelType: NavigationRailLabelType.all,
-      onDestinationSelected: onDestinationSelected,
-      leading: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: FloatingActionButton.small(
-          heroTag: 'rail-compose',
-          tooltip: 'Create note (N)',
-          onPressed: onCompose,
-          child: const Icon(Icons.add),
-        ),
-      ),
-      destinations: [
-        for (var i = 0; i < labels.length; i++)
-          NavigationRailDestination(
-            icon: NavBadge(
-              count: unreadCounts[i],
-              child: Icon(icons[i]),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: IntrinsicHeight(
+              child: NavigationRail(
+                minWidth: 76,
+                selectedIndex: currentIndex,
+                labelType: NavigationRailLabelType.all,
+                onDestinationSelected: onDestinationSelected,
+                leading: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: FloatingActionButton.small(
+                    heroTag: 'rail-compose',
+                    tooltip: 'Create note (N)',
+                    onPressed: onCompose,
+                    child: const Icon(Icons.add),
+                  ),
+                ),
+                destinations: [
+                  for (var i = 0; i < labels.length; i++)
+                    NavigationRailDestination(
+                      icon: NavBadge(
+                        count: unreadCounts[i],
+                        child: Icon(icons[i]),
+                      ),
+                      label: Text(labels[i]),
+                    ),
+                ],
+              ),
             ),
-            label: Text(labels[i]),
           ),
-      ],
+        );
+      },
     );
   }
 
   PreferredSizeWidget _appBar(BuildContext context) {
     final tokens = context.tokens;
+    final textTheme = Theme.of(context).textTheme;
+    final width = MediaQuery.sizeOf(context).width;
+    final isCompactWidth = width < 520;
+    final isTightActions = width < 460;
+
     return AppBar(
+      centerTitle: false,
+      titleSpacing: isTightActions ? 8 : (isCompactWidth ? 12 : 16),
       title: Row(
         children: [
           SvgPicture.asset(
             'assets/logo/molstr_icon.svg',
-            width: 32,
-            height: 32,
+            width: isTightActions ? 24 : (isCompactWidth ? 28 : 30),
+            height: isTightActions ? 24 : (isCompactWidth ? 28 : 30),
             semanticsLabel: 'MolStr logo',
           ),
-          const SizedBox(width: 12),
-          Flexible(
-            child: Text(
-              'MolStr · ${labels[currentIndex]}',
-              overflow: TextOverflow.ellipsis,
+          SizedBox(width: isTightActions ? 6 : (isCompactWidth ? 8 : 10)),
+          if (isCompactWidth)
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'MolStr',
+                    style: textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      height: 1.15,
+                    ),
+                    maxLines: 1,
+                    softWrap: false,
+                  ),
+                  Text(
+                    labels[currentIndex],
+                    style: textTheme.labelSmall?.copyWith(
+                      color: tokens.textMuted,
+                      height: 1.15,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            )
+          else ...[
+            Text(
+              'MolStr',
+              style: textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+              maxLines: 1,
+              softWrap: false,
             ),
-          ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Text(
+                '·',
+                style: textTheme.titleMedium?.copyWith(
+                  color: tokens.textMuted,
+                ),
+              ),
+            ),
+            Flexible(
+              child: Text(
+                labels[currentIndex],
+                style: textTheme.titleMedium?.copyWith(
+                  color: tokens.textMuted,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
         ],
       ),
       actions: [
         IconButton(
           tooltip: 'Settings',
+          padding: isTightActions ? const EdgeInsets.all(6) : null,
+          constraints: isTightActions
+              ? const BoxConstraints(minWidth: 36, minHeight: 36)
+              : null,
+          visualDensity: isTightActions
+              ? VisualDensity.compact
+              : VisualDensity.standard,
           onPressed: () => onDestinationSelected(MolStrTab.settings.index),
           icon: const Icon(Icons.settings_outlined),
         ),
-        PopupMenuButton<String>(
-          tooltip: 'More',
-          icon: const Icon(Icons.more_vert),
-          onSelected: (value) {
-            if (value == 'games') {
-              onDestinationSelected(MolStrTab.games.index);
-            }
-          },
-          itemBuilder: (context) => const [
-            PopupMenuItem(
-              value: 'games',
-              child: ListTile(
-                leading: Icon(Icons.sports_esports_outlined),
-                title: Text('Games'),
+        SizedBox(
+          width: isTightActions ? 36 : null,
+          child: PopupMenuButton<String>(
+            tooltip: 'More',
+            padding: isTightActions ? EdgeInsets.zero : const EdgeInsets.all(8),
+            icon: const Icon(Icons.more_vert),
+            onSelected: (value) {
+              if (value == 'games') {
+                onDestinationSelected(MolStrTab.games.index);
+              }
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem(
+                value: 'games',
+                child: ListTile(
+                  leading: Icon(Icons.sports_esports_outlined),
+                  title: Text('Games'),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
         Padding(
-          padding: const EdgeInsets.only(right: 8),
+          padding: EdgeInsets.only(right: isTightActions ? 6 : 12),
           child: PrivacyStatusPill(
             torEnabled: torEnabled,
             relays: relays,
             onOpenRelaySettings: onOpenRelaySettings,
             onOpenTorSettings: onOpenRelaySettings,
+            compact: isTightActions,
           ),
         ),
-        const SizedBox(width: 4),
       ],
       bottom: PreferredSize(
         preferredSize: const Size.fromHeight(1),
@@ -351,7 +445,7 @@ class _StatusPaneState extends State<_StatusPane> {
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             Card(
               child: ListTile(
                 leading: Icon(
@@ -370,23 +464,27 @@ class _StatusPaneState extends State<_StatusPane> {
                 ),
               ),
             ),
+            const SizedBox(height: 8),
             Card(
               child: ListTile(
                 leading: const Icon(Icons.dns_outlined),
                 title: Text(
                   '${widget.relays.length} relay'
                   '${widget.relays.length == 1 ? '' : 's'} configured',
+                  style: tabularStyle(textTheme.titleSmall),
                 ),
                 subtitle: Text(
                   health == null
                       ? 'Tap the speed icon to measure reachability.'
                       : '${health.where((r) => r.ok).length} of '
                           '${health.length} reachable',
-                  style: textTheme.bodySmall
-                      ?.copyWith(color: tokens.textMuted),
+                  style: tabularStyle(
+                    textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                  ),
                 ),
               ),
             ),
+            const SizedBox(height: 8),
             if (widget.relays.isNotEmpty)
               Expanded(
                 child: Card(

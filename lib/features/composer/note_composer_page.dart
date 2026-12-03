@@ -11,6 +11,7 @@ import '../../core/text/hashtags.dart';
 import '../../ui/widgets/emoji_picker.dart';
 import '../../core/nostr/note_pow.dart';
 import '../../ui/render/note_text.dart';
+import '../../ui/theme/app_design_tokens.dart';
 
 // Poll events: kind 1068, responses kind 1018 (NIP-88).
 const _pollKind = 1068;
@@ -480,32 +481,35 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
         ],
       ),
       body: SafeArea(
-        child: _previewing
-            ? ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  Text('Preview', style: Theme.of(context).textTheme.titleMedium),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Rendered as the feed will show it. Remote images stay '
-                    'hidden until you allow them in Settings.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 12),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: NoteText(
-                        content: _controller.text,
-                        loadImages: false,
+        child: ResponsiveCenter(
+          maxWidth: MolStrWidths.feedMax,
+          child: _previewing
+              ? ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                  children: [
+                    Text('Preview',
+                        style: Theme.of(context).textTheme.titleMedium),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Rendered as the feed will show it. Remote images stay '
+                      'hidden until you allow them in Settings.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 12),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: NoteText(
+                          content: _controller.text,
+                          loadImages: false,
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              )
-            : ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
+                  ],
+                )
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                  children: [
             SegmentedButton<String>(
               segments: const [
                 ButtonSegment(
@@ -594,38 +598,49 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
               ),
             ],
             const SizedBox(height: 8),
-            Row(
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
               children: [
-                IconButton(
-                  tooltip: 'Attach image',
-                  onPressed: _publishing || _attaching ? null : _attachImage,
-                  icon: _attaching
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.attach_file),
+                Wrap(
+                  spacing: 2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    IconButton(
+                      tooltip: 'Attach image',
+                      onPressed:
+                          _publishing || _attaching ? null : _attachImage,
+                      icon: _attaching
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.attach_file),
+                    ),
+                    IconButton(
+                      tooltip: 'Attach video',
+                      onPressed:
+                          _publishing || _attaching ? null : _attachVideo,
+                      icon: const Icon(Icons.video_file_outlined),
+                    ),
+                    IconButton(
+                      tooltip: 'Add emoji',
+                      onPressed: _publishing ? null : _insertEmoji,
+                      icon: const Icon(Icons.mood_outlined),
+                    ),
+                    TextButton.icon(
+                      onPressed: _publishing ? null : _insertGif,
+                      icon: const Icon(Icons.gif_box_outlined),
+                      label: const Text('Image URL'),
+                    ),
+                  ],
                 ),
-                IconButton(
-                  tooltip: 'Attach video',
-                  onPressed: _publishing || _attaching ? null : _attachVideo,
-                  icon: const Icon(Icons.video_file_outlined),
-                ),
-                IconButton(
-                  tooltip: 'Add emoji',
-                  onPressed: _publishing ? null : _insertEmoji,
-                  icon: const Icon(Icons.mood_outlined),
-                ),
-                TextButton.icon(
-                  onPressed: _publishing ? null : _insertGif,
-                  icon: const Icon(Icons.gif_box_outlined),
-                  label: const Text('Image URL'),
-                ),
-                const Spacer(),
                 Text(
                   '${_controller.text.length} chars',
-                  style: textTheme.bodySmall,
+                  style: tabularStyle(textTheme.bodySmall),
                 ),
               ],
             ),
@@ -718,6 +733,7 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
+                runSpacing: 8,
                 children: [
                   // Beta day-2 #6: extended difficulty ladder. 20/24 bits
                   // can take noticeably longer to mint on older phones.
@@ -761,6 +777,7 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
               label: Text(_publishing ? 'Publishing…' : 'Publish'),
             ),
           ],
+        ),
         ),
       ),
     );

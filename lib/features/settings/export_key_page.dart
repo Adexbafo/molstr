@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nip19.dart';
+import '../../ui/theme/app_design_tokens.dart';
 import '../../ui/widgets/molstr_qr_box.dart';
 
 const _secureChannel = MethodChannel('com.rizful.molstr/secure');
@@ -188,35 +190,50 @@ class _ExportKeyPageState extends State<ExportKeyPage> {
       );
     }
 
+    final tokens = context.tokens;
     return Scaffold(
       appBar: AppBar(title: const Text('Private key')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
           child: ListView(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
             shrinkWrap: true,
             children: [
-              MolStrQrBox(data: _nsec!, size: 220),
-              const SizedBox(height: 16),
-              SelectableText(_nsec!, style: const TextStyle(fontSize: 12)),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _copy,
-                      icon: const Icon(Icons.copy),
-                      label: const Text('Copy nsec'),
+              Center(
+                child: LayoutBuilder(
+                  builder: (context, constraints) => MolStrQrBox(
+                    data: _nsec!,
+                    size: math.min(
+                      220.0,
+                      math.max(140.0, constraints.maxWidth - 24),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _hide,
-                      icon: const Icon(Icons.visibility_off),
-                      label: const Text('Hide key'),
-                    ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              SelectableText(
+                _nsec!,
+                textAlign: TextAlign.center,
+                style: tokens.mono.copyWith(
+                  color: theme.colorScheme.onSurface,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _copy,
+                    icon: const Icon(Icons.copy),
+                    label: const Text('Copy nsec'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _hide,
+                    icon: const Icon(Icons.visibility_off),
+                    label: const Text('Hide key'),
                   ),
                 ],
               ),
@@ -233,11 +250,11 @@ class _ExportKeyPageState extends State<ExportKeyPage> {
                 child: const Text('Done'),
               ),
               const SizedBox(height: 12),
-              const Text(
+              Text(
                 'MolStr stores the key only in device secure storage and never '
                 'prints it to logs. Losing it means losing the account.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12),
+                style: theme.textTheme.bodySmall,
               ),
             ],
           ),

@@ -22,8 +22,10 @@ class SettingsPage extends StatefulWidget {
     super.key,
     required this.preset,
     required this.font,
+    this.fontScale = MolStrFontScale.standard,
     required this.onPresetChanged,
     required this.onFontChanged,
+    this.onFontScaleChanged,
     required this.relays,
     required this.onAddRelay,
     required this.onRemoveRelay,
@@ -41,8 +43,10 @@ class SettingsPage extends StatefulWidget {
 
   final MolStrPreset preset;
   final MolStrFont font;
+  final MolStrFontScale fontScale;
   final Future<void> Function(MolStrPreset) onPresetChanged;
   final Future<void> Function(MolStrFont) onFontChanged;
+  final Future<void> Function(MolStrFontScale)? onFontScaleChanged;
   final List<String> relays;
   final Future<void> Function(String url) onAddRelay;
   final Future<void> Function(String url) onRemoveRelay;
@@ -116,49 +120,66 @@ class _GlobalRelaysPageState extends State<_GlobalRelaysPage> {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.tokens;
     return Scaffold(
       appBar: AppBar(title: const Text('Global relays')),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _controller,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Add wss:// relay',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
+          ResponsiveCenter(
+            maxWidth: MolStrWidths.formMax,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _controller,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        decoration: const InputDecoration(
+                          labelText: 'Add wss:// relay',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(onPressed: _add, child: const Text('Add')),
+                  ],
                 ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton(onPressed: _add, child: const Text('Add')),
-            ],
-          ),
-          const SizedBox(height: 16),
-          if (_relays.isEmpty)
-            const Text('No global relays yet.')
-          else
-            for (final relay in _relays)
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.dns_outlined),
-                  title: Text(relay),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () => setState(() => _relays.remove(relay)),
-                  ),
+                const SizedBox(height: 16),
+                if (_relays.isEmpty)
+                  const Text('No global relays yet.')
+                else
+                  for (final relay in _relays)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Card(
+                        child: ListTile(
+                          leading: const Icon(Icons.dns_outlined),
+                          title: Text(
+                            relay,
+                            style: tokens.mono.copyWith(
+                              color: Theme.of(context).colorScheme.onSurface,
+                            ),
+                          ),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () =>
+                                setState(() => _relays.remove(relay)),
+                          ),
+                        ),
+                      ),
+                    ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: _save,
+                  icon: const Icon(Icons.save_outlined),
+                  label: const Text('Save'),
                 ),
-              ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: _save,
-            icon: const Icon(Icons.save_outlined),
-            label: const Text('Save'),
+              ],
+            ),
           ),
         ],
       ),
@@ -232,65 +253,84 @@ class _PublishOwnRelayListPageState extends State<_PublishOwnRelayListPage> {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.tokens;
     return Scaffold(
       appBar: AppBar(title: const Text('Publish NIP-65 relay list')),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
         children: [
-          for (final relay in widget.selectedRelays)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(relay),
-                    Row(
-                      children: [
-                        FilterChip(
-                          label: const Text('Read'),
-                          selected: _read.contains(relay),
-                          onSelected: _publishing
-                              ? null
-                              : (value) => setState(() {
-                                    if (value) {
-                                      _read.add(relay);
-                                    } else {
-                                      _read.remove(relay);
-                                    }
-                                  }),
+          ResponsiveCenter(
+            maxWidth: MolStrWidths.formMax,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final relay in widget.selectedRelays)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              relay,
+                              style: tokens.mono.copyWith(
+                                color: Theme.of(context).colorScheme.onSurface,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                FilterChip(
+                                  label: const Text('Read'),
+                                  selected: _read.contains(relay),
+                                  onSelected: _publishing
+                                      ? null
+                                      : (value) => setState(() {
+                                            if (value) {
+                                              _read.add(relay);
+                                            } else {
+                                              _read.remove(relay);
+                                            }
+                                          }),
+                                ),
+                                FilterChip(
+                                  label: const Text('Write'),
+                                  selected: _write.contains(relay),
+                                  onSelected: _publishing
+                                      ? null
+                                      : (value) => setState(() {
+                                            if (value) {
+                                              _write.add(relay);
+                                            } else {
+                                              _write.remove(relay);
+                                            }
+                                          }),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 8),
-                        FilterChip(
-                          label: const Text('Write'),
-                          selected: _write.contains(relay),
-                          onSelected: _publishing
-                              ? null
-                              : (value) => setState(() {
-                                    if (value) {
-                                      _write.add(relay);
-                                    } else {
-                                      _write.remove(relay);
-                                    }
-                                  }),
-                        ),
-                      ],
+                      ),
                     ),
-                  ],
+                  ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: _publishing ? null : _publish,
+                  icon: _publishing
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.publish),
+                  label: Text(_publishing ? 'Publishing…' : 'Publish'),
                 ),
-              ),
+              ],
             ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: _publishing ? null : _publish,
-            icon: _publishing
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.publish),
-            label: Text(_publishing ? 'Publishing…' : 'Publish'),
           ),
         ],
       ),
@@ -334,234 +374,192 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final tokens = context.tokens;
 
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 36),
       children: [
         Text('Appearance', style: textTheme.headlineSmall),
-        const SizedBox(height: 8),
-        const Text('Colors and fonts are saved on this device only.'),
-        const SizedBox(height: 24),
+        const SizedBox(height: 6),
+        Text(
+          'Colors, fonts, and text size are saved on this device only.',
+          style: textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
+        ),
+        const SizedBox(height: 20),
         Text('Color theme', style: textTheme.titleMedium),
         const SizedBox(height: 12),
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            for (final option in MolStrPreset.values)
-              _PresetPreviewCard(
-                preset: option,
-                font: widget.font,
-                selected: widget.preset == option,
-                onTap: () => _run(() => widget.onPresetChanged(option)),
-              ),
-            const Divider(height: 48),
-            Text('Global relays', style: textTheme.headlineSmall),
-            const SizedBox(height: 8),
-            Text(
-              'Fallback relays used when a specific user has not published a '
-              'NIP-65 relay list. Edit here; they are not used for your own '
-              'live subscriptions.',
-              style: textTheme.bodySmall,
-            ),
-            const SizedBox(height: 8),
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.public_outlined),
-                title: const Text('Edit global relays'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => _GlobalRelaysPage(
-                        service: UserRelayService(
-                          relayService: widget.relayService,
-                          identityService: widget.identityService,
-                          preferences: widget.preferences,
-                        ),
-                        selectedRelays: widget.selectedRelays,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 8),
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.cloud_upload_outlined),
-                title: const Text('Publish NIP-65 relay list'),
-                subtitle: const Text(
-                  'Lets other clients know where to send you events and where '
-                  'you publish.',
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => _PublishOwnRelayListPage(
-                        service: UserRelayService(
-                          relayService: widget.relayService,
-                          identityService: widget.identityService,
-                          preferences: widget.preferences,
-                        ),
-                        selectedRelays: widget.selectedRelays,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final cardWidth = constraints.maxWidth < 360
+                ? (constraints.maxWidth - 12) / 2
+                : 148.0;
+            return Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                for (final option in MolStrPreset.values)
+                  _PresetPreviewCard(
+                    preset: option,
+                    font: widget.font,
+                    width: cardWidth,
+                    selected: widget.preset == option,
+                    onTap: () => _run(() => widget.onPresetChanged(option)),
+                  ),
+              ],
+            );
+          },
         ),
-        const SizedBox(height: 28),
+        const SizedBox(height: 24),
         Text('Font', style: textTheme.titleMedium),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         Wrap(
-          spacing: 12,
-          runSpacing: 12,
+          spacing: 8,
+          runSpacing: 8,
           children: [
             for (final option in MolStrFont.values)
               ChoiceChip(
                 label: Text(
                   option.label,
-                  style: TextStyle(fontFamily: option.family),
+                  style: TextStyle(
+                    fontFamily: option.family,
+                    fontFamilyFallback: option.fallback,
+                  ),
                 ),
                 selected: widget.font == option,
                 onSelected: (_) => _run(() => widget.onFontChanged(option)),
               ),
           ],
         ),
-        const SizedBox(height: 28),
+        if (widget.onFontScaleChanged != null) ...[
+          const SizedBox(height: 20),
+          Text('Text size', style: textTheme.titleMedium),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final scale in MolStrFontScale.values)
+                ChoiceChip(
+                  label: Text(scale.label),
+                  selected: widget.fontScale == scale,
+                  onSelected: (_) =>
+                      _run(() => widget.onFontScaleChanged!(scale)),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 20),
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.all(18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('Preview', style: textTheme.titleLarge),
                 const SizedBox(height: 8),
-                const Text(
+                Text(
                   'MolStr shares notes, zaps, and games without tracking.',
+                  style: textTheme.bodyLarge,
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 Text(
-                  'npub1example',
-                  style: context.tokens.mono
-                      .copyWith(color: context.tokens.textMuted),
+                  'npub1example…9x4k',
+                  style: tokens.mono.copyWith(color: tokens.textMuted),
                 ),
+                const SizedBox(height: 2),
                 Text(
-                  '2 min ago · via relay.host',
-                  style: textTheme.bodySmall
-                      ?.copyWith(color: context.tokens.textMuted),
+                  '2 min ago · 42 sats · via relay.host',
+                  style: tabularStyle(
+                    textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                  ),
                 ),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 12),
-        const Text(
+        const SizedBox(height: 10),
+        Text(
           'Fonts are bundled with the app. MolStr does not download fonts '
           'while you use it.',
+          style: textTheme.bodySmall,
         ),
-        const Divider(height: 48),
+        const Divider(height: 44),
         Text('Relays', style: textTheme.headlineSmall),
-        const SizedBox(height: 8),
-        const Text(
+        const SizedBox(height: 6),
+        Text(
           'Choose which Nostr relays MolStr contacts. Remote relays must use '
           'encrypted wss:// connections.',
-        ),
-        const Divider(height: 48),
-        Text('Diagnostics', style: textTheme.headlineSmall),
-        const SizedBox(height: 8),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.vpn_key_outlined),
-            title: const Text('Export private key'),
-            subtitle: const Text('Show your nsec once, with screenshot guard'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => ExportKeyPage(
-                    identityService: widget.identityService,
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.build_circle_outlined),
-            title: const Text('Tools & Storage Diagnostics'),
-            subtitle: const Text(
-                'Manage image/NIP-05 caches and test relay response speeds'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: widget.onOpenTools,
-          ),
-        ),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.mail_outline),
-            title: const Text('DM relays (NIP-17)'),
-            subtitle: const Text(
-              'Choose where others send your private messages',
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: widget.onOpenDmRelays,
-          ),
+          style: textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
         ),
         const SizedBox(height: 16),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _relayController,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Add relay URL',
-                    hintText: 'wss://relay.example.com',
-                    border: OutlineInputBorder(),
-                  ),
-                  onSubmitted: (value) => _run(
-                    () => widget.onAddRelay(value),
-                    clearRelayInput: true,
-                  ),
-                ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final narrow = constraints.maxWidth < 360;
+            final field = TextField(
+              controller: _relayController,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(
+                labelText: 'Add relay URL',
+                hintText: 'wss://relay.example.com',
               ),
-              const SizedBox(width: 12),
-              FilledButton.icon(
-                onPressed: () => _run(
-                  () => widget.onAddRelay(_relayController.text),
-                  clearRelayInput: true,
-                ),
-                icon: const Icon(Icons.add),
-                label: const Text('Add'),
+              onSubmitted: (value) => _run(
+                () => widget.onAddRelay(value),
+                clearRelayInput: true,
               ),
-            ],
-          ),
+            );
+            final button = FilledButton.icon(
+              onPressed: () => _run(
+                () => widget.onAddRelay(_relayController.text),
+                clearRelayInput: true,
+              ),
+              icon: const Icon(Icons.add),
+              label: const Text('Add'),
+            );
+            if (narrow) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  field,
+                  const SizedBox(height: 8),
+                  button,
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: field),
+                const SizedBox(width: 12),
+                button,
+              ],
+            );
+          },
         ),
         const SizedBox(height: 16),
         if (widget.relays.isEmpty)
           const Text('No relays configured.')
         else
           for (final relay in widget.relays)
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.dns_outlined),
-                title: Text(relay),
-                trailing: IconButton(
-                  tooltip: 'Remove relay',
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () => _run(() => widget.onRemoveRelay(relay)),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Card(
+                child: ListTile(
+                  leading: const Icon(Icons.dns_outlined),
+                  title: Text(
+                    relay,
+                    style: tokens.mono.copyWith(
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'Remove relay',
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () => _run(() => widget.onRemoveRelay(relay)),
+                  ),
                 ),
               ),
             ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
         Align(
           alignment: Alignment.centerLeft,
           child: OutlinedButton.icon(
@@ -570,10 +568,142 @@ class _SettingsPageState extends State<SettingsPage> {
             label: const Text('Restore starter relays'),
           ),
         ),
-        const Divider(height: 48),
         const SizedBox(height: 24),
-        Text('Help & About', style: textTheme.headlineSmall),
+        Text('Global relays', style: textTheme.titleLarge),
+        const SizedBox(height: 6),
+        Text(
+          'Fallback relays used when a specific user has not published a '
+          'NIP-65 relay list. Edit here; they are not used for your own '
+          'live subscriptions.',
+          style: textTheme.bodySmall,
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.public_outlined),
+            title: const Text('Edit global relays'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => _GlobalRelaysPage(
+                    service: UserRelayService(
+                      relayService: widget.relayService,
+                      identityService: widget.identityService,
+                      preferences: widget.preferences,
+                    ),
+                    selectedRelays: widget.selectedRelays,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
         const SizedBox(height: 8),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.cloud_upload_outlined),
+            title: const Text('Publish NIP-65 relay list'),
+            subtitle: const Text(
+              'Lets other clients know where to send you events and where '
+              'you publish.',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => _PublishOwnRelayListPage(
+                    service: UserRelayService(
+                      relayService: widget.relayService,
+                      identityService: widget.identityService,
+                      preferences: widget.preferences,
+                    ),
+                    selectedRelays: widget.selectedRelays,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const Divider(height: 44),
+        Text('Diagnostics', style: textTheme.headlineSmall),
+        const SizedBox(height: 12),
+        Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.vpn_key_outlined),
+                title: const Text('Export private key'),
+                subtitle: const Text('Show your nsec once, with screenshot guard'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ExportKeyPage(
+                        identityService: widget.identityService,
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.build_circle_outlined),
+                title: const Text('Tools & Storage Diagnostics'),
+                subtitle: const Text(
+                    'Manage image/NIP-05 caches and test relay response speeds'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: widget.onOpenTools,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.mail_outline),
+                title: const Text('DM relays (NIP-17)'),
+                subtitle: const Text(
+                  'Choose where others send your private messages',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: widget.onOpenDmRelays,
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 44),
+        Text('Notifications', style: textTheme.headlineSmall),
+        const SizedBox(height: 10),
+        _SettingsToggleCard(
+          value: SystemNotifier.enabled,
+          onChanged: SystemNotifier.isSupported
+              ? (value) => _run(() async {
+                  setState(() => SystemNotifier.enabled = value);
+                  await widget.preferences.setBool(
+                    'notifications.systemEnabled',
+                    value,
+                  );
+                })
+              : null,
+          title: 'System notifications',
+          subtitle: SystemNotifier.isSupported
+              ? 'Shows a system notification when new notifications or '
+                  'messages arrive while MolStr is running.'
+              : 'Not supported on this platform.',
+        ),
+        const SizedBox(height: 24),
+        Text('Privacy', style: textTheme.headlineSmall),
+        const SizedBox(height: 10),
+        _SettingsToggleCard(
+          value: widget.loadImages,
+          onChanged: (value) => _run(() => widget.onLoadImagesChanged(value)),
+          title: 'Load remote images',
+          subtitle:
+              'Avatars, banners and note images are fetched from the hosts '
+              'storing them. They will see your IP address.',
+        ),
+        const SizedBox(height: 12),
+        TorProxySettingsCard(service: widget.torProxyService),
+        const Divider(height: 44),
+        Text('Help & About', style: textTheme.headlineSmall),
+        const SizedBox(height: 12),
         Card(
           child: Column(
             children: [
@@ -582,6 +712,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: Text('Version'),
                 subtitle: Text(_molstrVersion),
               ),
+              const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.feedback_outlined),
                 title: const Text('Feedback on Nostr'),
@@ -597,6 +728,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
               ),
+              const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.bug_report_outlined),
                 title: const Text('Report a problem'),
@@ -606,6 +738,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   mode: LaunchMode.externalApplication,
                 ),
               ),
+              const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.description_outlined),
                 title: const Text('Licence'),
@@ -630,6 +763,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
               ),
+              const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.favorite_outline),
                 title: const Text('Support MolStr'),
@@ -643,41 +777,69 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
         ),
-        const SizedBox(height: 24),
-        Text('Notifications', style: textTheme.headlineSmall),
-        const SizedBox(height: 8),
-        SwitchListTile(
-          value: SystemNotifier.enabled,
-          onChanged: SystemNotifier.isSupported
-              ? (value) => _run(() async {
-                  setState(() => SystemNotifier.enabled = value);
-                  await widget.preferences.setBool(
-                    'notifications.systemEnabled',
-                    value,
-                  );
-                })
-              : null,
-          title: const Text('System notifications'),
-          subtitle: Text(
-            SystemNotifier.isSupported
-                ? 'Shows a system notification when new notifications or '
-                    'messages arrive while MolStr is running.'
-                : 'Not supported on this platform.',
-          ),
-        ),
-        Text('Privacy', style: textTheme.headlineSmall),
-        const SizedBox(height: 8),
-        SwitchListTile(
-          value: widget.loadImages,
-          onChanged: (value) => _run(() => widget.onLoadImagesChanged(value)),
-          title: const Text('Load remote images'),
-          subtitle: const Text(
-            'Avatars, banners and note images are fetched from the hosts '
-            'storing them. They will see your IP address.',
-          ),
-        ),
-        TorProxySettingsCard(service: widget.torProxyService),
       ],
+    );
+  }
+}
+
+/// Unconstrained toggle card that allows full multi-line subtitle expansion
+/// without vertical clipping at any viewport width or font scale.
+class _SettingsToggleCard extends StatelessWidget {
+  const _SettingsToggleCard({
+    required this.value,
+    required this.onChanged,
+    required this.title,
+    required this.subtitle,
+  });
+
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final tokens = context.tokens;
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onChanged == null ? null : () => onChanged!(!value),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      style: textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: tokens.textMuted,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Switch.adaptive(
+                value: value,
+                onChanged: onChanged,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -689,12 +851,14 @@ class _PresetPreviewCard extends StatelessWidget {
   const _PresetPreviewCard({
     required this.preset,
     required this.font,
+    required this.width,
     required this.selected,
     required this.onTap,
   });
 
   final MolStrPreset preset;
   final MolStrFont font;
+  final double width;
   final bool selected;
   final VoidCallback onTap;
 
@@ -716,7 +880,7 @@ class _PresetPreviewCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
             onTap: onTap,
             child: Container(
-              width: 148,
+              width: width,
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(12),
@@ -753,11 +917,14 @@ class _PresetPreviewCard extends StatelessWidget {
                               color: tokens.statusSecure,
                             ),
                             const SizedBox(width: 4),
-                            Text(
-                              'npub1…',
-                              style: tokens.mono.copyWith(
-                                fontSize: 10,
-                                color: tokens.textMuted,
+                            Flexible(
+                              child: Text(
+                                'npub1…',
+                                overflow: TextOverflow.ellipsis,
+                                style: tokens.mono.copyWith(
+                                  fontSize: 10.5,
+                                  color: tokens.textMuted,
+                                ),
                               ),
                             ),
                           ],
