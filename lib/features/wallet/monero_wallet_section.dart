@@ -2,13 +2,13 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../core/payments/monero.dart';
 import '../../core/nostr/safe_json.dart';
+import '../../ui/widgets/molstr_qr_box.dart';
 
 class MoneroWalletSection extends StatefulWidget {
   const MoneroWalletSection({
@@ -283,18 +283,7 @@ class _MoneroWalletSectionState extends State<MoneroWalletSection> {
                     style: theme.textTheme.titleSmall,
                   ),
                   const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: QrImageView(
-                      data: _address!,
-                      size: 180,
-                      backgroundColor: Colors.white,
-                    ),
-                  ),
+                  MolStrQrBox(data: _address!, size: 180),
                   const SizedBox(height: 12),
                   SelectableText(
                     _address!,

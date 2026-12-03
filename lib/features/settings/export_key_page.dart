@@ -2,10 +2,10 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nip19.dart';
+import '../../ui/widgets/molstr_qr_box.dart';
 
 const _secureChannel = MethodChannel('com.rizful.molstr/secure');
 
@@ -197,18 +197,7 @@ class _ExportKeyPageState extends State<ExportKeyPage> {
             padding: const EdgeInsets.all(24),
             shrinkWrap: true,
             children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: QrImageView(
-                  data: _nsec!,
-                  size: 220,
-                  backgroundColor: Colors.white,
-                ),
-              ),
+              MolStrQrBox(data: _nsec!, size: 220),
               const SizedBox(height: 16),
               SelectableText(_nsec!, style: const TextStyle(fontSize: 12)),
               const SizedBox(height: 12),

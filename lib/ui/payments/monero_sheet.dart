@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/payments/monero.dart';
+import '../widgets/molstr_qr_box.dart';
 
 Future<void> showMoneroSheet({
   required BuildContext context,
@@ -147,19 +147,7 @@ class _MoneroSheetState extends State<MoneroSheet> {
             ),
             const SizedBox(height: 8),
             Center(
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: QrImageView(
-                  data: uri,
-                  version: QrVersions.auto,
-                  size: 180,
-                  backgroundColor: Colors.white,
-                ),
-              ),
+              child: MolStrQrBox(data: uri, size: 180),
             ),
             const SizedBox(height: 8),
             SelectableText(uri, style: const TextStyle(fontSize: 11)),

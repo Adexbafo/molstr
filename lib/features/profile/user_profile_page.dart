@@ -21,6 +21,7 @@ import '../../ui/widgets/nip05_badge.dart';
 import '../../ui/widgets/social_counts_line.dart';
 import '../messages/chat_page.dart';
 import '../../ui/payments/zap_sheet.dart';
+import '../../ui/theme/app_design_tokens.dart';
 
 class UserProfilePage extends StatefulWidget {
   const UserProfilePage({
@@ -405,9 +406,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
               Container(
                 height: 96,
                 decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [Color(0xFF7C3AED), Color(0xFF4C1D95)],
-                  ),
+                  gradient: MolStrBrand.bannerGradient,
                 ),
               ),
               Padding(

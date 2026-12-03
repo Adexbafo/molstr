@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../ui/widgets/molstr_qr_box.dart';
 
 const molstrLightning = 'MolStr@rizful.com';
 const molstrMonero =
@@ -47,19 +47,7 @@ class SupportMolStrPage extends StatelessWidget {
                           TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 12),
                   Center(
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: QrImageView(
-                        data: molstrLightning,
-                        version: QrVersions.auto,
-                        size: 160,
-                        backgroundColor: Colors.white,
-                      ),
-                    ),
+                    child: MolStrQrBox(data: molstrLightning, size: 160),
                   ),
                   const SizedBox(height: 12),
                   Center(
@@ -95,18 +83,9 @@ class SupportMolStrPage extends StatelessWidget {
                           TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 12),
                   Center(
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: QrImageView(
-                        data: 'monero:$molstrMonero',
-                        version: QrVersions.auto,
-                        size: 160,
-                        backgroundColor: Colors.white,
-                      ),
+                    child: MolStrQrBox(
+                      data: 'monero:$molstrMonero',
+                      size: 160,
                     ),
                   ),
                   const SizedBox(height: 12),

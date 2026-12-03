@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/nostr/identity_service.dart';
@@ -11,6 +10,7 @@ import '../../core/payments/nwc.dart';
 import '../../core/payments/nwc_cipher.dart';
 import '../../core/payments/nwc_store.dart';
 import '../../core/payments/zap_service.dart';
+import '../widgets/molstr_qr_box.dart';
 
 Future<void> showZapSheet({
   required BuildContext context,
@@ -427,19 +427,7 @@ class _ZapSheetState extends State<ZapSheet> {
               ),
               const SizedBox(height: 12),
               Center(
-                child: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: QrImageView(
-                    data: _invoice,
-                    version: QrVersions.auto,
-                    size: 200,
-                    backgroundColor: Colors.white,
-                  ),
-                ),
+                child: MolStrQrBox(data: _invoice, size: 200),
               ),
               const SizedBox(height: 12),
               SelectableText(

@@ -18,6 +18,7 @@ import '../../ui/widgets/nip05_badge.dart';
 import '../../ui/widgets/social_counts_line.dart';
 import 'profile_editor_page.dart';
 import 'saved_notes_page.dart';
+import '../../ui/theme/app_design_tokens.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({
@@ -590,11 +591,7 @@ class _ProfilePageState extends State<ProfilePage>
   }
 
   static Widget _bannerGradient() => const DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [Color(0xFF7C3AED), Color(0xFF4C1D95)],
-          ),
-        ),
+        decoration: BoxDecoration(gradient: MolStrBrand.bannerGradient),
       );
 }
 

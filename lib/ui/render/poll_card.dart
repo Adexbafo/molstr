@@ -356,7 +356,7 @@ class _OptionTile extends StatelessWidget {
           .colorScheme
           .surfaceContainerHighest
           .withValues(alpha: 0.35),
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: enabled ? onTap : null,

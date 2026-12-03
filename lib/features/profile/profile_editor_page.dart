@@ -8,6 +8,7 @@ import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../ui/widgets/molstr_avatar.dart';
+import '../../ui/theme/app_design_tokens.dart';
 
 class ProfileEditorPage extends StatefulWidget {
   const ProfileEditorPage({
@@ -228,9 +229,7 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
       height: 160,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(12),
-        gradient: const LinearGradient(
-          colors: [Color(0xFF7C3AED), Color(0xFF4C1D95)],
-        ),
+        gradient: MolStrBrand.bannerGradient,
       ),
       alignment: Alignment.center,
       child: Text(

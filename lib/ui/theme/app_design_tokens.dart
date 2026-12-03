@@ -134,3 +134,24 @@ extension AppDesignTokensContext on BuildContext {
   /// Semantic MolStr design tokens for the current theme.
   AppDesignTokens get tokens => AppDesignTokens.of(Theme.of(this));
 }
+
+/// Fixed brand-identity values that intentionally do NOT follow the theme
+/// presets: the violet banner and the Follow-system swatch are MolStr's
+/// identity, the same on every surface and in every theme.
+class MolStrBrand {
+  MolStrBrand._();
+
+  /// Top color of the profile banner gradient.
+  static const Color bannerTop = Color(0xFF7C3AED);
+
+  /// Bottom color of the profile banner gradient.
+  static const Color bannerBottom = Color(0xFF4C1D95);
+
+  /// Light half of the 'Follow system' swatch (represents light mode).
+  static const Color swatchLight = Color(0xFFB99AFF);
+
+  /// The profile banner gradient (top -> bottom violet).
+  static const LinearGradient bannerGradient = LinearGradient(
+    colors: [bannerTop, bannerBottom],
+  );
+}

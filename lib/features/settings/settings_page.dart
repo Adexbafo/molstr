@@ -772,7 +772,7 @@ class _PresetPreviewCard extends StatelessWidget {
                                 Expanded(
                                   child: Container(
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFFB99AFF),
+                                      color: MolStrBrand.swatchLight,
                                       borderRadius: const BorderRadius.horizontal(
                                         left: Radius.circular(4),
                                       ),
@@ -782,7 +782,7 @@ class _PresetPreviewCard extends StatelessWidget {
                                 Expanded(
                                   child: Container(
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFF4C1D95),
+                                      color: MolStrBrand.bannerBottom,
                                       borderRadius: const BorderRadius.horizontal(
                                         right: Radius.circular(4),
                                       ),
