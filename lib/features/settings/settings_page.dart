@@ -1,4 +1,5 @@
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/relay_service.dart';
@@ -7,8 +8,13 @@ import '../../core/network/tor_proxy_service.dart';
 import 'package:flutter/material.dart';
 import '../../ui/theme/app_design_tokens.dart';
 import '../../ui/theme/app_theme.dart';
+import '../composer/note_composer_page.dart';
+import '../donate/support_molstr.dart';
 import 'export_key_page.dart';
 import 'tor_proxy_settings_card.dart';
+
+/// App version shown in Help & About — keep in sync with pubspec.yaml.
+const _molstrVersion = '0.1.0+1';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -564,6 +570,78 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
         const Divider(height: 48),
+        const SizedBox(height: 24),
+        Text('Help & About', style: textTheme.headlineSmall),
+        const SizedBox(height: 8),
+        Card(
+          child: Column(
+            children: [
+              const ListTile(
+                leading: Icon(Icons.info_outline),
+                title: Text('Version'),
+                subtitle: Text(_molstrVersion),
+              ),
+              ListTile(
+                leading: const Icon(Icons.feedback_outlined),
+                title: const Text('Feedback on Nostr'),
+                subtitle: const Text('Publish a public note with #molstr'),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => NoteComposerPage(
+                      identityService: widget.identityService,
+                      relayService: widget.relayService,
+                      relays: widget.relays,
+                      initialText: 'Feedback for MolStr (#molstr):\n\n',
+                    ),
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.bug_report_outlined),
+                title: const Text('Report a problem'),
+                subtitle: const Text('Open the GitHub issue tracker'),
+                onTap: () => launchUrl(
+                  Uri.parse('https://github.com/Adexbafo/molstr/issues'),
+                  mode: LaunchMode.externalApplication,
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.description_outlined),
+                title: const Text('Licence'),
+                subtitle: const Text('MIT — free and open source'),
+                onTap: () => showDialog<void>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: const Text('MolStr licence'),
+                    content: const Text(
+                      'MolStr is released under the MIT License: permission '
+                      'is granted, free of charge, to any person obtaining a '
+                      'copy of this software to deal in it without '
+                      'restriction, subject to the licence terms in the '
+                      'repository LICENSE.md file.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: const Text('Close'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.favorite_outline),
+                title: const Text('Support MolStr'),
+                subtitle: const Text('Lightning and Monero donation info'),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const SupportMolStrPage(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
         Text('Privacy', style: textTheme.headlineSmall),
         const SizedBox(height: 8),
         SwitchListTile(

@@ -9,7 +9,6 @@ import 'core/nostr/relay_service.dart';
 import 'core/nostr/unread_inbox.dart';
 import 'core/network/tor_proxy_service.dart';
 import 'features/composer/note_composer_page.dart';
-import 'features/donate/support_molstr.dart';
 import 'features/games/games_page.dart';
 import 'features/home/home_feed_page.dart';
 import 'features/messages/messages_page.dart';
@@ -168,6 +167,16 @@ class _MolStrAppState extends State<MolStrApp> {
         title: 'MolStr',
         debugShowCheckedModeBanner: false,
         theme: MolStrTheme.forPreset(_preset, _font),
+        builder: (context, child) {
+          // Beta day-2 #11: keep OS text scaling moderate — large fonts
+          // stay readable without breaking layouts on phones.
+          final scaler = MediaQuery.textScalerOf(context)
+              .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.15);
+          return MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: scaler),
+            child: child!,
+          );
+        },
         home: _introDone
             ? _buildShell()
             : GettingStartedPage(onFinished: _finishIntro),
@@ -430,14 +439,6 @@ class _MolStrShellState extends State<MolStrShell> {
     }
   }
 
-  void _openSupport() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => const SupportMolStrPage(),
-      ),
-    );
-  }
-
   Widget _profilePage() {
     if (_identityLoading) {
       return const Center(child: CircularProgressIndicator());
@@ -589,7 +590,6 @@ class _MolStrShellState extends State<MolStrShell> {
         relays: widget.relays,
         onOpenRelaySettings: () => _selectTab(MolStrTab.settings.index),
         onCompose: _openComposer,
-        onSupport: _openSupport,
         floatingActionButton: _index == MolStrTab.home.index
             ? FloatingActionButton(
                 tooltip: 'Create note',

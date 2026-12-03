@@ -36,7 +36,6 @@ class AdaptiveShell extends StatelessWidget {
     required this.relays,
     required this.onOpenRelaySettings,
     required this.onCompose,
-    required this.onSupport,
     required this.bottomNavSelectedIndex,
     this.floatingActionButton,
   }) : assert(
@@ -58,7 +57,6 @@ class AdaptiveShell extends StatelessWidget {
   final List<String> relays;
   final VoidCallback onOpenRelaySettings;
   final VoidCallback onCompose;
-  final VoidCallback onSupport;
 
   /// Which primary destination the phone bottom bar highlights (index into
   /// [MolStrTab.primary], always valid). When a secondary destination is
@@ -266,11 +264,6 @@ class AdaptiveShell extends StatelessWidget {
             onOpenRelaySettings: onOpenRelaySettings,
             onOpenTorSettings: onOpenRelaySettings,
           ),
-        ),
-        IconButton(
-          tooltip: 'Support MolStr',
-          onPressed: onSupport,
-          icon: const Icon(Icons.favorite_outline),
         ),
         const SizedBox(width: 4),
       ],

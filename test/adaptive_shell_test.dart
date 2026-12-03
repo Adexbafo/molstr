@@ -23,7 +23,6 @@ Widget _shell({
       relays: relays,
       onOpenRelaySettings: () {},
       onCompose: onCompose,
-      onSupport: () {},
     ),
   );
 }
