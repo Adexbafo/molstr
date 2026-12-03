@@ -384,35 +384,55 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
         AppSpacing.fabScrollClearance,
       ),
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Text(
-                statusText,
-                style: tabularStyle(
-                  textTheme.bodySmall?.copyWith(color: tokens.textMuted),
-                ),
+        // Status + actions. On narrow phones the two text buttons squeeze
+        // the status text into a ~9px column (one word per line, hundreds
+        // of px tall) and push the notes below the fold, so the row stacks
+        // vertically below ~480px instead.
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final Widget statusLine = Text(
+              statusText,
+              style: tabularStyle(
+                textTheme.bodySmall?.copyWith(color: tokens.textMuted),
               ),
-            ),
-            const SizedBox(width: 8),
-            TextButton.icon(
-              onPressed: _loading ? null : _loadFeed,
-              icon: _loading
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.refresh, size: 18),
-              label: Text(_loading ? 'Refreshing…' : 'Refresh'),
-            ),
-            TextButton.icon(
-              onPressed: widget.onOpenRelaySettings,
-              icon: const Icon(Icons.tune, size: 18),
-              label: const Text('Relays'),
-            ),
-          ],
+            );
+            final List<Widget> actions = [
+              TextButton.icon(
+                onPressed: _loading ? null : _loadFeed,
+                icon: _loading
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh, size: 18),
+                label: Text(_loading ? 'Refreshing…' : 'Refresh'),
+              ),
+              TextButton.icon(
+                onPressed: widget.onOpenRelaySettings,
+                icon: const Icon(Icons.tune, size: 18),
+                label: const Text('Relays'),
+              ),
+            ];
+            if (constraints.maxWidth >= 480) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(child: statusLine),
+                  const SizedBox(width: 8),
+                  ...actions,
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                statusLine,
+                const SizedBox(height: 4),
+                Row(mainAxisSize: MainAxisSize.min, children: actions),
+              ],
+            );
+          },
         ),
         const SizedBox(height: 8),
         Wrap(
