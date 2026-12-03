@@ -15,6 +15,7 @@ class MolStrColors {
 }
 
 enum MolStrPreset {
+  system,
   nightInk,
   plum,
   slate,
@@ -23,6 +24,7 @@ enum MolStrPreset {
   orchid;
 
   String get label => switch (this) {
+        system => 'Follow system',
         nightInk => 'Night Ink',
         plum => 'Plum',
         slate => 'Slate',
@@ -56,14 +58,32 @@ enum MolStrFont {
 }
 
 class MolStrTheme {
+  /// Beta day-2 request: 'Follow system' maps to Night Ink in dark mode and
+  /// Paper in light mode. Concrete presets pass through unchanged.
+  static MolStrPreset resolvePreset(MolStrPreset preset, Brightness brightness) {
+    if (preset != MolStrPreset.system) return preset;
+    return brightness == Brightness.dark
+        ? MolStrPreset.nightInk
+        : MolStrPreset.paper;
+  }
+
   static ThemeData forPreset(
     MolStrPreset preset, [
     MolStrFont font = MolStrFont.system,
   ]) {
+    // 'Follow system' resolves against the OS light/dark mode, so every
+    // caller (settings previews, tests) gets a concrete theme.
+    final resolved = resolvePreset(
+      preset,
+      WidgetsBinding.instance.platformDispatcher.platformBrightness,
+    );
     final brightness =
         preset == MolStrPreset.paper ? Brightness.light : Brightness.dark;
 
-    final background = switch (preset) {
+    // Defensive 'system' arms are unreachable in normal flow (resolved
+    // above) but keep the switches total for the analyzer.
+    final background = switch (resolved) {
+      MolStrPreset.system => MolStrColors.ink,
       MolStrPreset.nightInk => MolStrColors.ink,
       MolStrPreset.plum => const Color(0xFF1A0F2E),
       MolStrPreset.slate => const Color(0xFF0F1219),
@@ -72,7 +92,8 @@ class MolStrTheme {
       MolStrPreset.orchid => const Color(0xFF261033),
     };
 
-    final surface = switch (preset) {
+    final surface = switch (resolved) {
+      MolStrPreset.system => MolStrColors.cardDark,
       MolStrPreset.nightInk => MolStrColors.cardDark,
       MolStrPreset.plum => const Color(0xFF261645),
       MolStrPreset.slate => const Color(0xFF181D28),
@@ -81,7 +102,8 @@ class MolStrTheme {
       MolStrPreset.orchid => const Color(0xFF391B49),
     };
 
-    final accent = switch (preset) {
+    final accent = switch (resolved) {
+      MolStrPreset.system => MolStrColors.lightPurple,
       MolStrPreset.nightInk => MolStrColors.lightPurple,
       MolStrPreset.plum => const Color(0xFFC084FC),
       MolStrPreset.slate => const Color(0xFFA5B4FC),
@@ -108,7 +130,16 @@ class MolStrTheme {
 
     /// Semantic tokens per preset. Every widget reading `context.tokens`
     /// adapts automatically when the user switches themes in Settings.
-    final tokens = switch (preset) {
+    final tokens = switch (resolved) {
+      MolStrPreset.system => AppDesignTokens(
+          surfaceBase: MolStrColors.ink,
+          surfaceCard: MolStrColors.cardDark,
+          borderSubtle: const Color(0x24FFFFFF),
+          accentPrimary: MolStrColors.lightPurple,
+          statusSecure: const Color(0xFF34D399),
+          statusWarning: const Color(0xFFFBBF24),
+          textMuted: const Color(0xFFA69AB9),
+        ),
       MolStrPreset.nightInk => AppDesignTokens(
           surfaceBase: MolStrColors.ink,
           surfaceCard: MolStrColors.cardDark,
