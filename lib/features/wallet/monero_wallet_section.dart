@@ -72,6 +72,83 @@ class _MoneroWalletSectionState extends State<MoneroWalletSection> {
     }
   }
 
+  /// Beta day-2 #2: republishes the kind-0 profile without the Monero
+  /// address so other profile fields survive.
+  Future<void> _remove() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove Monero address?'),
+        content: const Text(
+          'Your profile will be republished without the Monero address. '
+          'Relays that cached the old profile may keep showing it for a '
+          'while.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final me = await widget.identityService.currentIdentity();
+    if (!mounted) return;
+    if (me == null) {
+      _message('Connect a key in Profile first.');
+      return;
+    }
+
+    try {
+      // Merge with existing kind 0 so other profile fields survive.
+      String content = jsonEncode(<String, dynamic>{});
+      final query = await widget.relayService.queryEvents(
+        {
+          'kinds': [0],
+          'authors': [me.pubkey],
+          'limit': 1
+        },
+        widget.relays,
+      );
+      if (query.reachedRelay && query.events.isNotEmpty) {
+        try {
+          final decoded = safeJsonDecode(query.events.first.content);
+          if (decoded is Map<String, dynamic>) {
+            decoded.remove('monero_address');
+            content = jsonEncode(decoded);
+          }
+        } catch (_) {
+          // A corrupt kind-0 is replaced by an empty profile map.
+        }
+      }
+
+      final event = await widget.identityService.signEvent(
+        kind: 0,
+        content: content,
+      );
+      final results = await widget.relayService.publishEvent(
+        event,
+        widget.relays,
+      );
+      final ok = results.values.where((v) => v == 'ok').length;
+      if (!mounted) return;
+      setState(() => _address = null);
+      _message(
+        ok > 0
+            ? 'Monero address removed from $ok relay(s).'
+            : 'No relay accepted the update.',
+      );
+    } catch (_) {
+      _message('Could not publish. Is a key connected?');
+    }
+  }
+
   Future<void> _edit() async {
     final me = await widget.identityService.currentIdentity();
     if (!mounted) return;
@@ -242,6 +319,11 @@ class _MoneroWalletSectionState extends State<MoneroWalletSection> {
                         onPressed: _edit,
                         icon: const Icon(Icons.edit),
                         label: const Text('Edit'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _address == null ? null : _remove,
+                        icon: const Icon(Icons.delete_outline),
+                        label: const Text('Remove'),
                       ),
                     ],
                   ),
