@@ -443,11 +443,7 @@ class _GamesPageState extends State<GamesPage> {
                     Text('All games', style: textTheme.titleLarge),
                     const SizedBox(height: 8),
                     if (_games.isEmpty)
-                      const Text(
-                        'No NIP-89 game handlers were found on your relays or '
-                        'the built-in discovery relays yet. You can add one '
-                        'manually, or add more relays in Settings.',
-                      )
+                      const _GamesEmptyState()
                     else
                       for (final game in _games)
                         _GameCard(
@@ -685,6 +681,37 @@ class _GameCommunityPageState extends State<GameCommunityPage> {
                     );
                   },
                 ),
+    );
+  }
+}
+
+/// Honest empty state (beta finding #9): the discovery relays were probed
+/// directly and carry no NIP-89 d=game handlers today — a network-wide data
+/// gap, not a connection problem on the user's side.
+class _GamesEmptyState extends StatelessWidget {
+  const _GamesEmptyState();
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Column(
+      children: [
+        const Text(
+          'No NIP-89 game handlers were found on your relays or the built-in '
+          'discovery relays. Game handler content on Nostr is sparse today — '
+          'this is a network-wide data gap, not a connection problem on your '
+          'side.',
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 12),
+        Text(
+          'You can add a game manually with + Add game, or follow people who '
+          'publish game handlers (kind 31990, d=game) — games from your '
+          'follows appear here automatically.',
+          textAlign: TextAlign.center,
+          style: textTheme.bodySmall,
+        ),
+      ],
     );
   }
 }

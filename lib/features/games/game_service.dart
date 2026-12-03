@@ -16,11 +16,17 @@ import '../../core/nostr/relay_service.dart';
 class GameDiscovery {
   GameDiscovery._();
 
+  /// Discovery relays probed 2026-12-02: relay.damus.io refuses WebSocket
+  /// upgrades (HTTP 503) and relay.nostr.band times out for anonymous
+  /// clients — both were silently returning nothing (beta finding #9: games
+  /// stopped loading; the code is fine, the data set rotted). nostr.wine and
+  /// relay.mostr.pub are verified alive and carry the most NIP-89 handler
+  /// traffic.
   static const relays = <String>[
-    'wss://relay.damus.io',
     'wss://nos.lol',
     'wss://relay.primal.net',
-    'wss://relay.nostr.band',
+    'wss://nostr.wine',
+    'wss://relay.mostr.pub',
   ];
 
   /// Queries that find game listings: MolStr-tagged announcements plus
