@@ -10,6 +10,7 @@ import '../../core/nostr/relay_service.dart';
 import '../../core/text/hashtags.dart';
 import '../../ui/widgets/emoji_picker.dart';
 import '../../core/nostr/note_pow.dart';
+import '../../ui/render/note_text.dart';
 
 // Poll events: kind 1068, responses kind 1018 (NIP-88).
 const _pollKind = 1068;
@@ -20,11 +21,16 @@ class NoteComposerPage extends StatefulWidget {
     required this.identityService,
     required this.relayService,
     required this.relays,
+    this.initialText,
   });
 
   final IdentityService identityService;
   final RelayService relayService;
   final List<String> relays;
+
+  /// Pre-filled note body (e.g. the Feedback composer seeds a mention of
+  /// the #molstr hashtag).
+  final String? initialText;
 
   @override
   State<NoteComposerPage> createState() => _NoteComposerPageState();
@@ -43,6 +49,9 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
   bool _multipleChoice = false;
   int _pollDurationHours = 24;
   int _powBits = 0;
+
+  /// Beta day-2 #1: render the note as the feed will before publishing.
+  bool _previewing = false;
   bool _publishing = false;
   bool _attaching = false;
   String _blossomServer = 'https://blossom.primal.net';
@@ -152,6 +161,10 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
     _controller.selection = TextSelection.collapsed(
       offset: _controller.text.length,
     );
+    final initial = widget.initialText;
+    if (initial != null && initial.isNotEmpty) {
+      _controller.text = initial;
+    }
     _onControllerChanged(_controller.text);
   }
 
@@ -454,9 +467,43 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
           onPressed:
               _publishing ? null : () => Navigator.of(context).pop(false),
         ),
+        actions: [
+          // Beta day-2 #1: preview the note exactly as the feed renders it
+          // (remote images stay off in previews — the privacy default).
+          IconButton(
+            tooltip: _previewing ? 'Back to editing' : 'Preview',
+            onPressed: _publishing
+                ? null
+                : () => setState(() => _previewing = !_previewing),
+            icon: Icon(_previewing ? Icons.edit_outlined : Icons.remove_red_eye_outlined),
+          ),
+        ],
       ),
       body: SafeArea(
-        child: ListView(
+        child: _previewing
+            ? ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  Text('Preview', style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Rendered as the feed will show it. Remote images stay '
+                    'hidden until you allow them in Settings.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 12),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: NoteText(
+                        content: _controller.text,
+                        loadImages: false,
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            : ListView(
           padding: const EdgeInsets.all(16),
           children: [
             SegmentedButton<String>(
@@ -672,7 +719,9 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
               Wrap(
                 spacing: 8,
                 children: [
-                  for (final bits in const [0, 8, 12])
+                  // Beta day-2 #6: extended difficulty ladder. 20/24 bits
+                  // can take noticeably longer to mint on older phones.
+                  for (final bits in const [0, 8, 12, 16, 20, 24])
                     ChoiceChip(
                       label: Text(bits == 0 ? 'Off' : '$bits bits'),
                       selected: _powBits == bits,
