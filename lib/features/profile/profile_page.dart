@@ -552,24 +552,15 @@ class _ProfilePageState extends State<ProfilePage>
               ),
             ),
             const SizedBox(height: 12),
-            // Stats presentation (beta redesign #4): number above label,
-            // tap to switch section; the tabs themselves stay plain.
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-              child: _ProfileStatsBar(
-                notes: notes.length + _pinned.length,
-                polls: pollCount,
-                replies: replies.length,
-                controller: _tabs,
-              ),
-            ),
-            const SizedBox(height: 4),
+            // Beta day-2 finding #13: the stats bar duplicated the tabs
+            // (two Notes/Polls/Replies rows). Counts live in the tab bar
+            // only.
             TabBar(
               controller: _tabs,
-              tabs: const [
-                Tab(text: 'Notes'),
-                Tab(text: 'Polls'),
-                Tab(text: 'Replies'),
+              tabs: [
+                Tab(text: 'Notes (${notes.length + _pinned.length})'),
+                Tab(text: 'Polls ($pollCount)'),
+                Tab(text: 'Replies (${replies.length})'),
               ],
             ),
             Expanded(
@@ -604,52 +595,4 @@ class _ProfilePageState extends State<ProfilePage>
           ),
         ),
       );
-}
-
-/// Number-above-label statistics row (beta redesign #4). Each cell taps
-/// through to its section via [controller].
-class _ProfileStatsBar extends StatelessWidget {
-  const _ProfileStatsBar({
-    required this.notes,
-    required this.polls,
-    required this.replies,
-    required this.controller,
-  });
-
-  final int notes;
-  final int polls;
-  final int replies;
-  final TabController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    Widget cell(int count, String label, int index) => Expanded(
-          child: InkWell(
-            onTap: () => controller.animateTo(index),
-            borderRadius: BorderRadius.circular(8),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Column(
-                children: [
-                  Text(
-                    '$count',
-                    style: textTheme.titleLarge
-                        ?.copyWith(fontWeight: FontWeight.bold),
-                  ),
-                  Text(label, style: textTheme.bodySmall),
-                ],
-              ),
-            ),
-          ),
-        );
-
-    return Row(
-      children: [
-        cell(notes, 'Notes', 0),
-        cell(polls, 'Polls', 1),
-        cell(replies, 'Replies', 2),
-      ],
-    );
-  }
 }
