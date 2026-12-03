@@ -362,16 +362,17 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
         '${result.connectedRelays.length}/${widget.relays.length} relays '
         'connected · ${feedItems.length} items$repeatNote';
 
-    return Column(
+    // Beta day-2 #4: one scrollable body — the filter chips scroll away
+    // with the notes instead of eating vertical space above the list.
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(statusText, style: textTheme.bodySmall),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(statusText, style: textTheme.bodySmall),
               FilterChip(
                 label: const Text('Hide replies'),
                 selected: _hideReplies,
@@ -435,22 +436,19 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
                 icon: const Icon(Icons.tune, size: 18),
                 label: const Text('Relays'),
               ),
-            ],
-          ),
+          ],
         ),
-        const Divider(height: 1),
-        Expanded(
-          child: feedItems.isEmpty
-              ? const Center(
-                  child: Text('No matching notes returned from these relays.'),
-                )
-              : ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    for (final item in feedItems) item.$2,
-                  ],
-                ),
-        ),
+        const Divider(height: 16),
+        if (feedItems.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 48),
+            child: Center(
+              child: Text('No matching notes returned from these relays.'),
+            ),
+          )
+        else ...[
+          for (final item in feedItems) item.$2,
+        ],
       ],
     );
   }
