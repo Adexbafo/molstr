@@ -12,7 +12,8 @@ android {
     compileOptions {
         // flutter_local_notifications declares coreLibraryDesugaring in its
         // AAR metadata; AGP enforces it on the consuming app.
-        coreLibraryDesugaringEnabled = true
+        // Kotlin DSL property name (AGP 9): boolean getters carry the 'is' prefix.
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
