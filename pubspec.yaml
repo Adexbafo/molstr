@@ -25,6 +25,7 @@ dependencies:
   file_picker: ^13.4.1
   ndk: ^0.10.1
   share_plus: ^13.3.1
+  flutter_local_notifications: ^23.0.4
   
 
 dev_dependencies:

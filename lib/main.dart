@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/navigation/molstr_tab.dart';
+import 'core/notifications/system_notifier.dart';
 import 'core/nostr/identity_service.dart';
 import 'core/nostr/interactions.dart';
 import 'core/nostr/relay_service.dart';
@@ -79,11 +81,21 @@ class _MolStrAppState extends State<MolStrApp> {
   void initState() {
     super.initState();
     _relayService = RelayService(preferences: widget.preferences);
+    // Beta day-2 request: fresh installs follow the OS light/dark theme;
+    // existing users keep their saved choice.
     _preset = _readEnum(
       MolStrPreset.values,
       widget.preferences.getString(_themeKey),
-      MolStrPreset.nightInk,
+      MolStrPreset.system,
     );
+    SystemNotifier.enabled =
+        widget.preferences.getBool('notifications.systemEnabled') ?? true;
+    unawaited(SystemNotifier.ensureInitialized());
+    // Rebuild when the OS theme changes so 'Follow system' is live.
+    WidgetsBinding.instance.platformDispatcher.onPlatformBrightnessChanged =
+        () {
+      if (mounted) setState(() {});
+    };
     _font = _readEnum(
       MolStrFont.values,
       widget.preferences.getString(_fontKey),
@@ -166,7 +178,13 @@ class _MolStrAppState extends State<MolStrApp> {
   Widget build(BuildContext context) => MaterialApp(
         title: 'MolStr',
         debugShowCheckedModeBanner: false,
-        theme: MolStrTheme.forPreset(_preset, _font),
+        theme: MolStrTheme.forPreset(
+          MolStrTheme.resolvePreset(
+            _preset,
+            WidgetsBinding.instance.platformDispatcher.platformBrightness,
+          ),
+          _font,
+        ),
         builder: (context, child) {
           // Beta day-2 #11: keep OS text scaling moderate — large fonts
           // stay readable without breaking layouts on phones.
@@ -245,10 +263,39 @@ class _MolStrShellState extends State<MolStrShell> {
     super.dispose();
   }
 
+  int _notifiedNotifications = 0;
+  int _notifiedMessages = 0;
+
   void _handleUnread() {
     if (mounted) {
       setState(() {});
     }
+    _maybeSystemNotify();
+  }
+
+  /// OS notification when unread counters GROW while the relevant tab is
+  /// not on screen (beta day-2 request). Pure delta logic lives in
+  /// [decideSystemNotification] and is unit-tested.
+  Future<void> _maybeSystemNotify() async {
+    final me = _identity?.pubkey;
+    if (me == null) return;
+    final decision = decideSystemNotification(
+      notifications: UnreadInbox.instance.notifications(me),
+      messages: UnreadInbox.instance.messages(me),
+      lastNotifiedNotifications: _notifiedNotifications,
+      lastNotifiedMessages: _notifiedMessages,
+      activeDestinationIndex: _index,
+      notificationsTabIndex: MolStrTab.notifications.index,
+      messagesTabIndex: MolStrTab.messages.index,
+      enabled: SystemNotifier.enabled && SystemNotifier.isSupported,
+    );
+    if (decision == null) return;
+    _notifiedNotifications = UnreadInbox.instance.notifications(me);
+    _notifiedMessages = UnreadInbox.instance.messages(me);
+    await SystemNotifier.showUnread(
+      notifications: decision.notifications,
+      messages: decision.messages,
+    );
   }
 
   void _selectTab(int index) {

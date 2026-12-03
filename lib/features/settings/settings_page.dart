@@ -8,6 +8,7 @@ import '../../core/network/tor_proxy_service.dart';
 import 'package:flutter/material.dart';
 import '../../ui/theme/app_design_tokens.dart';
 import '../../ui/theme/app_theme.dart';
+import '../../core/notifications/system_notifier.dart';
 import '../composer/note_composer_page.dart';
 import '../donate/support_molstr.dart';
 import 'export_key_page.dart';
@@ -642,6 +643,28 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
         ),
+        const SizedBox(height: 24),
+        Text('Notifications', style: textTheme.headlineSmall),
+        const SizedBox(height: 8),
+        SwitchListTile(
+          value: SystemNotifier.enabled,
+          onChanged: SystemNotifier.isSupported
+              ? (value) => _run(() async {
+                  setState(() => SystemNotifier.enabled = value);
+                  await widget.preferences.setBool(
+                    'notifications.systemEnabled',
+                    value,
+                  );
+                })
+              : null,
+          title: const Text('System notifications'),
+          subtitle: Text(
+            SystemNotifier.isSupported
+                ? 'Shows a system notification when new notifications or '
+                    'messages arrive while MolStr is running.'
+                : 'Not supported on this platform.',
+          ),
+        ),
         Text('Privacy', style: textTheme.headlineSmall),
         const SizedBox(height: 8),
         SwitchListTile(
@@ -678,8 +701,13 @@ class _PresetPreviewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final outerTokens = context.tokens;
+    // 'Follow system' previews the currently active OS mode.
+    final effective = MolStrTheme.resolvePreset(
+      preset,
+      MediaQuery.platformBrightnessOf(context),
+    );
     return Theme(
-      data: MolStrTheme.forPreset(preset, font),
+      data: MolStrTheme.forPreset(effective, font),
       child: Builder(
         builder: (previewContext) {
           final tokens = previewContext.tokens;
@@ -735,14 +763,44 @@ class _PresetPreviewCard extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 4),
-                        Container(
-                          width: 44,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: tokens.accentPrimary,
-                            borderRadius: BorderRadius.circular(4),
+                        if (preset == MolStrPreset.system)
+                          SizedBox(
+                            width: 44,
+                            height: 8,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFB99AFF),
+                                      borderRadius: const BorderRadius.horizontal(
+                                        left: Radius.circular(4),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF4C1D95),
+                                      borderRadius: const BorderRadius.horizontal(
+                                        right: Radius.circular(4),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        else
+                          Container(
+                            width: 44,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: tokens.accentPrimary,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
                           ),
-                        ),
                       ],
                     ),
                   ),
