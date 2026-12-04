@@ -38,6 +38,7 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
   late final TextEditingController _nip05;
   late final TextEditingController _lud16;
   late final TextEditingController _monero;
+  late final TextEditingController _website;
 
   String _blossomServer = 'https://blossom.primal.net';
   bool _saving = false;
@@ -56,6 +57,7 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
     _nip05 = TextEditingController(text: c?.nip05 ?? '');
     _lud16 = TextEditingController(text: c?.lud16 ?? '');
     _monero = TextEditingController(text: c?.moneroAddress ?? '');
+    _website = TextEditingController(text: c?.website ?? '');
   }
 
   @override
@@ -67,6 +69,7 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
     _nip05.dispose();
     _lud16.dispose();
     _monero.dispose();
+    _website.dispose();
     super.dispose();
   }
 
@@ -161,6 +164,7 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
       'name': name,
       'display_name': name,
       'about': _about.text.trim(),
+      'website': _website.text.trim(),
       'picture': _picture.text.trim(),
       'banner': _banner.text.trim(),
       'nip05': _nip05.text.trim(),
@@ -254,6 +258,7 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
     TextEditingController controller,
     String hint, {
     bool multiline = false,
+    String? prefixText,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -266,6 +271,7 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
         enableSuggestions: false,
         decoration: InputDecoration(
           labelText: label,
+          prefixText: prefixText,
           hintText: hint,
           border: const OutlineInputBorder(),
         ),
@@ -361,7 +367,14 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
                 ),
                 const SizedBox(height: 24),
                 _field('Display name', _name, 'e.g. MolStr'),
+                _field(
+                  'Username',
+                  _name,
+                  '@molstr',
+                  prefixText: '@',
+                ),
                 _field('About', _about, 'A short bio', multiline: true),
+                _field('Website URL', _website, 'https://molstr.example'),
                 _field('Picture URL', _picture, 'https://…/avatar.png'),
                 _field('Banner URL', _banner, 'https://…/banner.png'),
                 _field('NIP-05 identifier', _nip05, 'molstr@rizful.com'),

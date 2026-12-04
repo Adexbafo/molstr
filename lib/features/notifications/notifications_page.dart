@@ -15,6 +15,60 @@ import '../../ui/widgets/molstr_avatar.dart';
 import '../profile/user_profile_page.dart';
 import '../../core/navigation/molstr_tab.dart';
 
+/// Returns the last 'e' tag reference of [event] (the note it references),
+/// or null if there is none.
+String? _notificationTargetId(NostrEvent event) {
+  for (final tag in event.tags.reversed) {
+    if (tag.length >= 2 && tag.first == 'e') {
+      return tag[1];
+    }
+  }
+  return null;
+}
+
+/// Resolves the note that a notification should open in Thread &
+/// Interactions.
+///
+/// Day-3 beta #2: a kind-1 reply notification must open the ORIGINAL note
+/// with the reply shown beneath it, not the reply alone. We resolve the
+/// parent note first and fall back to the reply itself when the relays do
+/// not carry the parent. For other kinds (like, zap, repost) we open the
+/// referenced note as before.
+Future<NostrEvent?> resolveNotificationTarget(
+  NostrEvent event, {
+  required RelayService relayService,
+  required List<String> relays,
+}) async {
+  if (event.kind == 1) {
+    final parentId = _notificationTargetId(event);
+    if (parentId != null) {
+      final parentQuery = await relayService.queryEvents(
+        {
+          'ids': [parentId],
+          'limit': 1,
+        },
+        relays,
+      );
+      return parentQuery.events.isNotEmpty
+          ? parentQuery.events.first
+          : event;
+    }
+    return event;
+  }
+
+  final targetId = _notificationTargetId(event);
+  if (targetId == null) return null;
+
+  final query = await relayService.queryEvents(
+    {
+      'ids': [targetId],
+      'limit': 1,
+    },
+    relays,
+  );
+  return query.events.isNotEmpty ? query.events.first : null;
+}
+
 class NotificationsPage extends StatefulWidget {
   const NotificationsPage({
     super.key,
@@ -171,15 +225,6 @@ class _NotificationsPageState extends State<NotificationsPage> {
     };
   }
 
-  String? _targetId(NostrEvent event) {
-    for (final tag in event.tags.reversed) {
-      if (tag.length >= 2 && tag.first == 'e') {
-        return tag[1];
-      }
-    }
-    return null;
-  }
-
   Future<void> _open(NostrEvent event) async {
     final interactions = InteractionsScope.of(context);
     if (interactions == null) {
@@ -199,30 +244,16 @@ class _NotificationsPageState extends State<NotificationsPage> {
       return;
     }
 
-    NostrEvent? target;
+    // Day-3 beta #2: tapping a reply notification must show the ORIGINAL
+    // note with the reply beneath it in Thread & Interactions, not the
+    // reply alone. The resolver returns the parent note when available and
+    // falls back to the reply itself.
+    final note = await resolveNotificationTarget(
+      event,
+      relayService: widget.relayService,
+      relays: widget.relays,
+    );
 
-    if (event.kind == 1) {
-      target = event;
-    } else {
-      final targetId = _targetId(event);
-      if (targetId == null) {
-        return;
-      }
-
-      final query = await widget.relayService.queryEvents(
-        {
-          'ids': [targetId],
-          'limit': 1,
-        },
-        widget.relays,
-      );
-
-      if (query.events.isNotEmpty) {
-        target = query.events.first;
-      }
-    }
-
-    final note = target;
     if (note == null) {
       _message('Original note was not found on your relays.');
       return;

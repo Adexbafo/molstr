@@ -43,6 +43,10 @@ class SystemNotifier {
   /// Runtime flag; persisted by Settings under 'notifications.systemEnabled'.
   static bool enabled = true;
 
+  /// Called when the user taps a MolStr notification in the OS shade.
+  /// Wired by main.dart to open the notifications tab (day-3 beta #2).
+  static void Function()? onNotificationTap;
+
   static bool get isSupported => !kIsWeb && (Platform.isAndroid || Platform.isLinux);
 
   static Future<void> ensureInitialized() async {
@@ -56,6 +60,9 @@ class SystemNotifier {
         android: androidInit,
         linux: linuxInit,
       ),
+      onDidReceiveNotificationResponse: (details) {
+        onNotificationTap?.call();
+      },
     );
     if (Platform.isAndroid) {
       // Android 13+ requires the runtime permission before any notification
@@ -84,6 +91,7 @@ class SystemNotifier {
       id: 1,
       title: 'MolStr',
       body: parts.join(' · '),
+      payload: 'molstr:notifications',
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(
           'molstr_unread',

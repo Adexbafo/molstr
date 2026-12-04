@@ -71,6 +71,7 @@ class MolStrApp extends StatefulWidget {
 }
 
 class _MolStrAppState extends State<MolStrApp> {
+  final GlobalKey<_MolStrShellState> _shellKey = GlobalKey<_MolStrShellState>();
   late final RelayService _relayService;
   late bool _introDone;
   late MolStrPreset _preset;
@@ -92,6 +93,12 @@ class _MolStrAppState extends State<MolStrApp> {
     );
     SystemNotifier.enabled =
         widget.preferences.getBool('notifications.systemEnabled') ?? true;
+    // Day-3 beta #2: tapping the OS notification opens the notifications
+    // tab instead of doing nothing.
+    SystemNotifier.onNotificationTap = () {
+      _shellKey.currentState
+          ?._selectTab(MolStrTab.notifications.index);
+    };
     unawaited(SystemNotifier.ensureInitialized());
     // Rebuild when the OS theme changes so 'Follow system' is live.
     WidgetsBinding.instance.platformDispatcher.onPlatformBrightnessChanged =
@@ -171,6 +178,7 @@ class _MolStrAppState extends State<MolStrApp> {
   }
 
   Widget _buildShell() => MolStrShell(
+        key: _shellKey,
         preset: _preset,
         font: _font,
         fontScale: _fontScale,

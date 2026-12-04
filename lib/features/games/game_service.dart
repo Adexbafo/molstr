@@ -21,12 +21,28 @@ class GameDiscovery {
   /// clients — both were silently returning nothing (beta finding #9: games
   /// stopped loading; the code is fine, the data set rotted). nostr.wine and
   /// relay.mostr.pub are verified alive and carry the most NIP-89 handler
-  /// traffic.
+  /// traffic. Re-probed 2026-12-04 (day-3 beta #5): all four still answer
+  /// and together carry 700+ kind-31990 handlers, none tagged #d=game /
+  /// #t=game — the hub therefore loads the full handler directory.
   static const relays = <String>[
     'wss://nos.lol',
     'wss://relay.primal.net',
     'wss://nostr.wine',
     'wss://relay.mostr.pub',
+  ];
+
+  /// Well-known game handler identifiers the hub also queries directly
+  /// (day-3 beta #5). A network-wide probe on 2026-12-04 found no handlers
+  /// tagged #d=game or #t=game yet — the convention is too new — so games
+  /// published under these classic identifiers still surface as soon as
+  /// they exist on any connected relay.
+  static const knownGameDValues = <String>[
+    'game',
+    'chess',
+    'tictactoe',
+    'wordle',
+    'quiz',
+    'trivia',
   ];
 
   /// Queries that find game listings: MolStr-tagged announcements plus
@@ -47,6 +63,14 @@ class GameDiscovery {
         {
           'kinds': [31990],
           '#d': ['game'],
+          'limit': 200,
+        },
+        {
+          // Day-3 beta #5: query well-known game handler identifiers so
+          // games surface even before a #d=game/#t=game convention takes
+          // hold network-wide.
+          'kinds': [31990],
+          '#d': knownGameDValues,
           'limit': 200,
         },
       ];

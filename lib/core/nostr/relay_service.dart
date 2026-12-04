@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../network/tor_proxy_service.dart';
+import '../payments/zap_receipt.dart';
 import 'nostr_event.dart';
 import 'note_engagement.dart';
 import 'poll_results.dart';
@@ -419,7 +420,7 @@ class RelayService {
     if (ids.isEmpty || relays.isEmpty) return const {};
 
     final raw = <_RawEvent>[];
-    var respondingRelays = 0;
+    final responding = <String>[];
 
     await Future.wait(relays.map((relayUrl) async {
       try {
@@ -441,7 +442,7 @@ class RelayService {
         ).timeout(const Duration(seconds: 6));
 
         raw.addAll(events.map((event) => _RawEvent(event, relayUrl)));
-        respondingRelays++;
+        responding.add(relayUrl);
       } catch (error) {
         debugLog(
           'MolStr: interaction query on $relayUrl failed: $error',
@@ -449,12 +450,33 @@ class RelayService {
       }
     }));
 
-    if (respondingRelays == 0) return const {};
+    if (responding.isEmpty) return const {};
 
     final verified = await compute(_verifyRawEvents, raw);
+
+    // Day-3 beta #7: zap senders are public (the embedded kind-9734 request
+    // carries their pubkey). Resolve their kind-0 profiles so the feed shows
+    // names instead of raw npubs.
+    final senderNames = <String, String>{};
+    final senders = {
+      for (final item in verified)
+        if (item.event.kind == 9735)
+          validateZapReceipt(item.event)?.senderPubkey,
+    }.whereType<String>().toList();
+    if (senders.isNotEmpty) {
+      final senderProfiles = await _fetchProfiles(
+        responding,
+        senders.take(60).toList(),
+      );
+      senderProfiles.forEach((pubkey, profile) {
+        senderNames[pubkey] = profile.bestName;
+      });
+    }
+
     final counts = tallyNoteEngagement(
       noteIds: ids,
       verifiedEvents: verified.map((item) => item.event),
+      senderNames: senderNames,
     );
 
     debugLog(

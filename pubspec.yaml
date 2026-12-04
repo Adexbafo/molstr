@@ -41,6 +41,8 @@ flutter:
 
   assets:
     - assets/logo/molstr_icon.svg
+    - assets/tag_icons/nostr.svg
+    - assets/tag_icons/amethyst.svg
 
   fonts:
     # Inter (OFL, rsms/inter v4.1) — bundled per beta day-2 finding #10.

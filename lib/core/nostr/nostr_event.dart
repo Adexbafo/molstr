@@ -215,6 +215,7 @@ class ProfileMetadata {
     this.moneroAddress,
     this.picture,
     this.banner,
+    this.website,
   });
 
   final String pubkey;
@@ -228,6 +229,7 @@ class ProfileMetadata {
   final String? moneroAddress;
   final String? picture;
   final String? banner;
+  final String? website;
 
   String get bestName {
     final dn = displayName?.trim();
@@ -260,7 +262,8 @@ class ProfileMetadata {
           lud06: readField('lud06'),
           moneroAddress: readField('monero_address'),
           picture: readField('picture'),
-          banner: readField('banner'));
+          banner: readField('banner'),
+          website: readField('website'));
     } catch (_) {
       return null;
     }

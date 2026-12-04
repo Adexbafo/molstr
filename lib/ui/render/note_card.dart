@@ -380,6 +380,30 @@ class NoteCard extends StatelessWidget {
                           ],
                         ),
                       ),
+                  if ((engagement?.zapSenderNames.isNotEmpty ?? false))
+                    Tooltip(
+                      message:
+                          'Zap senders verified from kind-9735 receipts',
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.bolt,
+                            size: 13,
+                            color: tokens.statusWarning,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            'by ${engagement!.zapSenderNames.join(', ')}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.labelSmall?.copyWith(
+                              color: tokens.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
                 if (event.kind == 1)

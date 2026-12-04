@@ -182,4 +182,76 @@ void main() {
     expect(formatSats(2500), '2.5k');
     expect(formatSats(1200000), '1.2M');
   });
+
+  group('zap sender names (day-3 beta #7)', () {
+    test('records verified zap senders by display name', () {
+      final target = signed('11', 1, 'Zapped note', 1700000000);
+      final zapRequest = signed(
+        '88',
+        9734,
+        'Great post!',
+        1700000005,
+        tags: [
+          ['e', target.id],
+          ['p', target.pubkey],
+          ['amount', '21000'],
+        ],
+      );
+      final zapReceipt = signed(
+        '99',
+        9735,
+        '',
+        1700000010,
+        tags: [
+          ['e', target.id],
+          ['p', target.pubkey],
+          ['description', jsonEncode(zapRequest.toJson())],
+        ],
+      );
+
+      final counts = tallyNoteEngagement(
+        noteIds: [target.id],
+        verifiedEvents: [zapReceipt],
+        senderNames: {zapRequest.pubkey: 'Satoshi'},
+      );
+
+      expect(counts[target.id]!.zapSats, 21);
+      expect(counts[target.id]!.zapSenderNames, ['Satoshi']);
+    });
+
+    test('falls back to npub when no display name is supplied', () {
+      final target = signed('11', 1, 'Zapped note', 1700000000);
+      final zapRequest = signed(
+        '88',
+        9734,
+        'Nice!',
+        1700000005,
+        tags: [
+          ['e', target.id],
+          ['p', target.pubkey],
+          ['amount', '1000'],
+        ],
+      );
+      final zapReceipt = signed(
+        '99',
+        9735,
+        '',
+        1700000010,
+        tags: [
+          ['e', target.id],
+          ['p', target.pubkey],
+          ['description', jsonEncode(zapRequest.toJson())],
+        ],
+      );
+
+      final counts = tallyNoteEngagement(
+        noteIds: [target.id],
+        verifiedEvents: [zapReceipt],
+      );
+
+      final sender = counts[target.id]!.zapSenderNames.single;
+      // Without a resolved name we surface a short npub.
+      expect(sender.startsWith('npub'), isTrue);
+    });
+  });
 }

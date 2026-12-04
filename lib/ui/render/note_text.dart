@@ -28,6 +28,35 @@ class NoteText extends StatelessWidget {
     caseSensitive: false,
   );
 
+  /// Brand marks for well-known hashtags. They render AFTER the hashtag
+  /// text. The MolStr and Nostr marks are bundled SVGs; Bitcoin and
+  /// Amethyst use simple glyphs in their brand colors.
+  static Widget? _hashtagIcon(String tag) {
+    return switch (tag) {
+      'molstr' => SvgPicture.asset(
+          'assets/logo/molstr_icon.svg',
+          width: 15,
+          height: 15,
+        ),
+      'nostr' => SvgPicture.asset(
+          'assets/tag_icons/nostr.svg',
+          width: 15,
+          height: 15,
+        ),
+      'bitcoin' => const Icon(
+          Icons.currency_bitcoin,
+          size: 16,
+          color: Color(0xFFF7931A),
+        ),
+      'amethyst' => SvgPicture.asset(
+          'assets/tag_icons/amethyst.svg',
+          width: 15,
+          height: 15,
+        ),
+      _ => null,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final base = style ?? Theme.of(context).textTheme.bodyLarge!;
@@ -43,21 +72,20 @@ class NoteText extends StatelessWidget {
         spans.add(TextSpan(text: content.substring(last, match.start)));
       }
       final tag = content.substring(match.start + 1, match.end);
-      if (tag.toLowerCase() == 'molstr') {
+      // Day-3 beta #1: the brand mark trails the hashtag text instead of
+      // leading it, and a few well-known tags carry their own icon.
+      final icon = _hashtagIcon(tag.toLowerCase());
+      if (icon != null) {
+        spans.add(TextSpan(text: match.group(0), style: tagStyle));
         spans.add(
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Padding(
-              padding: const EdgeInsets.only(right: 2),
-              child: SvgPicture.asset(
-                'assets/logo/molstr_icon.svg',
-                width: 15,
-                height: 15,
-              ),
+              padding: const EdgeInsets.only(left: 2),
+              child: icon,
             ),
           ),
         );
-        spans.add(TextSpan(text: '#molstr', style: tagStyle));
       } else {
         spans.add(TextSpan(text: match.group(0), style: tagStyle));
       }

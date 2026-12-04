@@ -80,14 +80,15 @@ void main() {
     ));
 
     expect(find.byType(NavigationDestination), findsNWidgets(6));
-    // Secondary destinations are NOT in the bar…
-    expect(find.byIcon(Icons.sports_esports_outlined), findsNothing);
-    // …but live in the top bar (⋮ menu) next to the Settings gear.
+    // Day-3 beta #4: Games is a direct top-bar icon next to the Settings
+    // gear instead of hiding inside the ⋮ menu. (The ⋮ overflow is removed
+    // from the shell app bar; profile pages still use ⋮ for their own menus,
+    // so we assert on the Games icon rather than a global ⋮ absence.)
     expect(find.byIcon(Icons.settings_outlined), findsOneWidget);
-    expect(find.byIcon(Icons.more_vert), findsOneWidget);
+    expect(find.byIcon(Icons.sports_esports_outlined), findsOneWidget);
   });
 
-  testWidgets('⋮ More menu navigates to Games', (tester) async {
+  testWidgets('Games top-bar icon navigates to Games', (tester) async {
     var selected = -1;
     await _pumpAtSize(
       tester,
@@ -95,9 +96,7 @@ void main() {
       _shell(onCompose: () {}, onDestinationSelected: (i) => selected = i),
     );
 
-    await tester.tap(find.byIcon(Icons.more_vert));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Games').last);
+    await tester.tap(find.byIcon(Icons.sports_esports_outlined));
     await tester.pumpAndSettle();
 
     expect(selected, MolStrTab.games.index);

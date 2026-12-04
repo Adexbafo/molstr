@@ -78,4 +78,24 @@ void main() {
       }
     });
   });
+
+  group('GameDiscovery.listingFilters (day-3 beta #5)', () {
+    test('queries well-known game handler d values directly', () {
+      final filters = GameDiscovery.listingFilters;
+      final dFilters = filters.where((f) => f['#d'] != null).toList();
+      final known = dFilters.where(
+        (f) => (f['#d'] as List).contains('chess'),
+      );
+      expect(known, isNotEmpty);
+      expect(
+        known.first['#d'],
+        containsAll(GameDiscovery.knownGameDValues),
+      );
+    });
+
+    test('knownGameDValues is non-empty and leads with game', () {
+      expect(GameDiscovery.knownGameDValues, isNotEmpty);
+      expect(GameDiscovery.knownGameDValues.first, 'game');
+    });
+  });
 }

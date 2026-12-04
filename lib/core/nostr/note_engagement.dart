@@ -1,4 +1,5 @@
 import '../payments/zap_receipt.dart';
+import 'nip19.dart';
 import 'nostr_event.dart';
 
 class NoteEngagement {
@@ -8,6 +9,7 @@ class NoteEngagement {
     required this.reposts,
     this.quotes = 0,
     this.zapSats = 0,
+    this.zapSenderNames = const [],
   });
 
   final int replies;
@@ -15,6 +17,11 @@ class NoteEngagement {
   final int reposts;
   final int quotes;
   final int zapSats;
+
+  /// Display names of verified zap senders (day-3 beta #7: zap senders are
+  /// public — the kind-9734 request inside the receipt names them). Names
+  /// resolved through kind-0 profiles when available, else a short npub.
+  final List<String> zapSenderNames;
 }
 
 class NoteInteractions {
@@ -62,9 +69,12 @@ String formatSats(int sats) {
   return '$sats';
 }
 
+/// [senderNames] maps verified zap sender pubkeys to display names; unknown
+/// senders fall back to a short npub.
 Map<String, NoteEngagement> tallyNoteEngagement({
   required Iterable<String> noteIds,
   required Iterable<NostrEvent> verifiedEvents,
+  Map<String, String> senderNames = const {},
 }) {
   final ids = noteIds.toSet();
 
@@ -85,6 +95,9 @@ Map<String, NoteEngagement> tallyNoteEngagement({
   };
   final zapSatsTotal = <String, int>{
     for (final id in ids) id: 0,
+  };
+  final zapSenderNamesById = <String, Set<String>>{
+    for (final id in ids) id: <String>{},
   };
 
   final seenEvents = <String>{};
@@ -121,6 +134,9 @@ Map<String, NoteEngagement> tallyNoteEngagement({
         if (zapReceipts[target]!.add(event.id)) {
           zapSatsTotal[target] =
               zapSatsTotal[target]! + (zap!.amountMsats ~/ 1000);
+          zapSenderNamesById[target]!.add(
+            senderNames[zap.senderPubkey] ?? _shortSender(zap.senderPubkey),
+          );
         }
       }
     }
@@ -134,8 +150,16 @@ Map<String, NoteEngagement> tallyNoteEngagement({
         reposts: repostAuthors[id]!.length,
         quotes: quoteIds[id]!.length,
         zapSats: zapSatsTotal[id]!,
+        zapSenderNames: zapSenderNamesById[id]!.toList()..sort(),
       ),
   };
+}
+
+String _shortSender(String pubkey) {
+  final npub = Nip19.npubFromHex(pubkey);
+  return npub.length > 18
+      ? '${npub.substring(0, 10)}…${npub.substring(npub.length - 6)}'
+      : npub;
 }
 
 NoteInteractions buildNoteInteractions({

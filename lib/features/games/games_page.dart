@@ -349,12 +349,11 @@ class _GamesPageState extends State<GamesPage> {
               ),
               const SizedBox(height: 12),
               Text(
-                'Searches your relays plus ${GameDiscovery.relays.length} '
-                'built-in discovery relays '
-                '(${GameDiscovery.relays.map((r) => Uri.parse(r).host).join(', ')}) '
-                'for standard NIP-89 game handlers (#d=game) and '
-                'MolStr-tagged listings. Add more relays in Settings for '
-                'wider coverage.',
+                'Loads the live NIP-89 handler directory from your relays '
+                'plus ${GameDiscovery.relays.length} built-in discovery '
+                'relays (${GameDiscovery.relays.map((r) => Uri.parse(r).host).join(', ')}), '
+                'and highlights games published with #d=game or #t=game. '
+                'Add more relays in Settings for wider coverage.',
                 style: textTheme.bodySmall,
                 textAlign: TextAlign.center,
               ),
@@ -443,7 +442,13 @@ class _GamesPageState extends State<GamesPage> {
                     Text('All games', style: textTheme.titleLarge),
                     const SizedBox(height: 8),
                     if (_games.isEmpty)
-                      const _GamesEmptyState()
+                      const _GamesEmptyState(
+                        message: 'No NIP-89 handlers answered on your relays '
+                            'or the discovery relays yet. Add more relays in '
+                            'Settings and refresh — the handler directory is '
+                            'live, there is just little game content on Nostr '
+                            'right now.',
+                      )
                     else
                       for (final game in _games)
                         _GameCard(
@@ -690,18 +695,21 @@ class _GameCommunityPageState extends State<GameCommunityPage> {
 /// directly and carry no NIP-89 d=game handlers today — a network-wide data
 /// gap, not a connection problem on the user's side.
 class _GamesEmptyState extends StatelessWidget {
-  const _GamesEmptyState();
+  const _GamesEmptyState({this.message});
+
+  final String? message;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     return Column(
       children: [
-        const Text(
-          'No NIP-89 game handlers were found on your relays or the built-in '
-          'discovery relays. Game handler content on Nostr is sparse today — '
-          'this is a network-wide data gap, not a connection problem on your '
-          'side.',
+        Text(
+          message ??
+              'No NIP-89 game handlers were found on your relays or the '
+                  'built-in discovery relays. Game handler content on Nostr is '
+                  'sparse today — this is a network-wide data gap, not a '
+                  'connection problem on your side.',
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 12),

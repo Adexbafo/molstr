@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/nostr/interactions.dart';
+import '../../core/nostr/nip19.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/note_engagement.dart';
+import '../../core/payments/zap_receipt.dart';
 import '../theme/app_design_tokens.dart';
 import '../widgets/molstr_avatar.dart';
 import '../widgets/nip05_badge.dart';
@@ -129,10 +131,27 @@ class _ThreadPageState extends State<ThreadPage> {
     );
   }
 
+  /// Resolved display names for the verified zap senders in [data]
+  /// (day-3 beta #7). Falls back to a short npub when no kind-0 profile is
+  /// available.
+  List<String> _zapSenderNames(NoteInteractions data) {
+    final names = <String>{};
+    for (final receipt in data.zaps) {
+      final sender = validateZapReceipt(receipt)?.senderPubkey;
+      if (sender == null) continue;
+      final profile = data.profiles[sender];
+      names.add(profile?.bestName ?? shortNpub(Nip19.npubFromHex(sender)));
+    }
+    return names.toList()..sort();
+  }
+
   Widget _buildUserList(
     List<NostrEvent> events,
-    String emptyMessage,
-  ) {
+    String emptyMessage, {
+    // Day-3 beta #7: kind-9735 receipts are published by the zap service,
+    // so the visible sender must come from the embedded kind-9734 request.
+    String? Function(NostrEvent event)? senderOf,
+  }) {
     if (_loading && _interactions == null) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -154,8 +173,11 @@ class _ThreadPageState extends State<ThreadPage> {
       separatorBuilder: (_, __) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final item = events[index];
-        final profile = data.profiles[item.pubkey];
-        final npub = item.authorNpub;
+        final shownPubkey = senderOf?.call(item) ?? item.pubkey;
+        final npub = shownPubkey == item.pubkey
+            ? item.authorNpub
+            : Nip19.npubFromHex(shownPubkey);
+        final profile = data.profiles[shownPubkey];
         final name = profile?.bestName ?? shortNpub(npub);
         final provenance = relayProvenance(data.eventRelays[item.id]);
 
@@ -233,6 +255,9 @@ class _ThreadPageState extends State<ThreadPage> {
             reposts: reposts.length,
             quotes: quotes.length,
             zapSats: data.totalZapSats,
+            // Day-3 beta #7: name the verified zap senders on the parent
+            // card too (receipts carry the kind-9734 sender pubkey).
+            zapSenderNames: _zapSenderNames(data),
           )
         : null;
 
@@ -328,6 +353,8 @@ class _ThreadPageState extends State<ThreadPage> {
                       _buildUserList(
                         data?.zaps ?? const <NostrEvent>[],
                         'No zap receipts observed on your relays yet.',
+                        senderOf: (event) =>
+                            validateZapReceipt(event)?.senderPubkey,
                       ),
                     ],
                   ),

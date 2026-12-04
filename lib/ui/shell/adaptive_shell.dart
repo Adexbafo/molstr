@@ -318,9 +318,9 @@ class AdaptiveShell extends StatelessWidget {
       actions: [
         IconButton(
           tooltip: 'Settings',
-          padding: isTightActions ? const EdgeInsets.all(6) : null,
+          padding: isTightActions ? const EdgeInsets.all(4) : null,
           constraints: isTightActions
-              ? const BoxConstraints(minWidth: 36, minHeight: 36)
+              ? const BoxConstraints(minWidth: 32, minHeight: 32)
               : null,
           visualDensity: isTightActions
               ? VisualDensity.compact
@@ -328,30 +328,22 @@ class AdaptiveShell extends StatelessWidget {
           onPressed: () => onDestinationSelected(MolStrTab.settings.index),
           icon: const Icon(Icons.settings_outlined),
         ),
-        SizedBox(
-          width: isTightActions ? 36 : null,
-          child: PopupMenuButton<String>(
-            tooltip: 'More',
-            padding: isTightActions ? EdgeInsets.zero : const EdgeInsets.all(8),
-            icon: const Icon(Icons.more_vert),
-            onSelected: (value) {
-              if (value == 'games') {
-                onDestinationSelected(MolStrTab.games.index);
-              }
-            },
-            itemBuilder: (context) => const [
-              PopupMenuItem(
-                value: 'games',
-                child: ListTile(
-                  leading: Icon(Icons.sports_esports_outlined),
-                  title: Text('Games'),
-                ),
-              ),
-            ],
-          ),
+        // Day-3 beta #4: Games gets a visible icon in the top bar — the
+        // hidden ⋮ menu made the feature too easy to miss.
+        IconButton(
+          tooltip: 'Games',
+          padding: isTightActions ? const EdgeInsets.all(4) : null,
+          constraints: isTightActions
+              ? const BoxConstraints(minWidth: 32, minHeight: 32)
+              : null,
+          visualDensity: isTightActions
+              ? VisualDensity.compact
+              : VisualDensity.standard,
+          onPressed: () => onDestinationSelected(MolStrTab.games.index),
+          icon: const Icon(Icons.sports_esports_outlined),
         ),
         Padding(
-          padding: EdgeInsets.only(right: isTightActions ? 6 : 12),
+          padding: EdgeInsets.only(right: isTightActions ? 4 : 12),
           child: PrivacyStatusPill(
             torEnabled: torEnabled,
             relays: relays,
