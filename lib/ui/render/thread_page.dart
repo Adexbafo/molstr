@@ -262,7 +262,7 @@ class _ThreadPageState extends State<ThreadPage> {
         : null;
 
     return DefaultTabController(
-      length: 4,
+      length: 5,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Thread & Interactions'),

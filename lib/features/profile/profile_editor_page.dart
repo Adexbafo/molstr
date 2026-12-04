@@ -38,6 +38,7 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
   late final TextEditingController _nip05;
   late final TextEditingController _lud16;
   late final TextEditingController _monero;
+  late final TextEditingController _username;
   late final TextEditingController _website;
 
   String _blossomServer = 'https://blossom.primal.net';
@@ -50,13 +51,14 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
   void initState() {
     super.initState();
     final c = widget.current;
-    _name = TextEditingController(text: c?.bestName ?? '');
+    _name = TextEditingController(text: c?.displayName ?? c?.name ?? '');
     _about = TextEditingController(text: c?.about ?? '');
     _picture = TextEditingController(text: c?.picture ?? '');
     _banner = TextEditingController(text: c?.banner ?? '');
     _nip05 = TextEditingController(text: c?.nip05 ?? '');
     _lud16 = TextEditingController(text: c?.lud16 ?? '');
     _monero = TextEditingController(text: c?.moneroAddress ?? '');
+    _username = TextEditingController(text: c?.name ?? '');
     _website = TextEditingController(text: c?.website ?? '');
   }
 
@@ -69,6 +71,7 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
     _nip05.dispose();
     _lud16.dispose();
     _monero.dispose();
+    _username.dispose();
     _website.dispose();
     super.dispose();
   }
@@ -159,10 +162,9 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
     if (_saving) return;
     setState(() => _saving = true);
 
-    final name = _name.text.trim();
     final content = jsonEncode({
-      'name': name,
-      'display_name': name,
+      'name': _username.text.trim(),
+      'display_name': _name.text.trim(),
       'about': _about.text.trim(),
       'website': _website.text.trim(),
       'picture': _picture.text.trim(),
@@ -369,7 +371,7 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
                 _field('Display name', _name, 'e.g. MolStr'),
                 _field(
                   'Username',
-                  _name,
+                  _username,
                   '@molstr',
                   prefixText: '@',
                 ),
