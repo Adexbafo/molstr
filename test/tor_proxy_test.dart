@@ -133,6 +133,14 @@ void main() {
     expect(await connectedTarget.future, '127.0.0.1');
   });
 
+  test('SOCKS WebSocket requests use default and explicit destination ports',
+      () async {
+    expect(await _captureSocksPort('wss://example.test/path?x=1'), 443);
+    expect(await _captureSocksPort('ws://example.test/path'), 80);
+    expect(await _captureSocksPort('wss://example.test:8443/path'), 8443);
+    expect(await _captureSocksPort('ws://example.test:8080/path'), 8080);
+  });
+
   test('enabled proxy fails closed when the SOCKS5 endpoint is unavailable',
       () async {
     final preferences = await SharedPreferences.getInstance();
@@ -308,4 +316,54 @@ class _SocksTestReader {
   }
 
   Future<void> cancel() => _iterator.cancel();
+}
+
+/// A local SOCKS5 peer records the requested port and rejects the connection.
+/// It never connects to a remote host, so this test works without Tor/network.
+Future<int> _captureSocksPort(String url) async {
+  final preferences = await SharedPreferences.getInstance();
+  final service = TorProxyService(preferences: preferences);
+  final previousOverrides = HttpOverrides.current;
+  final proxy = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+  final port = Completer<int>();
+  proxy.listen((socket) async {
+    final reader = _SocksTestReader(socket);
+    try {
+      await reader.read(3);
+      socket.add(const [5, 0]);
+      await socket.flush();
+      final header = await reader.read(4);
+      switch (header[3]) {
+        case 1:
+          await reader.read(4);
+        case 3:
+          final length = (await reader.read(1))[0];
+          await reader.read(length);
+        case 4:
+          await reader.read(16);
+        default:
+          throw const FormatException('Unexpected SOCKS address type');
+      }
+      final bytes = await reader.read(2);
+      port.complete((bytes[0] << 8) | bytes[1]);
+      socket.add(const [5, 5, 0, 1, 0, 0, 0, 0, 0, 0]);
+      await socket.flush();
+    } catch (error, stack) {
+      if (!port.isCompleted) port.completeError(error, stack);
+    } finally {
+      await reader.cancel();
+      socket.destroy();
+    }
+  });
+  try {
+    service.install();
+    await service.save(enabled: true, host: '127.0.0.1', port: proxy.port);
+    final channel = service.connectWebSocket(Uri.parse(url));
+    await expectLater(channel.ready.timeout(const Duration(seconds: 5)), throwsA(anything));
+    unawaited(channel.sink.close().catchError((_) {}));
+    return await port.future.timeout(const Duration(seconds: 5));
+  } finally {
+    await proxy.close();
+    HttpOverrides.global = previousOverrides;
+  }
 }

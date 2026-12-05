@@ -125,8 +125,20 @@ class TorProxyService {
   }
 
   WebSocketChannel connectWebSocket(Uri uri) {
+    // Dart's Uri gives ws/wss URLs without an explicit port a port of zero.
+    // WebSocket.connect converts the URI to http/https while retaining that
+    // zero; explicitly supply the WebSocket default before the conversion.
+    // This preserves custom ports, paths and queries and applies equally to
+    // relay, NWC and health-check connections.
+    final target = uri.hasPort
+        ? uri
+        : switch (uri.scheme.toLowerCase()) {
+            'ws' => uri.replace(port: 80),
+            'wss' => uri.replace(port: 443),
+            _ => uri,
+          };
     final client = HttpClient();
-    final channel = IOWebSocketChannel.connect(uri, customClient: client);
+    final channel = IOWebSocketChannel.connect(target, customClient: client);
     _liveChannels.removeWhere((reference) => reference.target == null);
     _liveChannels.add(WeakReference(channel));
     unawaited(
