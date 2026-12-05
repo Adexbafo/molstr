@@ -1,7 +1,5 @@
-
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../core/media/video_policy.dart';
 import '../../core/nostr/blossom.dart';
@@ -10,6 +8,7 @@ import '../../core/nostr/relay_service.dart';
 import '../../core/text/hashtags.dart';
 import '../../ui/widgets/emoji_picker.dart';
 import '../../core/nostr/note_pow.dart';
+import '../../ui/render/hashtag_brand_mark.dart';
 import '../../ui/render/note_text.dart';
 import '../../ui/theme/app_design_tokens.dart';
 
@@ -476,7 +475,9 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
             onPressed: _publishing
                 ? null
                 : () => setState(() => _previewing = !_previewing),
-            icon: Icon(_previewing ? Icons.edit_outlined : Icons.remove_red_eye_outlined),
+            icon: Icon(_previewing
+                ? Icons.edit_outlined
+                : Icons.remove_red_eye_outlined),
           ),
         ],
       ),
@@ -510,274 +511,286 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
               : ListView(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                   children: [
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(
-                  value: 'note',
-                  icon: Icon(Icons.notes),
-                  label: Text('Note'),
-                ),
-                ButtonSegment(
-                  value: 'poll',
-                  icon: Icon(Icons.poll),
-                  label: Text('Poll'),
-                ),
-                ButtonSegment(
-                  value: 'article',
-                  icon: Icon(Icons.article),
-                  label: Text('Article'),
-                ),
-              ],
-              selected: {_mode},
-              onSelectionChanged: _publishing
-                  ? null
-                  : (selection) => setState(() => _mode = selection.first),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _controller,
-              minLines: 4,
-              maxLines: 10,
-              autofocus: true,
-              enabled: !_publishing,
-              decoration: InputDecoration(
-                hintText: switch (_mode) {
-                  'poll' => 'Ask your question…',
-                  'article' => 'Write your article in Markdown…',
-                  _ => 'What’s happening? #hashtags',
-                },
-                border: const OutlineInputBorder(),
-              ),
-              onChanged: _onControllerChanged,
-            ),
-            if (_mode == 'article') ...[
-              const SizedBox(height: 12),
-              TextField(
-                controller: _titleController,
-                enabled: !_publishing,
-                decoration: const InputDecoration(
-                  labelText: 'Title',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _summaryController,
-                enabled: !_publishing,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: 'Summary (optional)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-            if (_hashtags.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final tag in _hashtags)
-                    Chip(
-                      avatar: tag == 'molstr'
-                          ? SvgPicture.asset(
-                              'assets/logo/molstr_icon.svg',
-                              width: 16,
-                              height: 16,
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(
+                          value: 'note',
+                          icon: Icon(Icons.notes),
+                          label: Text('Note'),
+                        ),
+                        ButtonSegment(
+                          value: 'poll',
+                          icon: Icon(Icons.poll),
+                          label: Text('Poll'),
+                        ),
+                        ButtonSegment(
+                          value: 'article',
+                          icon: Icon(Icons.article),
+                          label: Text('Article'),
+                        ),
+                      ],
+                      selected: {_mode},
+                      onSelectionChanged: _publishing
+                          ? null
+                          : (selection) =>
+                              setState(() => _mode = selection.first),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _controller,
+                      minLines: 4,
+                      maxLines: 10,
+                      autofocus: true,
+                      enabled: !_publishing,
+                      decoration: InputDecoration(
+                        hintText: switch (_mode) {
+                          'poll' => 'Ask your question…',
+                          'article' => 'Write your article in Markdown…',
+                          _ => 'What’s happening? #hashtags',
+                        },
+                        border: const OutlineInputBorder(),
+                      ),
+                      onChanged: _onControllerChanged,
+                    ),
+                    if (_mode == 'article') ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _titleController,
+                        enabled: !_publishing,
+                        decoration: const InputDecoration(
+                          labelText: 'Title',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _summaryController,
+                        enabled: !_publishing,
+                        maxLines: 2,
+                        decoration: const InputDecoration(
+                          labelText: 'Summary (optional)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ],
+                    if (_hashtags.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final tag in _hashtags)
+                            Chip(
+                              label: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '#$tag',
+                                    style: TextStyle(
+                                      color: accent,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  if (hashtagBrandMark(tag, size: 16)
+                                      case final mark?) ...[
+                                    const SizedBox(width: 3),
+                                    mark,
+                                  ],
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      alignment: WrapAlignment.spaceBetween,
+                      children: [
+                        Wrap(
+                          spacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            IconButton(
+                              tooltip: 'Attach image',
+                              onPressed: _publishing || _attaching
+                                  ? null
+                                  : _attachImage,
+                              icon: _attaching
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                          strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.attach_file),
+                            ),
+                            IconButton(
+                              tooltip: 'Attach video',
+                              onPressed: _publishing || _attaching
+                                  ? null
+                                  : _attachVideo,
+                              icon: const Icon(Icons.video_file_outlined),
+                            ),
+                            IconButton(
+                              tooltip: 'Add emoji',
+                              onPressed: _publishing ? null : _insertEmoji,
+                              icon: const Icon(Icons.mood_outlined),
+                            ),
+                            TextButton.icon(
+                              onPressed: _publishing ? null : _insertGif,
+                              icon: const Icon(Icons.gif_box_outlined),
+                              label: const Text('Image URL'),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          '${_controller.text.length} chars',
+                          style: tabularStyle(textTheme.bodySmall),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: TextEditingController(text: _blossomServer),
+                      enabled: !_publishing && !_attaching,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Blossom server',
+                        hintText: 'https://blossom.primal.net',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (v) => _blossomServer = v.trim(),
+                    ),
+                    if (_mode == 'poll') ...[
+                      const Divider(height: 32),
+                      Text('Options', style: textTheme.titleMedium),
+                      const SizedBox(height: 8),
+                      for (var i = 0; i < _optionControllers.length; i++)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Row(
+                            children: [
+                              Text('${i + 1}.'),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextField(
+                                  controller: _optionControllers[i],
+                                  enabled: !_publishing,
+                                  decoration: InputDecoration(
+                                    labelText: 'Option ${i + 1}',
+                                    border: const OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                              if (_optionControllers.length > 2)
+                                IconButton(
+                                  tooltip: 'Remove option',
+                                  icon: const Icon(Icons.remove_circle_outline),
+                                  onPressed: _publishing
+                                      ? null
+                                      : () => setState(
+                                            () => _optionControllers
+                                                .removeAt(i)
+                                                .dispose(),
+                                          ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      if (_optionControllers.length < 6)
+                        OutlinedButton.icon(
+                          onPressed: _publishing ? null : _addOption,
+                          icon: const Icon(Icons.add),
+                          label: const Text('Add option'),
+                        ),
+                      const SizedBox(height: 12),
+                      SwitchListTile(
+                        title: const Text('Allow multiple choices'),
+                        value: _multipleChoice,
+                        onChanged: _publishing
+                            ? null
+                            : (value) =>
+                                setState(() => _multipleChoice = value),
+                      ),
+                      DropdownButtonFormField<int>(
+                        initialValue: _pollDurationHours,
+                        decoration: const InputDecoration(
+                          labelText: 'Poll duration',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: const [1, 6, 24, 72, 168]
+                            .map(
+                              (h) => DropdownMenuItem(
+                                value: h,
+                                child: Text(h < 24 ? '${h}h' : '${h ~/ 24}d'),
+                              ),
                             )
-                          : null,
-                      label: Text(
-                        '#$tag',
-                        style: TextStyle(
-                          color: accent,
-                          fontWeight: FontWeight.w700,
+                            .toList(),
+                        onChanged: _publishing
+                            ? null
+                            : (value) =>
+                                setState(() => _pollDurationHours = value!),
+                      ),
+                    ],
+                    const Divider(height: 32),
+                    if (_mode == 'note') ...[
+                      Text('Proof of work (optional)',
+                          style: textTheme.titleSmall),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          // Beta day-2 #6: extended difficulty ladder. 20/24 bits
+                          // can take noticeably longer to mint on older phones.
+                          for (final bits in const [0, 8, 12, 16, 20, 24])
+                            ChoiceChip(
+                              label: Text(bits == 0 ? 'Off' : '$bits bits'),
+                              selected: _powBits == bits,
+                              onSelected: _publishing
+                                  ? null
+                                  : (selected) {
+                                      if (selected) {
+                                        setState(() => _powBits = bits);
+                                      }
+                                    },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Text(
+                          'Publishes publicly to: ${widget.relays.join(', ')}\n'
+                          'This is irreversible and visible to anyone reading '
+                          'these relays.',
+                          style: textTheme.bodySmall,
                         ),
                       ),
                     ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              alignment: WrapAlignment.spaceBetween,
-              children: [
-                Wrap(
-                  spacing: 2,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    IconButton(
-                      tooltip: 'Attach image',
-                      onPressed:
-                          _publishing || _attaching ? null : _attachImage,
-                      icon: _attaching
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: _publishing || _controller.text.trim().isEmpty
+                          ? null
+                          : _publish,
+                      icon: _publishing
                           ? const SizedBox(
-                              width: 20,
-                              height: 20,
+                              width: 16,
+                              height: 16,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Icon(Icons.attach_file),
-                    ),
-                    IconButton(
-                      tooltip: 'Attach video',
-                      onPressed:
-                          _publishing || _attaching ? null : _attachVideo,
-                      icon: const Icon(Icons.video_file_outlined),
-                    ),
-                    IconButton(
-                      tooltip: 'Add emoji',
-                      onPressed: _publishing ? null : _insertEmoji,
-                      icon: const Icon(Icons.mood_outlined),
-                    ),
-                    TextButton.icon(
-                      onPressed: _publishing ? null : _insertGif,
-                      icon: const Icon(Icons.gif_box_outlined),
-                      label: const Text('Image URL'),
+                          : const Icon(Icons.send),
+                      label: Text(_publishing ? 'Publishing…' : 'Publish'),
                     ),
                   ],
                 ),
-                Text(
-                  '${_controller.text.length} chars',
-                  style: tabularStyle(textTheme.bodySmall),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: TextEditingController(text: _blossomServer),
-              enabled: !_publishing && !_attaching,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: const InputDecoration(
-                labelText: 'Blossom server',
-                hintText: 'https://blossom.primal.net',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (v) => _blossomServer = v.trim(),
-            ),
-            if (_mode == 'poll') ...[
-              const Divider(height: 32),
-              Text('Options', style: textTheme.titleMedium),
-              const SizedBox(height: 8),
-              for (var i = 0; i < _optionControllers.length; i++)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Row(
-                    children: [
-                      Text('${i + 1}.'),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: _optionControllers[i],
-                          enabled: !_publishing,
-                          decoration: InputDecoration(
-                            labelText: 'Option ${i + 1}',
-                            border: const OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                      if (_optionControllers.length > 2)
-                        IconButton(
-                          tooltip: 'Remove option',
-                          icon: const Icon(Icons.remove_circle_outline),
-                          onPressed: _publishing
-                              ? null
-                              : () => setState(
-                                    () => _optionControllers
-                                        .removeAt(i)
-                                        .dispose(),
-                                  ),
-                        ),
-                    ],
-                  ),
-                ),
-              if (_optionControllers.length < 6)
-                OutlinedButton.icon(
-                  onPressed: _publishing ? null : _addOption,
-                  icon: const Icon(Icons.add),
-                  label: const Text('Add option'),
-                ),
-              const SizedBox(height: 12),
-              SwitchListTile(
-                title: const Text('Allow multiple choices'),
-                value: _multipleChoice,
-                onChanged: _publishing
-                    ? null
-                    : (value) => setState(() => _multipleChoice = value),
-              ),
-              DropdownButtonFormField<int>(
-                initialValue: _pollDurationHours,
-                decoration: const InputDecoration(
-                  labelText: 'Poll duration',
-                  border: OutlineInputBorder(),
-                ),
-                items: const [1, 6, 24, 72, 168]
-                    .map(
-                      (h) => DropdownMenuItem(
-                        value: h,
-                        child: Text(h < 24 ? '${h}h' : '${h ~/ 24}d'),
-                      ),
-                    )
-                    .toList(),
-                onChanged: _publishing
-                    ? null
-                    : (value) => setState(() => _pollDurationHours = value!),
-              ),
-            ],
-            const Divider(height: 32),
-            if (_mode == 'note') ...[
-              Text('Proof of work (optional)', style: textTheme.titleSmall),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  // Beta day-2 #6: extended difficulty ladder. 20/24 bits
-                  // can take noticeably longer to mint on older phones.
-                  for (final bits in const [0, 8, 12, 16, 20, 24])
-                    ChoiceChip(
-                      label: Text(bits == 0 ? 'Off' : '$bits bits'),
-                      selected: _powBits == bits,
-                      onSelected: _publishing
-                          ? null
-                          : (selected) {
-                              if (selected) setState(() => _powBits = bits);
-                            },
-                    ),
-                ],
-              ),
-              const SizedBox(height: 8),
-            ],
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(
-                  'Publishes publicly to: ${widget.relays.join(', ')}\n'
-                  'This is irreversible and visible to anyone reading '
-                  'these relays.',
-                  style: textTheme.bodySmall,
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: _publishing || _controller.text.trim().isEmpty
-                  ? null
-                  : _publish,
-              icon: _publishing
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.send),
-              label: Text(_publishing ? 'Publishing…' : 'Publish'),
-            ),
-          ],
-        ),
         ),
       ),
     );

@@ -7,6 +7,8 @@ import '../../core/nostr/poll_results.dart';
 import '../../features/profile/user_profile_page.dart';
 import '../theme/app_design_tokens.dart';
 import '../widgets/molstr_avatar.dart';
+import '../widgets/nip05_badge.dart';
+import 'note_text.dart';
 import 'note_actions.dart';
 import 'note_card.dart' show formatTimestamp, shortNpub;
 
@@ -36,6 +38,8 @@ class _PollCardState extends State<PollCard> {
   bool _loading = true;
   bool _voting = false;
   bool _started = false;
+  bool _changingVote = false;
+  Set<String>? _locallyPublishedVote;
   final Set<String> _selected = {};
 
   PollData get poll => widget.poll;
@@ -44,7 +48,8 @@ class _PollCardState extends State<PollCard> {
       poll.endsAt != null &&
       DateTime.now().millisecondsSinceEpoch ~/ 1000 > poll.endsAt!;
 
-  Set<String> get _previousVote => _results?.myResponses.toSet() ?? const {};
+  Set<String> get _previousVote =>
+      _locallyPublishedVote ?? _results?.myResponses.toSet() ?? const {};
 
   bool get _voted => _previousVote.isNotEmpty;
 
@@ -153,7 +158,9 @@ class _PollCardState extends State<PollCard> {
       );
       if (!mounted) return;
       if (accepted > 0) {
+        _locallyPublishedVote = Set.of(_selected);
         _selected.clear();
+        _changingVote = false;
         _message(
           'Vote published to $accepted relay${accepted == 1 ? '' : 's'}.',
         );
@@ -176,7 +183,7 @@ class _PollCardState extends State<PollCard> {
   }
 
   bool _shownSelected(String code) {
-    if (_selected.isNotEmpty) return _selected.contains(code);
+    if (_changingVote || _selected.isNotEmpty) return _selected.contains(code);
     return _previousVote.contains(code);
   }
 
@@ -188,6 +195,7 @@ class _PollCardState extends State<PollCard> {
     final npub = event.authorNpub;
     final name = widget.profile?.bestName ?? shortNpub(npub);
     final voters = _results?.voters ?? const <PollVoter>[];
+    final showResults = _voted || _closed;
 
     return Card(
       child: Padding(
@@ -225,6 +233,11 @@ class _PollCardState extends State<PollCard> {
                             color: tokens.textMuted,
                           ),
                         ),
+                      if (widget.profile?.nip05 != null)
+                        Nip05Badge(
+                          identifier: widget.profile!.nip05!,
+                          pubkey: event.pubkey,
+                        ),
                     ],
                   ),
                 ),
@@ -240,15 +253,20 @@ class _PollCardState extends State<PollCard> {
               ],
             ),
             const SizedBox(height: 12),
-            Text(event.content, style: theme.textTheme.titleMedium),
+            NoteText(
+                content: event.content,
+                style: theme.textTheme.titleMedium,
+                loadImages: widget.loadImages),
             const SizedBox(height: 10),
             for (final option in poll.options) ...[
               _OptionTile(
                 label: option.label,
                 selected: _shownSelected('${option.index}'),
-                votes: _results?.optionCounts['${option.index}'],
-                totalVoters: _results?.voterCount,
-                enabled: !_closed && !_voting,
+                votes: showResults && _results?.available == true
+                    ? (_results?.optionCounts['${option.index}'] ?? 0)
+                    : null,
+                totalVoters: showResults ? _results?.voterCount : null,
+                enabled: !_closed && !_voting && (!_voted || _changingVote),
                 multiple: poll.multipleChoice,
                 onTap: () => _toggleOption('${option.index}'),
               ),
@@ -271,7 +289,7 @@ class _PollCardState extends State<PollCard> {
                       style: tabularStyle(theme.textTheme.labelMedium),
                     ),
                   ),
-                if (_results?.available == true)
+                if (showResults && _results?.available == true)
                   Chip(
                     label: Text(
                       'Voters observed: ${voters.length}',
@@ -286,10 +304,12 @@ class _PollCardState extends State<PollCard> {
                   ? 'Loading votes…'
                   : _results?.available == false
                       ? 'Votes unavailable. Refresh and check your relays.'
-                      : 'Counts observed on your relays.',
+                      : showResults
+                          ? 'Counts observed on your relays.'
+                          : 'Results appear after you vote or the poll closes.',
               style: theme.textTheme.bodySmall,
             ),
-            if (voters.isNotEmpty) ...[
+            if (showResults && voters.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text('Voters', style: theme.textTheme.titleSmall),
               for (final voter in voters.take(12))
@@ -322,15 +342,25 @@ class _PollCardState extends State<PollCard> {
                 ),
             ],
             const SizedBox(height: 8),
-            if (_voted)
-              const Text('You voted on this poll.')
-            else if (_closed)
+            if (_closed)
               const Text('Voting closed.')
+            else if (_voted && !_changingVote)
+              TextButton(
+                onPressed: () => setState(() {
+                  _selected
+                    ..clear()
+                    ..addAll(_previousVote);
+                  _changingVote = true;
+                }),
+                child: const Text('Change vote'),
+              )
             else
               FilledButton.icon(
                 onPressed: _voting ? null : _submitVote,
                 icon: const Icon(Icons.how_to_vote),
-                label: Text(_voting ? 'Publishing…' : 'Vote'),
+                label: Text(_voting
+                    ? 'Publishing…'
+                    : (_changingVote ? 'Update vote' : 'Vote')),
               ),
             if (widget.provenance.isNotEmpty)
               Text(widget.provenance, style: theme.textTheme.bodySmall),

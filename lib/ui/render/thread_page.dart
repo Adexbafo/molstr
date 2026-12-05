@@ -57,15 +57,60 @@ class _ThreadPageState extends State<ThreadPage> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    final data = await widget.interactions.relayService.fetchNoteInteractions(
+    var data = await widget.interactions.relayService.fetchNoteInteractions(
       widget.parent.id,
       widget.interactions.relays,
     );
+    data = await _withParentProfile(data);
     if (!mounted) return;
     setState(() {
       _interactions = data;
       _loading = false;
     });
+  }
+
+  /// Day-5 finding #2: the parent card must show the author's display name,
+  /// npub, and NIP-05. `fetchNoteInteractions` only resolves profiles for
+  /// interaction authors, so the parent author is fetched explicitly when
+  /// the caller did not already supply one.
+  Future<NoteInteractions> _withParentProfile(NoteInteractions data) async {
+    if (widget.parentProfile != null ||
+        data.profiles.containsKey(widget.parent.pubkey)) {
+      return data;
+    }
+    try {
+      final query = await widget.interactions.relayService.queryEvents(
+        {
+          'kinds': [0],
+          'authors': [widget.parent.pubkey],
+        },
+        widget.interactions.relays,
+      );
+      ProfileMetadata? newest;
+      for (final event in query.events) {
+        final candidate = ProfileMetadata.fromKind0(event);
+        if (candidate != null &&
+            (newest == null || candidate.createdAt > newest.createdAt)) {
+          newest = candidate;
+        }
+      }
+      if (newest != null) {
+        return NoteInteractions(
+          replies: data.replies,
+          quotes: data.quotes,
+          likes: data.likes,
+          reposts: data.reposts,
+          zaps: data.zaps,
+          profiles: {...data.profiles, widget.parent.pubkey: newest},
+          eventRelays: data.eventRelays,
+          connectedRelays: data.connectedRelays,
+          failedRelays: data.failedRelays,
+        );
+      }
+    } catch (_) {
+      // The parent card still renders with the npub fallback.
+    }
+    return data;
   }
 
   Future<void> _send() async {
@@ -290,113 +335,113 @@ class _ThreadPageState extends State<ThreadPage> {
                 children: [
                   Expanded(
                     child: NestedScrollView(
-                  headerSliverBuilder: (context, _) => [
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            NoteCard(
-                              event: widget.parent,
-                              profile: _interactions
-                                      ?.profiles[widget.parent.pubkey] ??
-                                  widget.parentProfile,
-                              provenance: '',
-                              loadImages: widget.loadImages,
-                              engagement: parentEngagement,
-                              inThread: true,
+                      headerSliverBuilder: (context, _) => [
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                NoteCard(
+                                  event: widget.parent,
+                                  profile: _interactions
+                                          ?.profiles[widget.parent.pubkey] ??
+                                      widget.parentProfile,
+                                  provenance: '',
+                                  loadImages: widget.loadImages,
+                                  engagement: parentEngagement,
+                                  inThread: true,
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Interactions observed on your connected relays.',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 6),
-                            Text(
-                              'Interactions observed on your connected relays.',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
+                          ),
                         ),
-                      ),
-                    ),
-                    SliverToBoxAdapter(
-                      child: TabBar(
-                        isScrollable: true,
-                        tabs: [
-                          Tab(text: 'Replies (${replies.length})'),
-                          Tab(text: 'Likes (${likes.length})'),
-                          Tab(text: 'Reposts (${reposts.length})'),
-                          Tab(text: 'Quotes (${quotes.length})'),
-                          Tab(
-                            text:
-                                'Zaps (${data?.totalZapSats != null && data!.totalZapSats > 0 ? '${formatSats(data.totalZapSats)} sats' : '${data?.zaps.length ?? 0}'})',
+                        SliverToBoxAdapter(
+                          child: TabBar(
+                            isScrollable: true,
+                            tabs: [
+                              Tab(text: 'Replies (${replies.length})'),
+                              Tab(text: 'Likes (${likes.length})'),
+                              Tab(text: 'Reposts (${reposts.length})'),
+                              Tab(text: 'Quotes (${quotes.length})'),
+                              Tab(
+                                text:
+                                    'Zaps (${data?.totalZapSats != null && data!.totalZapSats > 0 ? '${formatSats(data.totalZapSats)} sats' : '${data?.zaps.length ?? 0}'})',
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      body: TabBarView(
+                        children: [
+                          _buildNoteList(
+                            replies,
+                            'No replies observed on your relays yet.',
+                          ),
+                          _buildUserList(
+                            likes,
+                            'No likes observed on your relays yet.',
+                          ),
+                          _buildUserList(
+                            reposts,
+                            'No reposts observed on your relays yet.',
+                          ),
+                          _buildNoteList(
+                            quotes,
+                            'No quote notes observed on your relays yet.',
+                          ),
+                          _buildUserList(
+                            data?.zaps ?? const <NostrEvent>[],
+                            'No zap receipts observed on your relays yet.',
+                            senderOf: (event) =>
+                                validateZapReceipt(event)?.senderPubkey,
                           ),
                         ],
                       ),
                     ),
-                  ],
-                  body: TabBarView(
-                    children: [
-                      _buildNoteList(
-                        replies,
-                        'No replies observed on your relays yet.',
-                      ),
-                      _buildUserList(
-                        likes,
-                        'No likes observed on your relays yet.',
-                      ),
-                      _buildUserList(
-                        reposts,
-                        'No reposts observed on your relays yet.',
-                      ),
-                      _buildNoteList(
-                        quotes,
-                        'No quote notes observed on your relays yet.',
-                      ),
-                      _buildUserList(
-                        data?.zaps ?? const <NostrEvent>[],
-                        'No zap receipts observed on your relays yet.',
-                        senderOf: (event) =>
-                            validateZapReceipt(event)?.senderPubkey,
-                      ),
-                    ],
                   ),
-                ),
-              ),
-              SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _controller,
-                          enabled: !_sending,
-                          minLines: 1,
-                          maxLines: 4,
-                          decoration: InputDecoration(
-                            hintText: widget.interactions.canSign
-                                ? 'Write a public reply…'
-                                : 'Connect a key in Profile to reply',
-                            isDense: true,
-                            border: const OutlineInputBorder(),
+                  SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _controller,
+                              enabled: !_sending,
+                              minLines: 1,
+                              maxLines: 4,
+                              decoration: InputDecoration(
+                                hintText: widget.interactions.canSign
+                                    ? 'Write a public reply…'
+                                    : 'Connect a key in Profile to reply',
+                                isDense: true,
+                                border: const OutlineInputBorder(),
+                              ),
+                            ),
                           ),
-                        ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed: _sending ? null : _send,
+                            child: _sending
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2),
+                                  )
+                                : const Text('Reply'),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: _sending ? null : _send,
-                        child: _sending
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Text('Reply'),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
                 ],
               ),
             ),

@@ -96,8 +96,7 @@ class _MolStrAppState extends State<MolStrApp> {
     // Day-3 beta #2: tapping the OS notification opens the notifications
     // tab instead of doing nothing.
     SystemNotifier.onNotificationTap = () {
-      _shellKey.currentState
-          ?._selectTab(MolStrTab.notifications.index);
+      _shellKey.currentState?._selectTab(MolStrTab.notifications.index);
     };
     unawaited(SystemNotifier.ensureInitialized());
     // Rebuild when the OS theme changes so 'Follow system' is live.
@@ -210,9 +209,8 @@ class _MolStrAppState extends State<MolStrApp> {
         builder: (context, child) {
           // Combine OS accessibility scaling with the user's in-app font
           // size choice while keeping bounds layout-safe across viewports.
-          final osScale = MediaQuery.textScalerOf(context)
-              .scale(1.0)
-              .clamp(0.85, 1.25);
+          final osScale =
+              MediaQuery.textScalerOf(context).scale(1.0).clamp(0.85, 1.25);
           final effectiveScale =
               (osScale * _fontScale.factor).clamp(0.85, 1.35);
           return MediaQuery(
@@ -268,7 +266,7 @@ class MolStrShell extends StatefulWidget {
   State<MolStrShell> createState() => _MolStrShellState();
 }
 
-class _MolStrShellState extends State<MolStrShell> {
+class _MolStrShellState extends State<MolStrShell> with WidgetsBindingObserver {
   final _identityService = IdentityService();
 
   int _index = 0;
@@ -276,6 +274,7 @@ class _MolStrShellState extends State<MolStrShell> {
   // occupy the bar, see MolStrTab.primary).
   int _barIndex = 0;
   int _feedRefreshToken = 0;
+  int _profileRefreshToken = 0;
   Identity? _identity;
   bool _identityLoading = true;
   String? _identityError;
@@ -283,6 +282,7 @@ class _MolStrShellState extends State<MolStrShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     UnreadInbox.instance.addListener(_handleUnread);
     UnreadInbox.instance.activeDestination = _index;
     _loadIdentity();
@@ -290,6 +290,7 @@ class _MolStrShellState extends State<MolStrShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     UnreadInbox.instance.removeListener(_handleUnread);
     super.dispose();
   }
@@ -329,12 +330,26 @@ class _MolStrShellState extends State<MolStrShell> {
     );
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      setState(() {
+        if (_index == MolStrTab.home.index) _feedRefreshToken++;
+        if (_index == MolStrTab.profile.index) _profileRefreshToken++;
+      });
+    }
+  }
+
   void _selectTab(int index) {
     final tab = MolStrTab.values[index];
     if (MolStrTab.primary.contains(tab)) {
       _barIndex = MolStrTab.primary.indexOf(tab);
     }
-    setState(() => _index = index);
+    setState(() {
+      _index = index;
+      if (tab == MolStrTab.home) _feedRefreshToken++;
+      if (tab == MolStrTab.profile) _profileRefreshToken++;
+    });
     UnreadInbox.instance.activeDestination = index;
 
     final me = _identity?.pubkey;
@@ -444,7 +459,10 @@ class _MolStrShellState extends State<MolStrShell> {
     );
 
     if (published == true && mounted) {
-      setState(() => _feedRefreshToken++);
+      setState(() {
+        _feedRefreshToken++;
+        _profileRefreshToken++;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Published. Refreshing feed…')),
       );
@@ -560,6 +578,7 @@ class _MolStrShellState extends State<MolStrShell> {
                     activeIdentity: null,
                     onRefresh: _loadIdentity,
                     relayService: widget.relayService,
+                    loadImages: widget.loadImages,
                     relays: widget.relays,
                   ),
                   icon: const Icon(Icons.switch_account),
@@ -581,6 +600,7 @@ class _MolStrShellState extends State<MolStrShell> {
       loadImages: widget.loadImages,
       onRemoveIdentity: _removeIdentity,
       onAccountsChanged: _loadIdentity,
+      refreshToken: _profileRefreshToken,
     );
   }
 

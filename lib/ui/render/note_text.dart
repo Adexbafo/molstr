@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../theme/app_design_tokens.dart';
+import 'hashtag_brand_mark.dart';
 
 class NoteText extends StatelessWidget {
   const NoteText({
@@ -29,33 +29,8 @@ class NoteText extends StatelessWidget {
   );
 
   /// Brand marks for well-known hashtags. They render AFTER the hashtag
-  /// text. The MolStr and Nostr marks are bundled SVGs; Bitcoin and
-  /// Amethyst use simple glyphs in their brand colors.
-  static Widget? _hashtagIcon(String tag) {
-    return switch (tag) {
-      'molstr' => SvgPicture.asset(
-          'assets/logo/molstr_icon.svg',
-          width: 15,
-          height: 15,
-        ),
-      'nostr' => SvgPicture.asset(
-          'assets/tag_icons/nostr.svg',
-          width: 15,
-          height: 15,
-        ),
-      'bitcoin' => const Icon(
-          Icons.currency_bitcoin,
-          size: 16,
-          color: Color(0xFFF7931A),
-        ),
-      'amethyst' => SvgPicture.asset(
-          'assets/tag_icons/amethyst.svg',
-          width: 15,
-          height: 15,
-        ),
-      _ => null,
-    };
-  }
+  /// text and are shared with the composer chips (day-5 finding #4).
+  static Widget? _hashtagIcon(String tag) => hashtagBrandMark(tag);
 
   @override
   Widget build(BuildContext context) {

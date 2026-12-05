@@ -30,6 +30,7 @@ class ProfilePage extends StatefulWidget {
     required this.identityService,
     required this.onRemoveIdentity,
     required this.onAccountsChanged,
+    this.refreshToken = 0,
   });
 
   final Identity identity;
@@ -39,6 +40,7 @@ class ProfilePage extends StatefulWidget {
   final bool loadImages;
   final VoidCallback onRemoveIdentity;
   final VoidCallback onAccountsChanged;
+  final int refreshToken;
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -62,6 +64,17 @@ class _ProfilePageState extends State<ProfilePage>
     super.initState();
     _tabs = TabController(length: 3, vsync: this);
     _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant ProfilePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshToken != widget.refreshToken ||
+        oldWidget.relays.join('\n') != widget.relays.join('\n')) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_loading) _load();
+      });
+    }
   }
 
   @override
@@ -376,8 +389,8 @@ class _ProfilePageState extends State<ProfilePage>
                               const SizedBox(height: 2),
                               InkWell(
                                 borderRadius: BorderRadius.circular(6),
-                                onTap: () => _copy(
-                                    widget.identity.npub, 'npub copied.'),
+                                onTap: () =>
+                                    _copy(widget.identity.npub, 'npub copied.'),
                                 child: Padding(
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 2),
@@ -428,8 +441,8 @@ class _ProfilePageState extends State<ProfilePage>
                                 const SizedBox(height: 8),
                                 InkWell(
                                   borderRadius: BorderRadius.circular(6),
-                                  onTap: () => _copy(
-                                      lud16, 'Lightning address copied.'),
+                                  onTap: () =>
+                                      _copy(lud16, 'Lightning address copied.'),
                                   child: Padding(
                                     padding:
                                         const EdgeInsets.symmetric(vertical: 2),
@@ -459,8 +472,8 @@ class _ProfilePageState extends State<ProfilePage>
                                 const SizedBox(height: 4),
                                 InkWell(
                                   borderRadius: BorderRadius.circular(6),
-                                  onTap: () => _copy(moneroAddress,
-                                      'Monero address copied.'),
+                                  onTap: () => _copy(
+                                      moneroAddress, 'Monero address copied.'),
                                   child: Padding(
                                     padding:
                                         const EdgeInsets.symmetric(vertical: 2),
@@ -496,8 +509,8 @@ class _ProfilePageState extends State<ProfilePage>
                               ? const SizedBox(
                                   width: 18,
                                   height: 18,
-                                  child: CircularProgressIndicator(
-                                      strokeWidth: 2),
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2),
                                 )
                               : const Icon(Icons.refresh),
                         ),
@@ -643,6 +656,7 @@ class _ProfilePageState extends State<ProfilePage>
       activeIdentity: widget.identity,
       onRefresh: widget.onAccountsChanged,
       relayService: widget.relayService,
+      loadImages: widget.loadImages,
       relays: widget.relays,
     );
   }

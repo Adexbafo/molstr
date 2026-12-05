@@ -312,9 +312,11 @@ class NoteCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        NoteText(
+                        _ExpandableNoteText(
+                          key: ValueKey(event.id),
                           content: event.content,
                           loadImages: loadImages,
+                          initiallyExpanded: inThread,
                         ),
                         if (event.quotedEventId != null) ...[
                           const SizedBox(height: 8),
@@ -324,7 +326,12 @@ class NoteCard extends StatelessWidget {
                     ),
                   )
                 else ...[
-                  NoteText(content: event.content, loadImages: loadImages),
+                  _ExpandableNoteText(
+                    key: ValueKey(event.id),
+                    content: event.content,
+                    loadImages: loadImages,
+                    initiallyExpanded: inThread,
+                  ),
                   if (event.quotedEventId != null) ...[
                     const SizedBox(height: 8),
                     _quoteButton(),
@@ -367,7 +374,8 @@ class NoteCard extends StatelessWidget {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.speed, size: 13, color: tokens.textMuted),
+                            Icon(Icons.speed,
+                                size: 13, color: tokens.textMuted),
                             const SizedBox(width: 3),
                             Text(
                               '$difficulty',
@@ -380,30 +388,29 @@ class NoteCard extends StatelessWidget {
                           ],
                         ),
                       ),
-                  if ((engagement?.zapSenderNames.isNotEmpty ?? false))
-                    Tooltip(
-                      message:
-                          'Zap senders verified from kind-9735 receipts',
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.bolt,
-                            size: 13,
-                            color: tokens.statusWarning,
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            'by ${engagement!.zapSenderNames.join(', ')}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: textTheme.labelSmall?.copyWith(
-                              color: tokens.textMuted,
+                    if ((engagement?.zapSenderNames.isNotEmpty ?? false))
+                      Tooltip(
+                        message: 'Zap senders verified from kind-9735 receipts',
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.bolt,
+                              size: 13,
+                              color: tokens.statusWarning,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 3),
+                            Text(
+                              'by ${engagement!.zapSenderNames.join(', ')}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.labelSmall?.copyWith(
+                                color: tokens.textMuted,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
                   ],
                 ),
                 if (event.kind == 1)
@@ -484,6 +491,57 @@ class _ContentWarningGateState extends State<_ContentWarningGate> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Keeps long notes manageable in feeds without truncating the underlying event.
+class _ExpandableNoteText extends StatefulWidget {
+  const _ExpandableNoteText(
+      {super.key,
+      required this.content,
+      required this.loadImages,
+      required this.initiallyExpanded});
+  final String content;
+  final bool loadImages;
+  final bool initiallyExpanded;
+
+  @override
+  State<_ExpandableNoteText> createState() => _ExpandableNoteTextState();
+}
+
+class _ExpandableNoteTextState extends State<_ExpandableNoteText> {
+  static const _maxCharacters = 500;
+  static const _maxLines = 8;
+  late bool _expanded;
+
+  @override
+  void initState() {
+    super.initState();
+    _expanded = widget.initiallyExpanded;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final characters = widget.content.characters;
+    final lines = widget.content.split('\n');
+    final tooLong =
+        characters.length > _maxCharacters || lines.length > _maxLines;
+    final previewLines = lines.take(_maxLines).join('\n');
+    final preview =
+        previewLines.characters.take(_maxCharacters).toString().trimRight();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        NoteText(
+            content: tooLong && !_expanded ? '$preview…' : widget.content,
+            loadImages: widget.loadImages),
+        if (tooLong)
+          TextButton(
+            onPressed: () => setState(() => _expanded = !_expanded),
+            child: Text(_expanded ? 'Read less' : 'Read more'),
+          ),
+      ],
     );
   }
 }

@@ -15,6 +15,7 @@ Future<bool?> showAccountSwitcherSheet({
   required Identity? activeIdentity,
   required VoidCallback onRefresh,
   RelayService? relayService,
+  bool loadImages = false,
   List<String> relays = const [],
 }) {
   return showModalBottomSheet<bool>(
@@ -26,6 +27,7 @@ Future<bool?> showAccountSwitcherSheet({
       activeIdentity: activeIdentity,
       onRefresh: onRefresh,
       relayService: relayService,
+      loadImages: loadImages,
       relays: relays,
     ),
   );
@@ -38,6 +40,7 @@ class AccountSwitcherSheet extends StatefulWidget {
     required this.activeIdentity,
     required this.onRefresh,
     this.relayService,
+    this.loadImages = false,
     this.relays = const [],
   });
 
@@ -45,6 +48,7 @@ class AccountSwitcherSheet extends StatefulWidget {
   final Identity? activeIdentity;
   final VoidCallback onRefresh;
   final RelayService? relayService;
+  final bool loadImages;
   final List<String> relays;
 
   @override
@@ -221,88 +225,92 @@ class _AccountSwitcherSheetState extends State<AccountSwitcherSheet> {
                   ),
                 ],
               ),
-          const SizedBox(height: 16),
-          if (_loading)
-            const Center(child: CircularProgressIndicator())
-          else if (_accounts.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Center(child: Text('No accounts stored on this device.')),
-            )
-          else
-            Flexible(
-              child: ListView.separated(
-                shrinkWrap: true,
-                itemCount: _accounts.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 8),
-                itemBuilder: (context, index) {
-                  final account = _accounts[index];
-                  final isActive =
-                      account.pubkey == widget.activeIdentity?.pubkey;
+              const SizedBox(height: 16),
+              if (_loading)
+                const Center(child: CircularProgressIndicator())
+              else if (_accounts.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child:
+                      Center(child: Text('No accounts stored on this device.')),
+                )
+              else
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: _accounts.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (context, index) {
+                      final account = _accounts[index];
+                      final isActive =
+                          account.pubkey == widget.activeIdentity?.pubkey;
 
-                  return Card(
-                    color: isActive
-                        ? theme.colorScheme.primary.withValues(alpha: 0.12)
-                        : null,
-                    child: ListTile(
-                      leading: MolStrAvatar(
-                        name: _profiles[account.pubkey]?.bestName ??
-                            account.npub,
-                        picture: _profiles[account.pubkey]?.picture,
-                        loadImages: false,
-                        radius: 18,
-                      ),
-                      title: Text(
-                        _profiles[account.pubkey]?.bestName ??
-                            _shortNpub(account.npub),
-                        style: TextStyle(
-                          fontWeight:
-                              isActive ? FontWeight.bold : FontWeight.normal,
-                        ),
-                      ),
-                      subtitle: Text(
-                        _profiles[account.pubkey]?.bestName == null
-                            ? '${isActive ? 'Active · ' : ''}${account.type.label}'
-                            : '${_shortNpub(account.npub)} · '
-                                '${isActive ? 'Active · ' : ''}${account.type.label}',
-                        style: TextStyle(
-                          color: isActive ? theme.colorScheme.primary : null,
-                        ),
-                      ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (!isActive)
-                            OutlinedButton(
-                              onPressed: () => _switch(account.pubkey),
-                              child: const Text('Switch'),
-                            ),
-                          IconButton(
-                            tooltip: 'Remove from device',
-                            icon: const Icon(Icons.delete_outline, size: 20),
-                            onPressed: () => _removeAccount(account.pubkey),
+                      return Card(
+                        color: isActive
+                            ? theme.colorScheme.primary.withValues(alpha: 0.12)
+                            : null,
+                        child: ListTile(
+                          leading: MolStrAvatar(
+                            name: _profiles[account.pubkey]?.bestName ??
+                                account.npub,
+                            picture: _profiles[account.pubkey]?.picture,
+                            loadImages: widget.loadImages,
+                            radius: 18,
                           ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          const SizedBox(height: 16),
-          if (widget.activeIdentity != null)
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: _signOut,
-                icon: const Icon(Icons.logout),
-                label: Text(
-                  widget.activeIdentity?.type == IdentityType.bunker
-                      ? 'Disconnect remote signer'
-                      : 'Sign Out (Disconnect active session)',
+                          title: Text(
+                            _profiles[account.pubkey]?.bestName ??
+                                _shortNpub(account.npub),
+                            style: TextStyle(
+                              fontWeight: isActive
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
+                            ),
+                          ),
+                          subtitle: Text(
+                            _profiles[account.pubkey]?.bestName == null
+                                ? '${isActive ? 'Active · ' : ''}${account.type.label}'
+                                : '${_shortNpub(account.npub)} · '
+                                    '${isActive ? 'Active · ' : ''}${account.type.label}',
+                            style: TextStyle(
+                              color:
+                                  isActive ? theme.colorScheme.primary : null,
+                            ),
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (!isActive)
+                                OutlinedButton(
+                                  onPressed: () => _switch(account.pubkey),
+                                  child: const Text('Switch'),
+                                ),
+                              IconButton(
+                                tooltip: 'Remove from device',
+                                icon:
+                                    const Icon(Icons.delete_outline, size: 20),
+                                onPressed: () => _removeAccount(account.pubkey),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                 ),
-              ),
-            ),
+              const SizedBox(height: 16),
+              if (widget.activeIdentity != null)
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _signOut,
+                    icon: const Icon(Icons.logout),
+                    label: Text(
+                      widget.activeIdentity?.type == IdentityType.bunker
+                          ? 'Disconnect remote signer'
+                          : 'Sign Out (Disconnect active session)',
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
