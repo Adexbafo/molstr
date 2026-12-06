@@ -94,9 +94,18 @@ class _AccountSwitcherSheetState extends State<AccountSwitcherSheet> {
         widget.relays,
       );
       final profiles = <String, ProfileMetadata>{};
+      final latestEvents = <String, NostrEvent>{};
       for (final event in query.events) {
         final parsed = ProfileMetadata.fromKind0(event);
-        if (parsed != null) profiles[event.pubkey] = parsed;
+        if (parsed == null) continue;
+        final current = latestEvents[event.pubkey];
+        if (current == null ||
+            event.createdAt > current.createdAt ||
+            (event.createdAt == current.createdAt &&
+                event.id.compareTo(current.id) < 0)) {
+          latestEvents[event.pubkey] = event;
+          profiles[event.pubkey] = parsed;
+        }
       }
       if (mounted && profiles.isNotEmpty) {
         setState(() => _profiles = profiles);

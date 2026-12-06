@@ -16,6 +16,7 @@ class Interactions {
     required this.relays,
     required this.preferences,
     required this.canSign,
+    this.onPublished,
   });
 
   final IdentityService identityService;
@@ -23,6 +24,7 @@ class Interactions {
   final List<String> relays;
   final SharedPreferences preferences;
   final bool canSign;
+  final VoidCallback? onPublished;
 
   static const likedKey = 'interactions.liked';
   static const repostedKey = 'interactions.reposted';
@@ -41,7 +43,9 @@ class Interactions {
 
   Future<int> _publish(NostrEvent event) async {
     final results = await relayService.publishEvent(event, relays);
-    return results.values.where((v) => v == 'ok').length;
+    final accepted = results.values.where((v) => v == 'ok').length;
+    if (accepted > 0) onPublished?.call();
+    return accepted;
   }
 
   /// NIP-25 reaction.

@@ -2,6 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bip340/bip340.dart' as bip340;
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+import '../network/tor_proxy_service.dart';
+import '../nostr/ingress_limits.dart';
 
 import '../nostr/nostr_event.dart';
 import '../nostr/relay_service.dart';
@@ -200,35 +204,110 @@ Future<NwcResponse?> sendNwcRequest({
     params: params,
     encryption: encryption,
   );
-  final publishResults =
-      await relayService.publishEvent(request, connection.relays);
-  final accepted = publishResults.values.where((value) => value == 'ok').length;
-  if (accepted == 0) {
-    throw Exception('No relay accepted the wallet request.');
-  }
-  final deadline = DateTime.now().add(overallTimeout);
-  final since = request.createdAt - 5;
-  while (DateTime.now().isBefore(deadline)) {
-    await Future<void>.delayed(const Duration(seconds: 2));
-    final query = await relayService.queryEvents(
-      {
-        'kinds': [kNwcResponseKind],
-        '#p': [connection.clientPubkey],
-        'since': since,
-        'limit': 20,
+  // NIP-47 replies are ephemeral. Subscribe *before* sending the request
+  // on each socket; polling after publish loses fast replies on relays that
+  // correctly do not store ephemeral events. Never retry a payment request.
+  final response = Completer<NwcResponse>();
+  final channels = <WebSocketChannel>[];
+  final subscriptions = <StreamSubscription<dynamic>>[];
+  var publishAttempted = false;
+  final subId = 'molstr-nwc-${DateTime.now().microsecondsSinceEpoch}';
+  final filter = <String, dynamic>{
+    'kinds': [kNwcResponseKind],
+    'authors': [connection.walletPubkey],
+    '#p': [connection.clientPubkey],
+    '#e': [request.id],
+    'since': request.createdAt - 5,
+  };
+
+  Future<void> connectAndSend(String relay) async {
+    try {
+      final channel =
+          TorProxyService.connectInstalledWebSocket(Uri.parse(relay));
+      channels.add(channel);
+      await channel.ready.timeout(const Duration(seconds: 8));
+      final subscribed = Completer<bool>();
+      void finishSubscription(bool ready) {
+        if (!subscribed.isCompleted) subscribed.complete(ready);
+      }
+
+      final subscription = channel.stream.listen((raw) async {
+        if (raw is! String || !IngressLimits.acceptMessage(raw)) return;
+        try {
+          final message = safeJsonDecode(raw);
+          if (message is! List || message.length < 2 || message[1] != subId) {
+            return;
+          }
+          if (message[0] == 'EOSE') {
+            finishSubscription(true);
+            return;
+          }
+          if (message[0] == 'CLOSED') {
+            finishSubscription(false);
+            return;
+          }
+          if (response.isCompleted ||
+              message.length < 3 ||
+              message[0] != 'EVENT' ||
+              message[2] is! Map<String, dynamic>) {
+            return;
+          }
+          final json = message[2] as Map<String, dynamic>;
+          if (!IngressLimits.acceptEvent(json)) return;
+          final event = NostrEvent.fromJsonVerified(json);
+          if (event == null) return;
+          final parsed = await parseNwcResponse(
+            response: event,
+            request: request,
+            connection: connection,
+          );
+          if (parsed != null &&
+              parsed.resultType == method &&
+              !response.isCompleted) {
+            response.complete(parsed);
+          }
+        } catch (_) {
+          // Ignore untrusted/malformed relay messages.
+        }
       },
-      connection.relays,
-    );
-    for (final event in query.events) {
-      final response = await parseNwcResponse(
-        response: event,
-        request: request,
-        connection: connection,
-      );
-      if (response != null) return response;
+          onError: (Object _) => finishSubscription(false),
+          onDone: () => finishSubscription(false));
+      subscriptions.add(subscription);
+      channel.sink.add(jsonEncode(['REQ', subId, filter]));
+      // Wait for EOSE so the relay has acknowledged the subscription before
+      // any ephemeral wallet response can arrive.
+      final ready = await subscribed.future
+          .timeout(const Duration(seconds: 8), onTimeout: () => false);
+      if (!ready) return;
+      // Mark before sending: if publication is uncertain, a payment must not
+      // be described as failed or automatically retried.
+      publishAttempted = true;
+      channel.sink.add(jsonEncode(['EVENT', request.toJson()]));
+    } catch (_) {
+      // Try other configured relays. No wallet secrets or payloads are logged.
     }
   }
-  return null;
+
+  try {
+    await Future.wait(connection.relays.toSet().map(connectAndSend));
+    if (!publishAttempted) {
+      throw Exception(
+          'Could not connect to a wallet relay; no request was sent.');
+    }
+    return await response.future
+        .then<NwcResponse?>((value) => value)
+        .timeout(overallTimeout, onTimeout: () => null);
+  } finally {
+    for (final subscription in subscriptions) {
+      await subscription.cancel();
+    }
+    for (final channel in channels) {
+      try {
+        channel.sink.add(jsonEncode(['CLOSE', subId]));
+        unawaited(channel.sink.close().catchError((_) {}));
+      } catch (_) {}
+    }
+  }
 }
 
 Future<NwcResponse?> walletGetInfo({

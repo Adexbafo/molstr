@@ -31,6 +31,7 @@ class ProfilePage extends StatefulWidget {
     required this.onRemoveIdentity,
     required this.onAccountsChanged,
     this.refreshToken = 0,
+    this.onProfileChanged,
   });
 
   final Identity identity;
@@ -41,6 +42,7 @@ class ProfilePage extends StatefulWidget {
   final VoidCallback onRemoveIdentity;
   final VoidCallback onAccountsChanged;
   final int refreshToken;
+  final VoidCallback? onProfileChanged;
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -57,6 +59,7 @@ class _ProfilePageState extends State<ProfilePage>
   Map<String, NoteEngagement> _engagement = const {};
   int _engagementGeneration = 0;
   bool _loading = false;
+  bool _refreshPending = false;
   String? _error;
 
   @override
@@ -72,7 +75,7 @@ class _ProfilePageState extends State<ProfilePage>
     if (oldWidget.refreshToken != widget.refreshToken ||
         oldWidget.relays.join('\n') != widget.relays.join('\n')) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_loading) _load();
+        if (mounted) _load();
       });
     }
   }
@@ -84,6 +87,10 @@ class _ProfilePageState extends State<ProfilePage>
   }
 
   Future<void> _load() async {
+    if (_loading) {
+      _refreshPending = true;
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -126,6 +133,11 @@ class _ProfilePageState extends State<ProfilePage>
         _loading = false;
         _error = 'Could not load your profile from your relays.';
       });
+    } finally {
+      if (mounted && _refreshPending) {
+        _refreshPending = false;
+        unawaited(_load());
+      }
     }
   }
 
@@ -633,7 +645,10 @@ class _ProfilePageState extends State<ProfilePage>
         ),
       ),
     );
-    if (saved == true) _load();
+    if (saved == true && mounted) {
+      _load();
+      widget.onProfileChanged?.call();
+    }
   }
 
   void _openSaved() {

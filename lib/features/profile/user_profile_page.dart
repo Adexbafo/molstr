@@ -408,11 +408,26 @@ class _UserProfilePageState extends State<UserProfilePage> {
               child: ListView(
                 padding: const EdgeInsets.only(bottom: 32),
                 children: [
-                  Container(
+                  SizedBox(
                     height: 96,
-                    decoration: const BoxDecoration(
-                      gradient: MolStrBrand.bannerGradient,
-                    ),
+                    width: double.infinity,
+                    child: widget.loadImages &&
+                            profile?.banner != null &&
+                            profile!.banner!.startsWith('https://')
+                        ? Image.network(
+                            profile.banner!,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => const DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: MolStrBrand.bannerGradient,
+                              ),
+                            ),
+                          )
+                        : const DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: MolStrBrand.bannerGradient,
+                            ),
+                          ),
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),

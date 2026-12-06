@@ -131,7 +131,7 @@ class _WalletPageState extends State<WalletPage> {
         _info = info;
         _busy = false;
       });
-      _message('Wallet connected.');
+      _message('Wallet configuration saved. Checking status…');
       await _checkStatus();
     } on FormatException catch (e) {
       if (!mounted) return;
@@ -194,6 +194,9 @@ class _WalletPageState extends State<WalletPage> {
         final message = response.errorMessage;
         setState(() {
           _busy = false;
+          _canPay = false;
+          _statusAt = null;
+          _balanceText = null;
           _error = 'Wallet refused get_info: $code'
               '${message == null ? '' : ' — $message'}';
         });
@@ -241,7 +244,11 @@ class _WalletPageState extends State<WalletPage> {
     if (!mounted) return;
     setState(() {
       _busy = false;
-      _error = 'The wallet did not answer in either encryption mode.';
+      _canPay = false;
+      _statusAt = null;
+      _balanceText = null;
+      _error =
+          'Could not confirm wallet status. Check the wallet relay and try again.';
     });
   }
 
@@ -377,12 +384,21 @@ class _WalletPageState extends State<WalletPage> {
                     children: [
                       Row(
                         children: [
-                          Icon(Icons.check_circle,
-                              color: tokens.statusSecure, size: 20),
+                          Icon(
+                            _statusAt == null
+                                ? Icons.info_outline
+                                : Icons.check_circle,
+                            color: _statusAt == null
+                                ? tokens.textMuted
+                                : tokens.statusSecure,
+                            size: 20,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Wallet connected',
+                              _statusAt == null
+                                  ? 'Wallet configured'
+                                  : 'Wallet connected',
                               style: theme.textTheme.titleMedium,
                             ),
                           ),

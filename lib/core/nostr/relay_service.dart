@@ -82,6 +82,8 @@ class RelayService {
     'wss://relay.damus.io',
     'wss://nos.lol',
     'wss://relay.primal.net',
+    'wss://relay.nostr.net',
+    'wss://relay.snort.social',
   ];
 
   final SharedPreferences? _preferences;
@@ -663,8 +665,7 @@ class RelayService {
     final clampedFilters = [
       for (final filter in filters)
         filter.containsKey('limit')
-            ? (filter..['limit'] =
-                IngressLimits.clampLimit(filter['limit']))
+            ? (filter..['limit'] = IngressLimits.clampLimit(filter['limit']))
             : filter,
     ];
     final done = Completer<void>();

@@ -139,7 +139,11 @@ class UserRelayService {
     );
 
     if (!query.reachedRelay) return null;
-    final list = pickLatestRelayList(query.events);
+    final list = pickLatestRelayList(query.events
+        .where(
+          (event) => event.pubkey.toLowerCase() == pubkey.toLowerCase(),
+        )
+        .toList());
     if (list != null) {
       await preferences.setStringList(
         '$_cacheKeyPrefix${pubkey.toLowerCase()}',

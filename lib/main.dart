@@ -162,18 +162,37 @@ class _MolStrAppState extends State<MolStrApp> {
     final next = [..._relays, normalized];
     setState(() => _relays = next);
     await _relayService.saveRelays(next);
+    _shellKey.currentState?._refreshAfterAction();
   }
 
   Future<void> _removeRelay(String url) async {
     final next = _relays.where((r) => r != url).toList();
     setState(() => _relays = next);
     await _relayService.saveRelays(next);
+    _shellKey.currentState?._refreshAfterAction();
+  }
+
+  Future<int> _mergeRelays(List<String> candidates) async {
+    final next = List<String>.of(_relays);
+    for (final candidate in candidates) {
+      final relay = RelayService.normalizeRelayUrl(candidate);
+      if (!next.contains(relay)) next.add(relay);
+    }
+    final added = next.length - _relays.length;
+    if (added == 0) return 0;
+    await _relayService.saveRelays(next);
+    if (mounted) {
+      setState(() => _relays = next);
+      _shellKey.currentState?._refreshAfterAction();
+    }
+    return added;
   }
 
   Future<void> _resetRelays() async {
     final next = List<String>.from(RelayService.defaultRelays);
     setState(() => _relays = next);
     await _relayService.saveRelays(next);
+    _shellKey.currentState?._refreshAfterAction();
   }
 
   Widget _buildShell() => MolStrShell(
@@ -191,6 +210,7 @@ class _MolStrAppState extends State<MolStrApp> {
         onAddRelay: _addRelay,
         onRemoveRelay: _removeRelay,
         onResetRelays: _resetRelays,
+        onMergeRelays: _mergeRelays,
         preferences: widget.preferences,
         torProxyService: widget.torProxyService,
       );
@@ -242,6 +262,7 @@ class MolStrShell extends StatefulWidget {
     required this.onAddRelay,
     required this.onRemoveRelay,
     required this.onResetRelays,
+    required this.onMergeRelays,
     required this.preferences,
     required this.torProxyService,
   });
@@ -259,6 +280,7 @@ class MolStrShell extends StatefulWidget {
   final Future<void> Function(String url) onAddRelay;
   final Future<void> Function(String url) onRemoveRelay;
   final Future<void> Function() onResetRelays;
+  final Future<int> Function(List<String>) onMergeRelays;
   final SharedPreferences preferences;
   final TorProxyService torProxyService;
 
@@ -266,7 +288,7 @@ class MolStrShell extends StatefulWidget {
   State<MolStrShell> createState() => _MolStrShellState();
 }
 
-class _MolStrShellState extends State<MolStrShell> with WidgetsBindingObserver {
+class _MolStrShellState extends State<MolStrShell> {
   final _identityService = IdentityService();
 
   int _index = 0;
@@ -282,7 +304,6 @@ class _MolStrShellState extends State<MolStrShell> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     UnreadInbox.instance.addListener(_handleUnread);
     UnreadInbox.instance.activeDestination = _index;
     _loadIdentity();
@@ -290,8 +311,8 @@ class _MolStrShellState extends State<MolStrShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     UnreadInbox.instance.removeListener(_handleUnread);
+    _actionRefreshTimer?.cancel();
     super.dispose();
   }
 
@@ -330,14 +351,41 @@ class _MolStrShellState extends State<MolStrShell> with WidgetsBindingObserver {
     );
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && mounted) {
-      setState(() {
-        if (_index == MolStrTab.home.index) _feedRefreshToken++;
-        if (_index == MolStrTab.profile.index) _profileRefreshToken++;
+  DateTime? _lastActionRefresh;
+  Timer? _actionRefreshTimer;
+  bool _pendingProfileRefresh = false;
+
+  // User-driven only. Coalesce bursts into one trailing refresh; manual
+  // refresh remains available immediately.
+  void _refreshAfterAction({bool refreshProfile = true}) {
+    if (!mounted) return;
+    _pendingProfileRefresh |= refreshProfile;
+    final now = DateTime.now();
+    final last = _lastActionRefresh;
+    final wait = last == null
+        ? Duration.zero
+        : const Duration(seconds: 30) - now.difference(last);
+    if (wait > Duration.zero) {
+      _actionRefreshTimer ??= Timer(wait, () {
+        _actionRefreshTimer = null;
+        _runActionRefresh();
       });
+    } else {
+      _actionRefreshTimer?.cancel();
+      _actionRefreshTimer = null;
+      _runActionRefresh();
     }
+  }
+
+  void _runActionRefresh() {
+    if (!mounted) return;
+    final refreshProfile = _pendingProfileRefresh;
+    _pendingProfileRefresh = false;
+    _lastActionRefresh = DateTime.now();
+    setState(() {
+      _feedRefreshToken++;
+      if (refreshProfile) _profileRefreshToken++;
+    });
   }
 
   void _selectTab(int index) {
@@ -345,11 +393,7 @@ class _MolStrShellState extends State<MolStrShell> with WidgetsBindingObserver {
     if (MolStrTab.primary.contains(tab)) {
       _barIndex = MolStrTab.primary.indexOf(tab);
     }
-    setState(() {
-      _index = index;
-      if (tab == MolStrTab.home) _feedRefreshToken++;
-      if (tab == MolStrTab.profile) _profileRefreshToken++;
-    });
+    setState(() => _index = index);
     UnreadInbox.instance.activeDestination = index;
 
     final me = _identity?.pubkey;
@@ -432,6 +476,11 @@ class _MolStrShellState extends State<MolStrShell> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _accountsChanged() async {
+    await _loadIdentity();
+    if (mounted) _refreshAfterAction();
+  }
+
   Future<void> _openOnboarding() async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(
@@ -459,12 +508,9 @@ class _MolStrShellState extends State<MolStrShell> with WidgetsBindingObserver {
     );
 
     if (published == true && mounted) {
-      setState(() {
-        _feedRefreshToken++;
-        _profileRefreshToken++;
-      });
+      _refreshAfterAction();
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Published. Refreshing feed…')),
+        const SnackBar(content: Text('Published.')),
       );
     }
   }
@@ -576,7 +622,7 @@ class _MolStrShellState extends State<MolStrShell> with WidgetsBindingObserver {
                     context: context,
                     identityService: _identityService,
                     activeIdentity: null,
-                    onRefresh: _loadIdentity,
+                    onRefresh: _accountsChanged,
                     relayService: widget.relayService,
                     loadImages: widget.loadImages,
                     relays: widget.relays,
@@ -599,8 +645,9 @@ class _MolStrShellState extends State<MolStrShell> with WidgetsBindingObserver {
       relays: widget.relays,
       loadImages: widget.loadImages,
       onRemoveIdentity: _removeIdentity,
-      onAccountsChanged: _loadIdentity,
+      onAccountsChanged: _accountsChanged,
       refreshToken: _profileRefreshToken,
+      onProfileChanged: () => _refreshAfterAction(refreshProfile: false),
     );
   }
 
@@ -612,6 +659,7 @@ class _MolStrShellState extends State<MolStrShell> with WidgetsBindingObserver {
       relays: widget.relays,
       preferences: widget.preferences,
       canSign: _identity != null,
+      onPublished: () => _refreshAfterAction(),
     );
 
     // Children are ordered exactly like MolStrTab.values.
@@ -677,6 +725,7 @@ class _MolStrShellState extends State<MolStrShell> with WidgetsBindingObserver {
           onAddRelay: widget.onAddRelay,
           onRemoveRelay: widget.onRemoveRelay,
           onResetRelays: widget.onResetRelays,
+          onMergeRelays: widget.onMergeRelays,
           onOpenTools: _openTools,
           onOpenDmRelays: _openDmRelays,
           identityService: _identityService,

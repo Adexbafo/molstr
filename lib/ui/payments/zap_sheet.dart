@@ -282,12 +282,12 @@ class _ZapSheetState extends State<ZapSheet> {
               'moment to appear on your relays.';
         });
       }
-    } catch (error) {
+    } catch (_) {
       if (!mounted) return;
 
       setState(() {
-        _walletStatus = 'Payment request failed: '
-            '${error.toString().replaceFirst('Exception: ', '')}';
+        _walletStatus = 'Payment status could not be confirmed. '
+            'Check your wallet history before retrying.';
       });
     } finally {
       if (mounted) {

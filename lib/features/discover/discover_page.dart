@@ -302,11 +302,13 @@ class _DiscoverPageState extends State<DiscoverPage> {
             Text('Popular on Nostr', style: theme.textTheme.titleMedium),
             const SizedBox(height: 10),
             Wrap(
-              spacing: 8,
-              runSpacing: 8,
+              spacing: 4,
+              runSpacing: 0,
               children: [
                 for (final tag in _curatedHashtags)
                   ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     label: ConstrainedBox(
                       constraints: BoxConstraints(maxWidth: maxChipLabelWidth),
                       child: Text(
@@ -358,11 +360,13 @@ class _DiscoverPageState extends State<DiscoverPage> {
               )
             else
               Wrap(
-                spacing: 8,
-                runSpacing: 8,
+                spacing: 4,
+                runSpacing: 0,
                 children: [
                   for (final entry in _trending.take(8))
                     ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       label: ConstrainedBox(
                         constraints:
                             BoxConstraints(maxWidth: maxChipLabelWidth),

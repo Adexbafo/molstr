@@ -30,6 +30,7 @@ class SettingsPage extends StatefulWidget {
     required this.onAddRelay,
     required this.onRemoveRelay,
     required this.onResetRelays,
+    this.onMergeRelays,
     required this.loadImages,
     required this.onLoadImagesChanged,
     required this.onOpenTools,
@@ -51,6 +52,7 @@ class SettingsPage extends StatefulWidget {
   final Future<void> Function(String url) onAddRelay;
   final Future<void> Function(String url) onRemoveRelay;
   final Future<void> Function() onResetRelays;
+  final Future<int> Function(List<String>)? onMergeRelays;
   final bool loadImages;
   final Future<void> Function(bool) onLoadImagesChanged;
   final VoidCallback? onOpenTools;
@@ -371,6 +373,88 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  bool _syncingRelays = false;
+
+  Future<void> _applyRelayAdditions(List<String> relays, String title) async {
+    final merge = widget.onMergeRelays;
+    if (merge == null || !mounted) return;
+    final additions =
+        relays.where((r) => !widget.relays.contains(r)).toSet().toList();
+    if (additions.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No new relays to add.')),
+      );
+      return;
+    }
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: SingleChildScrollView(
+            child: Text(
+          'Add these relays to this device? Existing relays will be kept.\n\n'
+          '${additions.join('\n')}\n\n'
+          'This changes local connections; it does not publish your list.',
+        )),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Add relays')),
+        ],
+      ),
+    );
+    if (approved != true || !mounted) return;
+    final count = await merge(additions);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Added $count relay(s).')),
+      );
+    }
+  }
+
+  Future<void> _syncAccountRelays() async {
+    if (_syncingRelays) return;
+    setState(() => _syncingRelays = true);
+    try {
+      final identity = await widget.identityService.currentIdentity();
+      if (identity == null) throw StateError('Connect an account first.');
+      final service = UserRelayService(
+        relayService: widget.relayService,
+        identityService: widget.identityService,
+        preferences: widget.preferences,
+      );
+      final list = await service.fetchRelayList(
+        pubkey: identity.pubkey,
+        selectedRelays: widget.relays,
+      );
+      final current = await widget.identityService.currentIdentity();
+      if (current?.pubkey != identity.pubkey) {
+        throw StateError('Account changed during relay sync. Try again.');
+      }
+      if (list == null || list.isEmpty) {
+        throw StateError(
+            'No published relay list was found on reachable relays.');
+      }
+      if (!mounted) return;
+      await _applyRelayAdditions(
+          list.relaysForReading(), 'Import account relays');
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(error is StateError
+                  ? error.message
+                  : 'Could not sync account relays.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _syncingRelays = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
@@ -565,8 +649,41 @@ class _SettingsPageState extends State<SettingsPage> {
           child: OutlinedButton.icon(
             onPressed: () => _run(widget.onResetRelays),
             icon: const Icon(Icons.restore),
-            label: const Text('Restore starter relays'),
+            label: const Text('Replace with starter relays'),
           ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: widget.onMergeRelays == null
+                  ? null
+                  : () => _run(
+                        () => _applyRelayAdditions(RelayService.defaultRelays,
+                            'Update starter relays'),
+                      ),
+              icon: const Icon(Icons.add_link),
+              label: const Text('Update starter relays'),
+            ),
+            OutlinedButton.icon(
+              onPressed: widget.onMergeRelays == null || _syncingRelays
+                  ? null
+                  : _syncAccountRelays,
+              icon: const Icon(Icons.sync),
+              label:
+                  Text(_syncingRelays ? 'Syncing…' : 'Import account relays'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Update and import add relays without removing yours. Import combines '
+          'read and write URLs into this app’s shared relay list. '
+          'Replace removes your current list. Publish your NIP-65 list '
+          'separately to share it with other devices.',
+          style: textTheme.bodySmall,
         ),
         const SizedBox(height: 24),
         Text('Global relays', style: textTheme.titleLarge),
@@ -634,7 +751,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ListTile(
                 leading: const Icon(Icons.vpn_key_outlined),
                 title: const Text('Export private key'),
-                subtitle: const Text('Show your nsec once, with screenshot guard'),
+                subtitle:
+                    const Text('Show your nsec once, with screenshot guard'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () {
                   Navigator.of(context).push(
@@ -675,12 +793,12 @@ class _SettingsPageState extends State<SettingsPage> {
           value: SystemNotifier.enabled,
           onChanged: SystemNotifier.isSupported
               ? (value) => _run(() async {
-                  setState(() => SystemNotifier.enabled = value);
-                  await widget.preferences.setBool(
-                    'notifications.systemEnabled',
-                    value,
-                  );
-                })
+                    setState(() => SystemNotifier.enabled = value);
+                    await widget.preferences.setBool(
+                      'notifications.systemEnabled',
+                      value,
+                    );
+                  })
               : null,
           title: 'System notifications',
           subtitle: SystemNotifier.isSupported
@@ -885,7 +1003,9 @@ class _PresetPreviewCard extends StatelessWidget {
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: selected ? tokens.accentPrimary : outerTokens.borderSubtle,
+                  color: selected
+                      ? tokens.accentPrimary
+                      : outerTokens.borderSubtle,
                   width: selected ? 2 : 1,
                 ),
                 color: tokens.surfaceBase,
@@ -940,7 +1060,8 @@ class _PresetPreviewCard extends StatelessWidget {
                                   child: Container(
                                     decoration: BoxDecoration(
                                       color: MolStrBrand.swatchLight,
-                                      borderRadius: const BorderRadius.horizontal(
+                                      borderRadius:
+                                          const BorderRadius.horizontal(
                                         left: Radius.circular(4),
                                       ),
                                     ),
@@ -950,7 +1071,8 @@ class _PresetPreviewCard extends StatelessWidget {
                                   child: Container(
                                     decoration: BoxDecoration(
                                       color: MolStrBrand.bannerBottom,
-                                      borderRadius: const BorderRadius.horizontal(
+                                      borderRadius:
+                                          const BorderRadius.horizontal(
                                         right: Radius.circular(4),
                                       ),
                                     ),

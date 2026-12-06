@@ -43,6 +43,7 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
   bool _loading = false;
   String _status = '';
   int _lastRefreshToken = 0;
+  bool _refreshPending = false;
 
   Map<String, NoteEngagement> _engagement = const {};
   int _engagementGeneration = 0;
@@ -58,16 +59,21 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
   void initState() {
     super.initState();
     _lastRefreshToken = widget.refreshToken;
+    if (widget.refreshToken > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadFeed();
+      });
+    }
   }
 
   @override
   void didUpdateWidget(covariant HomeFeedPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.refreshToken != _lastRefreshToken &&
-        _result != null &&
-        !_loading) {
-      _lastRefreshToken = widget.refreshToken;
-      // Start the reload after this build finishes, not during it.
+    if (widget.refreshToken == _lastRefreshToken) return;
+    _lastRefreshToken = widget.refreshToken;
+    if (_loading) {
+      _refreshPending = true;
+    } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _loadFeed();
       });
@@ -104,6 +110,11 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
       if (!mounted) return;
       setState(() => _loading = false);
       _message('Could not load the feed. Check your relays and try again.');
+    } finally {
+      if (mounted && _refreshPending) {
+        _refreshPending = false;
+        unawaited(_loadFeed());
+      }
     }
   }
 
@@ -167,7 +178,8 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: MolStrWidths.formMax),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, AppSpacing.fabScrollClearance),
+          padding: const EdgeInsets.fromLTRB(
+              24, 24, 24, AppSpacing.fabScrollClearance),
           shrinkWrap: true,
           children: [
             Text(
@@ -206,7 +218,8 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
                               child: Text(
                                 relay,
                                 style: tokens.mono.copyWith(
-                                  color: Theme.of(context).colorScheme.onSurface,
+                                  color:
+                                      Theme.of(context).colorScheme.onSurface,
                                 ),
                               ),
                             ),
@@ -474,8 +487,8 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
                 ),
                 selected: _trustedAuthors != null,
                 labelStyle: const TextStyle(fontSize: 13),
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                visualDensity: VisualDensity.compact,
                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 onSelected: widget.viewerPubkey == null || _loadingTrust
                     ? null
@@ -489,16 +502,15 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
               ),
             ),
             Tooltip(
-              message:
-                  'Keeps only the newest copy when the same author posts '
+              message: 'Keeps only the newest copy when the same author posts '
                   'identical text. Off by default, because someone posting '
                   '"gm" every day is not spam.',
               child: FilterChip(
                 label: const Text('Hide repeated notes'),
                 selected: _hideRepeats,
                 labelStyle: const TextStyle(fontSize: 13),
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                visualDensity: VisualDensity.compact,
                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 onSelected: (selected) {
                   setState(() => _hideRepeats = selected);
