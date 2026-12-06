@@ -64,6 +64,21 @@ class AmberSigner {
     );
   }
 
+  /// Background-only NIP-55 lookup. Null means that no remembered grant or
+  /// usable provider was available; it never opens a signer approval screen.
+  Future<String?> tryDecryptNip44({
+    required String ciphertext,
+    required String senderPubkey,
+    required String currentUser,
+    required String packageName,
+  }) =>
+      _channel.invokeMethod<String>('tryNip44Decrypt', {
+        'ciphertext': ciphertext,
+        'pubkey': senderPubkey,
+        'currentUser': currentUser,
+        'packageName': packageName,
+      });
+
   Future<String> decryptNip44({
     required String ciphertext,
     required String senderPubkey,

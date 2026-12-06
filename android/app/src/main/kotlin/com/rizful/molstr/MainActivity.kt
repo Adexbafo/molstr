@@ -81,6 +81,38 @@ class MainActivity : FlutterActivity() {
                             )
                         }
                     }
+                    "tryNip44Decrypt" -> {
+                        val payload = arguments["ciphertext"] as? String
+                        val packageName = arguments["packageName"] as? String
+                        val currentUser = arguments["currentUser"] as? String
+                        val pubkey = arguments["pubkey"] as? String
+                        if (payload == null || packageName == null || currentUser == null || pubkey == null) {
+                            result.error("invalid_arguments", "Invalid decryption request.", null)
+                        } else {
+                            // NIP-55: try only a previously remembered permission here.
+                            // A missing provider/permission must not open an approval screen.
+                            Thread {
+                                var value: String? = null
+                                var rejected = false
+                                try {
+                                    val uri = Uri.parse("content://$packageName.NIP44_DECRYPT")
+                                    contentResolver.query(uri, arrayOf(payload, pubkey, currentUser), null, null, null)?.use { cursor ->
+                                        rejected = cursor.getColumnIndex("rejected") >= 0
+                                        val index = cursor.getColumnIndex("result")
+                                        if (!rejected && index >= 0 && cursor.moveToFirst()) {
+                                            value = cursor.getString(index)
+                                        }
+                                    }
+                                } catch (_: Exception) {
+                                    // No usable provider: foreground approval remains optional.
+                                }
+                                runOnUiThread {
+                                    if (rejected) result.error("amber_rejected", "The request was rejected in Amber.", null)
+                                    else result.success(value)
+                                }
+                            }.start()
+                        }
+                    }
                     "nip44Encrypt", "nip44Decrypt" -> {
                         val method = if (call.method == "nip44Encrypt") {
                             "nip44_encrypt"

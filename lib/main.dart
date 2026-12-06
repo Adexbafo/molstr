@@ -683,11 +683,12 @@ class _MolStrShellState extends State<MolStrShell> {
           viewerPubkey: _identity?.pubkey,
         ),
         MessagesPage(
-          key: ValueKey(_identity?.pubkey ?? 'signed-out'),
+          key: ValueKey((_identity?.pubkey, _identity?.type)),
           identityService: _identityService,
           relayService: widget.relayService,
           relays: widget.relays,
           pubkey: _identity?.pubkey,
+          identityType: _identity?.type,
           loadImages: widget.loadImages,
         ),
         NotificationsPage(

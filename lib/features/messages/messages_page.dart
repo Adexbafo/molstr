@@ -57,6 +57,7 @@ class MessagesPage extends StatefulWidget {
     required this.relayService,
     required this.relays,
     required this.pubkey,
+    this.identityType,
     required this.loadImages,
   });
 
@@ -64,6 +65,7 @@ class MessagesPage extends StatefulWidget {
   final RelayService relayService;
   final List<String> relays;
   final String? pubkey;
+  final IdentityType? identityType;
   final bool loadImages;
 
   @override
@@ -74,6 +76,9 @@ class _MessagesPageState extends State<MessagesPage> {
   late final MessageService _service;
 
   List<Conversation> _conversations = const [];
+  List<PrivateMessage> _allMessages = const [];
+  String? _notice;
+  bool get _usesAmber => widget.identityType == IdentityType.amber;
   Map<String, ProfileMetadata> _profiles = const {};
   String _status = '';
   String? _error;
@@ -96,7 +101,7 @@ class _MessagesPageState extends State<MessagesPage> {
     );
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
+      if (mounted && !_usesAmber) {
         _load();
       }
     });
@@ -121,7 +126,16 @@ class _MessagesPageState extends State<MessagesPage> {
     _live = LiveSubscription(
       relays: widget.relays,
       filter: giftWrapLiveFilter(me),
-      onEvent: (_, __) => _scheduleReload(),
+      onEvent: (_, __) {
+        if (_usesAmber) {
+          if (mounted) {
+            setState(() =>
+                _notice = 'New message activity. Tap Load messages to check.');
+          }
+        } else {
+          _scheduleReload();
+        }
+      },
     )..start();
   }
 
@@ -157,8 +171,7 @@ class _MessagesPageState extends State<MessagesPage> {
       return;
     }
 
-    if (UnreadInbox.instance.activeDestination ==
-        MolStrTab.messages.index) {
+    if (UnreadInbox.instance.activeDestination == MolStrTab.messages.index) {
       _newestIncomingAt = newest;
       UnreadInbox.instance.clearMessages(me);
       return;
@@ -177,7 +190,8 @@ class _MessagesPageState extends State<MessagesPage> {
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool allowAmberPrompt = false}) async {
+    if (_loading) return;
     final pubkey = widget.pubkey;
     if (pubkey == null) {
       return;
@@ -194,12 +208,15 @@ class _MessagesPageState extends State<MessagesPage> {
       _loading = true;
       _error = null;
       _status = 'Starting…';
+      _notice = null;
     });
 
     try {
       final messages = await _service.loadMessages(
         pubkey: pubkey,
         relays: widget.relays,
+        allowAmberPrompt: allowAmberPrompt,
+        shouldContinue: () => mounted,
         onStatus: (status) {
           if (mounted) {
             setState(() => _status = status);
@@ -248,7 +265,9 @@ class _MessagesPageState extends State<MessagesPage> {
       }
 
       setState(() {
+        _allMessages = messages;
         _conversations = _service.conversationsFor(messages, pubkey);
+        _notice = _service.amberLoadNotice;
         _profiles = profiles;
         _loading = false;
         _loadedOnce = true;
@@ -286,11 +305,17 @@ class _MessagesPageState extends State<MessagesPage> {
           relays: widget.relays,
           loadImages: widget.loadImages,
           initialProfile: _profiles[partnerPubkey],
+          initialMessages: _allMessages
+              .where((message) =>
+                  message.partnerFor(widget.pubkey!) ==
+                  partnerPubkey.toLowerCase())
+              .toList(),
+          messageService: _service,
         ),
       ),
     )
         .then((_) {
-      if (mounted) {
+      if (mounted && !_usesAmber) {
         _load();
       }
     });
@@ -356,7 +381,8 @@ class _MessagesPageState extends State<MessagesPage> {
                     label: const Text('New message'),
                   ),
                   OutlinedButton.icon(
-                    onPressed: _loading ? null : _load,
+                    onPressed:
+                        _loading ? null : () => _load(allowAmberPrompt: true),
                     icon: _loading
                         ? const SizedBox(
                             width: 16,
@@ -368,6 +394,12 @@ class _MessagesPageState extends State<MessagesPage> {
                   ),
                 ],
               ),
+              if (_notice != null) ...[
+                const SizedBox(height: 8),
+                Text(_notice!,
+                    style:
+                        textTheme.bodySmall?.copyWith(color: tokens.textMuted)),
+              ],
               if (_loading && _status.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Text(
@@ -437,6 +469,16 @@ class _MessagesPageState extends State<MessagesPage> {
         icon: Icons.cloud_off_outlined,
         title: 'Could not load messages',
         body: error,
+        textTheme: textTheme,
+        tokens: tokens,
+      );
+    }
+
+    if (_conversations.isEmpty && _notice != null) {
+      return _emptyState(
+        icon: Icons.lock_outline,
+        title: 'Messages not fully loaded',
+        body: _notice!,
         textTheme: textTheme,
         tokens: tokens,
       );

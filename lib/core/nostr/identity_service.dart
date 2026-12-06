@@ -575,6 +575,47 @@ class IdentityService {
     }
   }
 
+  /// Ask Amber only through its remembered-permission provider. No approval
+  /// activity is opened. A null result means foreground approval may be needed.
+  Future<String?> tryAmberDecryptNip44({
+    required String ciphertext,
+    required String senderPubkey,
+    required String expectedPubkey,
+  }) async {
+    final active = await currentIdentity();
+    if (active == null ||
+        active.type != IdentityType.amber ||
+        active.pubkey.toLowerCase() != expectedPubkey.toLowerCase()) {
+      throw StateError('The active account changed.');
+    }
+    return _amberSigner.tryDecryptNip44(
+      ciphertext: ciphertext,
+      senderPubkey: senderPubkey,
+      currentUser: active.pubkey,
+      packageName: await _amberPackage(active),
+    );
+  }
+
+  Future<String?> decryptAmberNip44ForAccount({
+    required String ciphertext,
+    required String senderPubkey,
+    required String expectedPubkey,
+  }) async {
+    final active = await currentIdentity();
+    if (active == null ||
+        active.type != IdentityType.amber ||
+        active.pubkey.toLowerCase() != expectedPubkey.toLowerCase()) {
+      throw StateError('The active account changed.');
+    }
+    final packageName = await _amberPackage(active);
+    return _amberSigner.decryptNip44(
+      ciphertext: ciphertext,
+      senderPubkey: senderPubkey,
+      currentUser: active.pubkey,
+      packageName: packageName,
+    );
+  }
+
   Future<String?> decryptNip44({
     required String ciphertext,
     required String senderPubkey,

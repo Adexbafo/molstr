@@ -40,6 +40,8 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <!-- NIP-55 remembered NIP-44 decrypt permission for Amber. -->
+        <provider android:authorities="com.greenart7c3.nostrsigner.NIP44_DECRYPT" />
         <intent>
             <action android:name="android.intent.action.VIEW"/>
             <category android:name="android.intent.category.BROWSABLE"/>

@@ -22,6 +22,7 @@ class ChatPage extends StatefulWidget {
     required this.loadImages,
     this.initialMessages,
     this.initialProfile,
+    this.messageService,
   });
 
   final String partnerPubkey;
@@ -31,6 +32,7 @@ class ChatPage extends StatefulWidget {
   final bool loadImages;
   final List<PrivateMessage>? initialMessages;
   final ProfileMetadata? initialProfile;
+  final MessageService? messageService;
 
   @override
   State<ChatPage> createState() => _ChatPageState();
@@ -48,6 +50,8 @@ class _ChatPageState extends State<ChatPage> {
   String? _myPubkey;
   bool _loading = true;
   bool _sending = false;
+  bool _loadInFlight = false;
+  bool _usesAmber = false;
   String? _status;
 
   String get _partnerKey => widget.partnerPubkey.toLowerCase();
@@ -55,10 +59,11 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void initState() {
     super.initState();
-    _service = MessageService(
-      identityService: widget.identityService,
-      relayService: widget.relayService,
-    );
+    _service = widget.messageService ??
+        MessageService(
+          identityService: widget.identityService,
+          relayService: widget.relayService,
+        );
     _profile = widget.initialProfile;
     if (widget.initialMessages != null && widget.initialMessages!.isNotEmpty) {
       _messages = widget.initialMessages!;
@@ -83,7 +88,16 @@ class _ChatPageState extends State<ChatPage> {
     _live = LiveSubscription(
       relays: widget.relays,
       filter: giftWrapLiveFilter(me),
-      onEvent: (_, __) => _scheduleReload(),
+      onEvent: (_, __) {
+        if (_usesAmber) {
+          if (mounted) {
+            setState(
+                () => _status = 'New message activity. Tap Refresh to check.');
+          }
+        } else {
+          _scheduleReload();
+        }
+      },
     )..start();
   }
 
@@ -97,10 +111,14 @@ class _ChatPageState extends State<ChatPage> {
   Future<void> _bootstrap() async {
     final me = await widget.identityService.currentIdentity();
     if (!mounted) return;
-    setState(() => _myPubkey = me?.pubkey);
+    setState(() {
+      _myPubkey = me?.pubkey;
+      _usesAmber = me?.type == IdentityType.amber;
+      if (_usesAmber || me == null) _loading = false;
+    });
     if (me != null) {
-      await _load();
-      _startLive();
+      if (!_usesAmber) await _load();
+      if (mounted) _startLive();
     }
   }
 
@@ -109,9 +127,11 @@ class _ChatPageState extends State<ChatPage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool allowAmberPrompt = false}) async {
+    if (_loadInFlight) return;
     final me = _myPubkey;
     if (me == null) return;
+    _loadInFlight = true;
 
     setState(() {
       _loading = true;
@@ -122,6 +142,8 @@ class _ChatPageState extends State<ChatPage> {
       final messages = await _service.loadMessages(
         pubkey: me,
         relays: widget.relays,
+        allowAmberPrompt: allowAmberPrompt,
+        shouldContinue: () => mounted,
         onStatus: (status) {
           if (mounted) setState(() => _status = status);
         },
@@ -155,15 +177,17 @@ class _ChatPageState extends State<ChatPage> {
         _messages = filtered;
         _profile = profile;
         _loading = false;
-        _status = null;
+        _status = _service.amberLoadNotice;
       });
       _scrollToBottom();
-    } catch (error) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _status = 'Could not load messages: $error';
+        _status = 'Could not load messages. Check the signer and connection.';
       });
+    } finally {
+      _loadInFlight = false;
     }
   }
 
@@ -217,7 +241,12 @@ class _ChatPageState extends State<ChatPage> {
         );
       }
 
-      await _load();
+      if (!_usesAmber) {
+        await _load();
+      } else if (mounted) {
+        setState(() =>
+            _status = 'Message sent. Tap Refresh to check your messages.');
+      }
     } catch (error) {
       _message(
         'Could not send: '
@@ -261,13 +290,18 @@ class _ChatPageState extends State<ChatPage> {
         actions: [
           IconButton(
             tooltip: 'Refresh',
-            onPressed: _loading ? null : _load,
+            onPressed: _loading ? null : () => _load(allowAmberPrompt: true),
             icon: const Icon(Icons.refresh),
           ),
         ],
       ),
       body: Column(
         children: [
+          if (_status != null && !_loading)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Text(_status!, style: theme.textTheme.bodySmall),
+            ),
           Expanded(
             child: ResponsiveCenter(
               maxWidth: MolStrWidths.feedMax,
@@ -337,6 +371,12 @@ class _ChatPageState extends State<ChatPage> {
         ),
       );
     }
+    if (_messages.isEmpty && _status != null) {
+      return const SizedBox.shrink();
+    }
+    if (_messages.isEmpty && _usesAmber) {
+      return const Center(child: Text('Tap Refresh to load messages.'));
+    }
     if (_messages.isEmpty) {
       return const Center(
         child: Padding(
@@ -359,9 +399,8 @@ class _ChatPageState extends State<ChatPage> {
       itemBuilder: (context, index) {
         final message = _messages[index];
         final isMine = message.senderPubkey == me.toLowerCase();
-        final bubbleColor = isMine
-            ? theme.colorScheme.primaryContainer
-            : tokens.surfaceCard;
+        final bubbleColor =
+            isMine ? theme.colorScheme.primaryContainer : tokens.surfaceCard;
 
         return Align(
           alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
