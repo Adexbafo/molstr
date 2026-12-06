@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/nostr/interactions.dart';
@@ -118,8 +119,19 @@ class _NoteActionBarState extends State<NoteActionBar> {
         relays: interactions.relays,
         private: isBookmark,
       );
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      setState(() => _listBusy = false);
+      _message(error.code == 'amber_rejected'
+          ? 'The request was rejected in Amber.'
+          : 'Could not complete the signer or device request. Check your list before retrying.');
+      return;
     } catch (_) {
-      result = ListUpdateResult.rejected;
+      if (!mounted) return;
+      setState(() => _listBusy = false);
+      _message(
+          'Could not complete the change. Check your list before retrying.');
+      return;
     }
     if (!mounted) return;
 

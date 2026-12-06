@@ -56,7 +56,7 @@ class NwcConnection {
           relayUri.scheme.toLowerCase() != 'wss' ||
           relayUri.host.isEmpty ||
           relayUri.userInfo.isNotEmpty) {
-        throw FormatException('Invalid relay in connection string: $relay');
+        throw const FormatException('Invalid relay in connection string.');
       }
       relays.add(relay.trim());
     }
@@ -173,6 +173,122 @@ Future<NwcResponse?> parseNwcResponse({
   }
 }
 
+/// Read-only probe statuses contain no relay URLs, keys, or exception text.
+/// The optional info is untrusted signed service metadata, not a response to
+/// an encrypted wallet request.
+enum NwcInfoProbeStatus {
+  found,
+  connectionFailed,
+  subscriptionClosed,
+  timedOut,
+  noInfoEvent,
+  invalidInfoEvent,
+}
+
+class NwcInfoProbeResult {
+  const NwcInfoProbeResult(this.status, {this.info});
+  final NwcInfoProbeStatus status;
+  final String? info;
+}
+
+/// Query the signed service-info event. This is not an encrypted get_info
+/// response and must not be presented as proof that the wallet works.
+Future<NwcInfoProbeResult> probeWalletInfo({
+  required NwcConnection connection,
+  Duration timeout = const Duration(seconds: 10),
+}) async {
+  Future<NwcInfoProbeResult> query(String relay) async {
+    WebSocketChannel? channel;
+    StreamSubscription<dynamic>? subscription;
+    var connected = false;
+    var invalid = false;
+    final done = Completer<NwcInfoProbeResult>();
+    final subId = 'molstr-info-${DateTime.now().microsecondsSinceEpoch}';
+    void finish(NwcInfoProbeResult result) {
+      if (!done.isCompleted) done.complete(result);
+    }
+
+    try {
+      channel = TorProxyService.connectInstalledWebSocket(Uri.parse(relay));
+      await channel.ready.timeout(timeout);
+      connected = true;
+      subscription = channel.stream.listen((raw) {
+        if (raw is! String || !IngressLimits.acceptMessage(raw)) return;
+        final frame = safeJsonDecode(raw);
+        if (frame is! List || frame.length < 2 || frame[1] != subId) return;
+        if (frame[0] == 'EVENT' &&
+            frame.length >= 3 &&
+            frame[2] is Map<String, dynamic>) {
+          final rawEvent = frame[2] as Map<String, dynamic>;
+          if (!IngressLimits.acceptEvent(rawEvent)) {
+            invalid = true;
+            return;
+          }
+          final event = NostrEvent.fromJsonVerified(rawEvent);
+          if (event == null ||
+              event.kind != kNwcInfoKind ||
+              event.pubkey != connection.walletPubkey.toLowerCase()) {
+            invalid = true;
+            return;
+          }
+          finish(NwcInfoProbeResult(NwcInfoProbeStatus.found,
+              info: event.content));
+        } else if (frame[0] == 'EOSE') {
+          finish(NwcInfoProbeResult(invalid
+              ? NwcInfoProbeStatus.invalidInfoEvent
+              : NwcInfoProbeStatus.noInfoEvent));
+        } else if (frame[0] == 'CLOSED') {
+          finish(
+              const NwcInfoProbeResult(NwcInfoProbeStatus.subscriptionClosed));
+        }
+      },
+          onError: (Object _) => finish(
+              const NwcInfoProbeResult(NwcInfoProbeStatus.connectionFailed)),
+          onDone: () => finish(
+              const NwcInfoProbeResult(NwcInfoProbeStatus.connectionFailed)));
+      channel.sink.add(jsonEncode([
+        'REQ',
+        subId,
+        {
+          'kinds': [kNwcInfoKind],
+          'authors': [connection.walletPubkey],
+          'limit': 1,
+        }
+      ]));
+      return await done.future.timeout(timeout,
+          onTimeout: () =>
+              const NwcInfoProbeResult(NwcInfoProbeStatus.timedOut));
+    } catch (_) {
+      return NwcInfoProbeResult(connected
+          ? NwcInfoProbeStatus.timedOut
+          : NwcInfoProbeStatus.connectionFailed);
+    } finally {
+      await subscription?.cancel();
+      if (channel != null) {
+        try {
+          channel.sink.add(jsonEncode(['CLOSE', subId]));
+        } catch (_) {}
+        unawaited(channel.sink.close().catchError((_) {}));
+      }
+    }
+  }
+
+  final results = await Future.wait(connection.relays.toSet().map(query));
+  for (final status in [
+    NwcInfoProbeStatus.found,
+    NwcInfoProbeStatus.invalidInfoEvent,
+    NwcInfoProbeStatus.noInfoEvent,
+    NwcInfoProbeStatus.subscriptionClosed,
+    NwcInfoProbeStatus.timedOut,
+    NwcInfoProbeStatus.connectionFailed
+  ]) {
+    for (final result in results) {
+      if (result.status == status) return result;
+    }
+  }
+  return const NwcInfoProbeResult(NwcInfoProbeStatus.connectionFailed);
+}
+
 Future<String?> fetchWalletInfo({
   required NwcConnection connection,
   required RelayService relayService,
@@ -185,9 +301,29 @@ Future<String?> fetchWalletInfo({
     },
     connection.relays,
   );
-  if (!query.reachedRelay || query.events.isEmpty) return null;
-  query.events.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-  return query.events.first.content;
+  final events = query.events
+      .where((event) =>
+          event.kind == kNwcInfoKind && event.pubkey == connection.walletPubkey)
+      .toList()
+    ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  if (!query.reachedRelay || events.isEmpty) return null;
+  return events.first.content;
+}
+
+enum NwcRequestProblem { connection, subscriptionClosed, subscriptionTimeout }
+
+class NwcRequestUnavailable implements Exception {
+  const NwcRequestUnavailable(this.problem);
+  final NwcRequestProblem problem;
+  @override
+  String toString() => switch (problem) {
+        NwcRequestProblem.connection =>
+          'Could not establish or keep a wallet relay connection.',
+        NwcRequestProblem.subscriptionClosed =>
+          'The wallet relay closed the response subscription.',
+        NwcRequestProblem.subscriptionTimeout =>
+          'The wallet relay did not acknowledge the response subscription.',
+      };
 }
 
 Future<NwcResponse?> sendNwcRequest({
@@ -211,13 +347,14 @@ Future<NwcResponse?> sendNwcRequest({
   final channels = <WebSocketChannel>[];
   final subscriptions = <StreamSubscription<dynamic>>[];
   var publishAttempted = false;
+  var subscriptionClosed = false;
+  var subscriptionTimedOut = false;
   final subId = 'molstr-nwc-${DateTime.now().microsecondsSinceEpoch}';
   final filter = <String, dynamic>{
     'kinds': [kNwcResponseKind],
     'authors': [connection.walletPubkey],
     '#p': [connection.clientPubkey],
     '#e': [request.id],
-    'since': request.createdAt - 5,
   };
 
   Future<void> connectAndSend(String relay) async {
@@ -243,6 +380,7 @@ Future<NwcResponse?> sendNwcRequest({
             return;
           }
           if (message[0] == 'CLOSED') {
+            subscriptionClosed = true;
             finishSubscription(false);
             return;
           }
@@ -276,8 +414,11 @@ Future<NwcResponse?> sendNwcRequest({
       channel.sink.add(jsonEncode(['REQ', subId, filter]));
       // Wait for EOSE so the relay has acknowledged the subscription before
       // any ephemeral wallet response can arrive.
-      final ready = await subscribed.future
-          .timeout(const Duration(seconds: 8), onTimeout: () => false);
+      final ready = await subscribed.future.timeout(const Duration(seconds: 8),
+          onTimeout: () {
+        subscriptionTimedOut = true;
+        return false;
+      });
       if (!ready) return;
       // Mark before sending: if publication is uncertain, a payment must not
       // be described as failed or automatically retried.
@@ -291,8 +432,11 @@ Future<NwcResponse?> sendNwcRequest({
   try {
     await Future.wait(connection.relays.toSet().map(connectAndSend));
     if (!publishAttempted) {
-      throw Exception(
-          'Could not connect to a wallet relay; no request was sent.');
+      throw NwcRequestUnavailable(subscriptionClosed
+          ? NwcRequestProblem.subscriptionClosed
+          : subscriptionTimedOut
+              ? NwcRequestProblem.subscriptionTimeout
+              : NwcRequestProblem.connection);
     }
     return await response.future
         .then<NwcResponse?>((value) => value)

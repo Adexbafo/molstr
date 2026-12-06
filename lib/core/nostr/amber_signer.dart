@@ -52,7 +52,7 @@ class AmberSigner {
     required String packageName,
   }) async {
     return _result(
-      await _channel.invokeMethod<String>(
+      await _channel.invokeMapMethod<String, Object?>(
         'nip44Encrypt',
         {
           'plaintext': plaintext,
@@ -71,7 +71,7 @@ class AmberSigner {
     required String packageName,
   }) async {
     return _result(
-      await _channel.invokeMethod<String>(
+      await _channel.invokeMapMethod<String, Object?>(
         'nip44Decrypt',
         {
           'ciphertext': ciphertext,
@@ -83,8 +83,9 @@ class AmberSigner {
     );
   }
 
-  String _result(String? result) {
-    if (result == null) {
+  String _result(Map<String, Object?>? response) {
+    final result = response?['result'];
+    if (result is! String) {
       throw StateError('Amber returned an empty response.');
     }
     return result;

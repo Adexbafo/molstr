@@ -27,6 +27,9 @@ void main() {
         final frame = jsonDecode(raw as String) as List;
         if (frame[0] == 'REQ') {
           order.add('REQ');
+          // Exact request-id filtering is enough; a 'since' tied to the
+          // phone clock can exclude a valid response from a slower wallet clock.
+          expect((frame[2] as Map).containsKey('since'), isFalse);
           subscriptionId = frame[1] as String;
           socket.add(jsonEncode(['EOSE', subscriptionId]));
         } else if (frame[0] == 'EVENT') {
@@ -146,7 +149,8 @@ void main() {
             method: 'pay_invoice',
             params: const {'invoice': 'test-only'},
             overallTimeout: const Duration(seconds: 1)),
-        throwsA(isA<Exception>()));
+        throwsA(isA<NwcRequestUnavailable>().having((e) => e.problem, 'problem',
+            NwcRequestProblem.subscriptionClosed)));
     expect(published, 0);
   });
 }

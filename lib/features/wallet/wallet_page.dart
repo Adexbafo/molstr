@@ -14,11 +14,17 @@ class WalletPage extends StatefulWidget {
     required this.identityService,
     required this.relayService,
     required this.relays,
+    this.infoProbe,
+    this.getInfo,
   });
 
   final IdentityService identityService;
   final RelayService relayService;
   final List<String> relays;
+  @visibleForTesting
+  final Future<NwcInfoProbeResult> Function(NwcConnection)? infoProbe;
+  @visibleForTesting
+  final Future<NwcResponse?> Function(NwcConnection, NwcEncryption)? getInfo;
 
   @override
   State<WalletPage> createState() => _WalletPageState();
@@ -106,20 +112,57 @@ class _WalletPageState extends State<WalletPage> {
 
     try {
       final connection = NwcConnection.parse(uri);
-      final info = await fetchWalletInfo(
-        connection: connection,
-        relayService: widget.relayService,
-      );
+      final probe = await (widget.infoProbe?.call(connection) ??
+          probeWalletInfo(connection: connection));
       if (!mounted) return;
-
-      if (info == null) {
+      if (probe.info == null) {
+        final reason = switch (probe.status) {
+          NwcInfoProbeStatus.connectionFailed =>
+            'Could not establish a connection to the wallet relay.',
+          NwcInfoProbeStatus.subscriptionClosed =>
+            'The wallet relay closed the information request.',
+          NwcInfoProbeStatus.timedOut =>
+            'The wallet relay did not finish the information request in time.',
+          NwcInfoProbeStatus.noInfoEvent =>
+            'The wallet relay responded but provided no service-information event.',
+          NwcInfoProbeStatus.invalidInfoEvent =>
+            'The relay returned an invalid or unexpected service-information event.',
+          NwcInfoProbeStatus.found =>
+            'The service information was unavailable.',
+        };
+        final save = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+                  title: const Text('Wallet not verified'),
+                  content: Text(
+                      '$reason\n\nYou can save this configuration unverified and try a read-only wallet check. Saving does not confirm a working connection or send a payment.'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Cancel')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('Save unverified')),
+                  ],
+                ));
+        if (!mounted) return;
+        if (save != true) {
+          setState(() {
+            _busy = false;
+            _error = 'Wallet configuration was not saved.';
+          });
+          return;
+        }
+      }
+      final current = await widget.identityService.currentIdentity();
+      if (!mounted) return;
+      if (current?.pubkey != me.pubkey) {
         setState(() {
           _busy = false;
-          _error = 'The wallet service did not answer. Nothing was saved.';
+          _error = 'Account changed; wallet configuration was not saved.';
         });
         return;
       }
-
       await _store.save(me.pubkey, uri);
       await _store.saveEncryption(me.pubkey, NwcEncryption.nip44V2);
       if (!mounted) return;
@@ -128,7 +171,7 @@ class _WalletPageState extends State<WalletPage> {
       setState(() {
         _connection = connection;
         _encryption = NwcEncryption.nip44V2;
-        _info = info;
+        _info = probe.info;
         _busy = false;
       });
       _message('Wallet configuration saved. Checking status…');
@@ -139,12 +182,11 @@ class _WalletPageState extends State<WalletPage> {
         _busy = false;
         _error = e.message;
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error =
-            'Connection failed: ${e.toString().replaceFirst('Exception: ', '')}';
+        _error = 'Could not save or check the wallet configuration.';
       });
     }
   }
@@ -171,16 +213,22 @@ class _WalletPageState extends State<WalletPage> {
         NwcEncryption.nip44V2,
     ];
 
+    NwcRequestUnavailable? transportProblem;
+    var requestSent = false;
     for (final mode in modes) {
       NwcResponse? response;
       try {
-        response = await walletGetInfo(
-          connection: connection,
-          relayService: widget.relayService,
-          encryption: mode,
-        );
+        response = await (widget.getInfo?.call(connection, mode) ??
+            walletGetInfo(
+              connection: connection,
+              relayService: widget.relayService,
+              encryption: mode,
+            ));
+        requestSent = true;
+      } on NwcRequestUnavailable catch (error) {
+        transportProblem = error;
       } catch (_) {
-        response = null;
+        // Do not show raw exceptions: they may contain credentials.
       }
       if (!mounted) return;
       if (response == null) continue;
@@ -247,8 +295,10 @@ class _WalletPageState extends State<WalletPage> {
       _canPay = false;
       _statusAt = null;
       _balanceText = null;
-      _error =
-          'Could not confirm wallet status. Check the wallet relay and try again.';
+      _error = requestSent
+          ? 'No valid wallet response was received. Wallet status is unconfirmed.'
+          : transportProblem?.toString() ??
+              'Could not confirm wallet status. Check the wallet relay and try again.';
     });
   }
 
