@@ -6,6 +6,7 @@ import '../../core/nostr/interactions.dart';
 import '../../core/nostr/nip19.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/note_engagement.dart';
+import '../../core/nostr/reply_spam.dart';
 import '../../core/payments/zap_receipt.dart';
 import '../theme/app_design_tokens.dart';
 import '../widgets/molstr_avatar.dart';
@@ -37,6 +38,7 @@ class _ThreadPageState extends State<ThreadPage> {
   NoteInteractions? _interactions;
   bool _loading = true;
   bool _sending = false;
+  bool _hideLikelySpam = true;
 
   @override
   void initState() {
@@ -176,6 +178,46 @@ class _ThreadPageState extends State<ThreadPage> {
     );
   }
 
+  Widget _buildReplies(List<NostrEvent> replies) {
+    final flagged =
+        replies.where((event) => isLikelyReplySpam(event.content)).toList();
+    final shown = _hideLikelySpam
+        ? replies.where((event) => !isLikelyReplySpam(event.content)).toList()
+        : replies;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilterChip(
+                label: const Text('Hide likely spam'),
+                selected: _hideLikelySpam,
+                onSelected: (value) => setState(() => _hideLikelySpam = value),
+              ),
+              Text(
+                _hideLikelySpam
+                    ? '${flagged.length} hidden · tap to show all'
+                    : 'Showing all · ${flagged.length} flagged',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+            child: _buildNoteList(
+          shown,
+          replies.isEmpty
+              ? 'No replies observed on your relays yet.'
+              : 'All observed replies were flagged as likely spam. Turn off the filter to review them.',
+        )),
+      ],
+    );
+  }
+
   /// Resolved display names for the verified zap senders in [data]
   /// (day-3 beta #7). Falls back to a short npub when no kind-0 profile is
   /// available.
@@ -288,7 +330,10 @@ class _ThreadPageState extends State<ThreadPage> {
   @override
   Widget build(BuildContext context) {
     final data = _interactions;
-    final replies = data?.replies ?? const <NostrEvent>[];
+    final replies = [...?data?.replies]..sort((a, b) {
+        final newest = b.createdAt.compareTo(a.createdAt);
+        return newest != 0 ? newest : a.id.compareTo(b.id);
+      });
     final likes = data?.likes ?? const <NostrEvent>[];
     final reposts = data?.reposts ?? const <NostrEvent>[];
     final quotes = data?.quotes ?? const <NostrEvent>[];
@@ -379,10 +424,7 @@ class _ThreadPageState extends State<ThreadPage> {
                       ],
                       body: TabBarView(
                         children: [
-                          _buildNoteList(
-                            replies,
-                            'No replies observed on your relays yet.',
-                          ),
+                          _buildReplies(replies),
                           _buildUserList(
                             likes,
                             'No likes observed on your relays yet.',

@@ -218,7 +218,10 @@ NoteInteractions buildNoteInteractions({
   }
 
   final replies = repliesById.values.toList()
-    ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    ..sort((a, b) {
+      final newest = b.createdAt.compareTo(a.createdAt);
+      return newest != 0 ? newest : a.id.compareTo(b.id);
+    });
   final quotes = quotesById.values.toList()
     ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
   final likes = likesByAuthor.values.toList()

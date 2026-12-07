@@ -41,3 +41,11 @@ resolved exactly in the committed `pubspec.lock`. See
 `docs/DEPENDENCIES.md` for the audited set, upgrade posture, and the
 dependency tree snapshot (`docs/dependency_tree.txt`). Re-run the audit
 with `flutter pub outdated` and `flutter pub deps --style=compact`.
+
+## License
+
+MolStr is released under the [MIT License](LICENSE.md), copyright 2026
+Adexbafo. The full license is also available offline in Settings → Help &
+About → Licence. Third-party packages and bundled fonts may have their own
+licenses. See the in-app **Third-party licences** screen for package notices
+and the bundled font directories for their available notices.

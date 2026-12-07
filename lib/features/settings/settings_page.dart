@@ -6,6 +6,8 @@ import '../../core/nostr/relay_service.dart';
 import '../../core/nostr/user_relays.dart';
 import '../../core/network/tor_proxy_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
+import '../../ui/widgets/molstr_avatar.dart';
 import '../../ui/theme/app_design_tokens.dart';
 import '../../ui/theme/app_theme.dart';
 import '../../core/notifications/system_notifier.dart';
@@ -533,30 +535,53 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ],
         const SizedBox(height: 20),
+        Text('Appearance preview', style: textTheme.titleMedium),
+        const SizedBox(height: 8),
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Preview', style: textTheme.titleLarge),
+                Row(children: [
+                  const MolStrAvatar(
+                      name: 'MolStr', picture: null, loadImages: false),
+                  const SizedBox(width: 10),
+                  Expanded(
+                      child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('MolStr community', style: textTheme.titleSmall),
+                      Text('Sample note · not published',
+                          style: textTheme.bodySmall
+                              ?.copyWith(color: tokens.textMuted)),
+                    ],
+                  )),
+                ]),
+                const SizedBox(height: 14),
+                Text('A little color, a good conversation, and a zap ⚡',
+                    style: textTheme.bodyLarge),
+                const SizedBox(height: 8),
+                Text('#nostr  #molstr',
+                    style: textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.primary)),
                 const SizedBox(height: 8),
                 Text(
-                  'MolStr shares notes, zaps, and games without tracking.',
-                  style: textTheme.bodyLarge,
+                  '${widget.preset.label} · ${widget.font.label} · ${widget.fontScale.label}',
+                  style: textTheme.bodySmall?.copyWith(color: tokens.textMuted),
                 ),
-                const SizedBox(height: 10),
-                Text(
-                  'npub1example…9x4k',
-                  style: tokens.mono.copyWith(color: tokens.textMuted),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '2 min ago · 42 sats · via relay.host',
-                  style: tabularStyle(
-                    textTheme.bodySmall?.copyWith(color: tokens.textMuted),
-                  ),
-                ),
+                const SizedBox(height: 14),
+                Wrap(spacing: 22, runSpacing: 8, children: [
+                  Icon(Icons.chat_bubble_outline,
+                      size: 20, color: tokens.textMuted),
+                  Icon(Icons.repeat, size: 20, color: tokens.textMuted),
+                  Icon(Icons.favorite_border,
+                      size: 20, color: tokens.textMuted),
+                  Icon(Icons.bolt,
+                      size: 20, color: Theme.of(context).colorScheme.primary),
+                  Icon(Icons.bookmark_border,
+                      size: 20, color: tokens.textMuted),
+                ]),
               ],
             ),
           ),
@@ -864,21 +889,43 @@ class _SettingsPageState extends State<SettingsPage> {
                 onTap: () => showDialog<void>(
                   context: context,
                   builder: (context) => AlertDialog(
-                    title: const Text('MolStr licence'),
-                    content: const Text(
-                      'MolStr is released under the MIT License: permission '
-                      'is granted, free of charge, to any person obtaining a '
-                      'copy of this software to deal in it without '
-                      'restriction, subject to the licence terms in the '
-                      'repository LICENSE.md file.',
+                    title: const Text('MolStr MIT licence'),
+                    content: SizedBox(
+                      width: 560,
+                      child: FutureBuilder<String>(
+                        future: rootBundle.loadString('LICENSE.md'),
+                        builder: (context, snapshot) {
+                          if (snapshot.hasError) {
+                            return const Text(
+                                'Licence text could not be loaded. See LICENSE.md in the MolStr repository.');
+                          }
+                          if (!snapshot.hasData) {
+                            return const Center(
+                                child: CircularProgressIndicator());
+                          }
+                          return SingleChildScrollView(
+                              child: SelectableText(snapshot.data!));
+                        },
+                      ),
                     ),
                     actions: [
                       TextButton(
                         onPressed: () => Navigator.of(context).pop(),
                         child: const Text('Close'),
-                      ),
+                      )
                     ],
                   ),
+                ),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.article_outlined),
+                title: const Text('Third-party licences'),
+                subtitle: const Text('Open-source package licences'),
+                onTap: () => showLicensePage(
+                  context: context,
+                  applicationName: 'MolStr',
+                  applicationVersion: _molstrVersion,
                 ),
               ),
               const Divider(height: 1),

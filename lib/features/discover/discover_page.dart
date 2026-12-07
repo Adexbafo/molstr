@@ -427,16 +427,20 @@ class _DiscoverPageState extends State<DiscoverPage> {
               ),
               const SizedBox(height: 10),
               Wrap(
-                spacing: 8,
-                runSpacing: 8,
+                spacing: 4,
+                runSpacing: 0,
                 children: [
                   FilterChip(
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     label: const Text('Hide no-profile accounts'),
                     selected: _hideNoProfile,
                     onSelected: (value) =>
                         setState(() => _hideNoProfile = value),
                   ),
                   FilterChip(
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     label: const Text('Hide repeated posts'),
                     selected: _hideRepeated,
                     onSelected: (value) =>
@@ -447,6 +451,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
                         ? 'Trust list unavailable — enable Web of Trust on Home once, then return here.'
                         : 'Never hides accounts inside your Web of Trust',
                     child: FilterChip(
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       label: Text(_loadingTrust
                           ? 'Loading trust…'
                           : 'Trusted authors only'),

@@ -27,8 +27,7 @@ import 'package:molstr/ui/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _MemorySecureStorage extends FlutterSecureStorage {
-  _MemorySecureStorage([Map<String, String>? initial])
-      : _data = {...?initial};
+  _MemorySecureStorage([Map<String, String>? initial]) : _data = {...?initial};
 
   final Map<String, String> _data;
 
@@ -147,7 +146,8 @@ void main() {
   const sampleMonero =
       '47MejNNfkM939AbAsaNMWX3Scf87G5LzLPoFfaDsV8oiLhyj3CrMxGDebVKN6JLz38aJJjucDr9fBUZAMtVknmGPGUZM6LX';
 
-  testWidgets('Follow system light mode resolves to light Paper theme with dark foreground',
+  testWidgets(
+      'Follow system light mode resolves to light Paper theme with dark foreground',
       (tester) async {
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
@@ -158,14 +158,16 @@ void main() {
     expect(theme.scaffoldBackgroundColor, const Color(0xFFFAF7F2));
   });
 
-  testWidgets('All presets and fonts build valid Themes with tabular mono tokens',
+  testWidgets(
+      'All presets and fonts build valid Themes with tabular mono tokens',
       (tester) async {
     for (final preset in MolStrPreset.values) {
       for (final font in MolStrFont.values) {
         final theme = MolStrTheme.forPreset(preset, font);
         final tokens = theme.extension<AppDesignTokens>();
         expect(tokens, isNotNull);
-        expect(tokens!.mono.fontFeatures, contains(const FontFeature.tabularFigures()));
+        expect(tokens!.mono.fontFeatures,
+            contains(const FontFeature.tabularFigures()));
       }
     }
   });
@@ -275,7 +277,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('WalletPage Lightning and Monero tabs render cleanly without overflow',
+  testWidgets(
+      'WalletPage Lightning and Monero tabs render cleanly without overflow',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -347,6 +350,13 @@ void main() {
 
     expect(find.text('Text size'), findsOneWidget);
     expect(find.text('Extra large'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Appearance preview'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Sample note · not published'), findsOneWidget);
+    expect(find.text('Paper · Atkinson Hyperlegible · Large'), findsOneWidget);
 
     await tester.scrollUntilVisible(
       find.text('Load remote images'),
@@ -362,6 +372,18 @@ void main() {
       ),
       findsOneWidget,
     );
+    expect(tester.takeException(), isNull);
+    await tester.scrollUntilVisible(find.text('Licence'), 250,
+        scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(find.text('Licence'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Licence'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('MolStr MIT licence'), findsOneWidget);
+    final licenceText =
+        tester.widget<SelectableText>(find.byType(SelectableText));
+    expect(licenceText.data, contains('THE SOFTWARE IS PROVIDED "AS IS"'));
     expect(tester.takeException(), isNull);
   });
 
@@ -406,6 +428,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('#$longHexTag'), findsOneWidget);
+    final filter = tester.widget<FilterChip>(
+        find.widgetWithText(FilterChip, 'Hide no-profile accounts'));
+    expect(filter.visualDensity, VisualDensity.compact);
+    expect(filter.materialTapTargetSize, MaterialTapTargetSize.shrinkWrap);
     expect(tester.takeException(), isNull);
   });
 
