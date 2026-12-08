@@ -354,12 +354,14 @@ class _MolStrShellState extends State<MolStrShell> {
   DateTime? _lastActionRefresh;
   Timer? _actionRefreshTimer;
   bool _pendingProfileRefresh = false;
+  bool _pendingFeedRefresh = false;
 
   // User-driven only. Coalesce bursts into one trailing refresh; manual
   // refresh remains available immediately.
-  void _refreshAfterAction({bool refreshProfile = true}) {
+  void _refreshAfterAction({bool refreshProfile = true, bool refreshFeed = true}) {
     if (!mounted) return;
     _pendingProfileRefresh |= refreshProfile;
+    _pendingFeedRefresh |= refreshFeed;
     final now = DateTime.now();
     final last = _lastActionRefresh;
     final wait = last == null
@@ -380,10 +382,12 @@ class _MolStrShellState extends State<MolStrShell> {
   void _runActionRefresh() {
     if (!mounted) return;
     final refreshProfile = _pendingProfileRefresh;
+    final refreshFeed = _pendingFeedRefresh;
     _pendingProfileRefresh = false;
+    _pendingFeedRefresh = false;
     _lastActionRefresh = DateTime.now();
     setState(() {
-      _feedRefreshToken++;
+      if (refreshFeed) _feedRefreshToken++;
       if (refreshProfile) _profileRefreshToken++;
     });
   }
@@ -659,7 +663,9 @@ class _MolStrShellState extends State<MolStrShell> {
       relays: widget.relays,
       preferences: widget.preferences,
       canSign: _identity != null,
-      onPublished: () => _refreshAfterAction(),
+      // Interactions update their own controls; don't replace the feed while
+      // the user is reading a thread or returning from a signer.
+      onPublished: () => _refreshAfterAction(refreshFeed: false),
     );
 
     // Children are ordered exactly like MolStrTab.values.

@@ -460,16 +460,17 @@ class RelayService {
     // carries their pubkey). Resolve their kind-0 profiles so the feed shows
     // names instead of raw npubs.
     final senderNames = <String, String>{};
+    final senderProfiles = <String, ProfileMetadata>{};
     final senders = {
       for (final item in verified)
         if (item.event.kind == 9735)
           validateZapReceipt(item.event)?.senderPubkey,
     }.whereType<String>().toList();
     if (senders.isNotEmpty) {
-      final senderProfiles = await _fetchProfiles(
+      senderProfiles.addAll(await _fetchProfiles(
         responding,
         senders.take(60).toList(),
-      );
+      ));
       senderProfiles.forEach((pubkey, profile) {
         senderNames[pubkey] = profile.bestName;
       });
@@ -479,6 +480,7 @@ class RelayService {
       noteIds: ids,
       verifiedEvents: verified.map((item) => item.event),
       senderNames: senderNames,
+      senderProfiles: senderProfiles,
     );
 
     debugLog(
@@ -527,7 +529,14 @@ class RelayService {
 
     final verified = await compute(_verifyRawEvents, raw);
     final eventRelays = <String, Set<String>>{};
+    // A receipt is authored by a zap service, not necessarily the sender.
+    // Resolve the sender from the validated embedded request first.
     final pubkeys = <String>{};
+    for (final item in verified) {
+      if (item.event.kind != 9735) continue;
+      final zap = validateZapReceipt(item.event);
+      if (zap != null) pubkeys.add(zap.senderPubkey);
+    }
 
     for (final item in verified) {
       eventRelays.putIfAbsent(item.event.id, () => <String>{}).add(item.relay);

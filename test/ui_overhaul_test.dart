@@ -4,6 +4,7 @@ import 'package:bip340/bip340.dart' as bip340;
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:molstr/core/navigation/molstr_tab.dart';
 import 'package:molstr/core/network/tor_proxy_service.dart';
 import 'package:molstr/core/nostr/identity_service.dart';
@@ -16,8 +17,10 @@ import 'package:molstr/features/composer/note_composer_page.dart';
 import 'package:molstr/features/discover/discover_page.dart';
 import 'package:molstr/features/home/home_feed_page.dart';
 import 'package:molstr/features/messages/messages_page.dart';
+import 'package:molstr/features/messages/chat_page.dart';
 import 'package:molstr/features/notifications/notifications_page.dart';
 import 'package:molstr/features/profile/profile_page.dart';
+import 'package:molstr/features/profile/user_profile_page.dart';
 import 'package:molstr/features/settings/settings_page.dart';
 import 'package:molstr/features/wallet/monero_wallet_section.dart';
 import 'package:molstr/features/wallet/wallet_page.dart';
@@ -60,6 +63,13 @@ class _MemorySecureStorage extends FlutterSecureStorage {
       _data[key] = value;
     }
   }
+}
+
+class _FixedIdentity extends IdentityService {
+  _FixedIdentity(this.identity);
+  final Identity identity;
+  @override
+  Future<Identity?> currentIdentity() async => identity;
 }
 
 class _FakeRelayService extends RelayService {
@@ -305,10 +315,16 @@ void main() {
   testWidgets(
       'SettingsPage expands multi-line descriptions without clipping and renders font scale options',
       (tester) async {
+    PackageInfo.setMockInitialValues(
+        appName: 'MolStr',
+        packageName: 'com.example.molstr',
+        version: '0.1.0',
+        buildNumber: '1',
+        buildSignature: '');
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final relayService = _FakeRelayService(preferences: prefs);
-    final idService = IdentityService(storage: _MemorySecureStorage());
+    final idService = _FixedIdentity(identity);
     final torService = TorProxyService(preferences: prefs);
 
     await _pumpAt(
@@ -375,6 +391,11 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.scrollUntilVisible(find.text('Licence'), 250,
         scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(find.text('Version'));
+    await tester.pumpAndSettle();
+    expect(find.text('0.1.0 (build 1)'), findsOneWidget);
+    expect(find.text('Contributors'), findsOneWidget);
+    expect(find.text('Adexbafo\nMolStr Agent Mode'), findsOneWidget);
     await tester.ensureVisible(find.text('Licence'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Licence'));
@@ -385,6 +406,25 @@ void main() {
         tester.widget<SelectableText>(find.byType(SelectableText));
     expect(licenceText.data, contains('THE SOFTWARE IS PROVIDED "AS IS"'));
     expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Private feedback'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Private feedback'));
+    await tester.pumpAndSettle();
+    final profile =
+        tester.widget<UserProfilePage>(find.byType(UserProfilePage));
+    expect(profile.pubkey, Nip19.hexFromNpub(molstrFeedbackNpub));
+    expect(find.text('Message'), findsOneWidget);
+    expect(find.byType(NoteComposerPage), findsNothing);
+    await tester.tap(find.text('Message'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final chat = tester.widget<ChatPage>(find.byType(ChatPage));
+    expect(chat.partnerPubkey, Nip19.hexFromNpub(molstrFeedbackNpub));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 
   testWidgets(

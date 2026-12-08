@@ -217,6 +217,10 @@ void main() {
 
       expect(counts[target.id]!.zapSats, 21);
       expect(counts[target.id]!.zapSenderNames, ['Satoshi']);
+      final sender = counts[target.id]!.zapSenders.single;
+      expect(sender.pubkey, zapRequest.pubkey);
+      expect(sender.name, 'Satoshi');
+      expect(sender.sats, 21);
     });
 
     test('falls back to npub when no display name is supplied', () {

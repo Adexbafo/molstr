@@ -388,28 +388,12 @@ class NoteCard extends StatelessWidget {
                           ],
                         ),
                       ),
-                    if ((engagement?.zapSenderNames.isNotEmpty ?? false))
-                      Tooltip(
-                        message: 'Zap senders verified from kind-9735 receipts',
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.bolt,
-                              size: 13,
-                              color: tokens.statusWarning,
-                            ),
-                            const SizedBox(width: 3),
-                            Text(
-                              'by ${engagement!.zapSenderNames.join(', ')}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.labelSmall?.copyWith(
-                                color: tokens.textMuted,
-                              ),
-                            ),
-                          ],
-                        ),
+                    if (engagement?.zapSenders.isNotEmpty ?? false)
+                      ZapSenderAvatars(
+                        senders: engagement!.zapSenders,
+                        recipient:
+                            profile?.bestName ?? shortNpub(event.authorNpub),
+                        loadImages: loadImages,
                       ),
                   ],
                 ),
@@ -542,6 +526,92 @@ class _ExpandableNoteTextState extends State<_ExpandableNoteText> {
             child: Text(_expanded ? 'Read less' : 'Read more'),
           ),
       ],
+    );
+  }
+}
+
+/// Compact, tappable receipt attribution; the embedded request names a sender,
+/// but it does not independently prove a Lightning payment was settled.
+class ZapSenderAvatars extends StatelessWidget {
+  const ZapSenderAvatars(
+      {super.key,
+      required this.senders,
+      required this.recipient,
+      required this.loadImages});
+  final List<ZapSenderInfo> senders;
+  final String recipient;
+  final bool loadImages;
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = senders.take(4).toList();
+    final interactions = InteractionsScope.of(context);
+    return ActionChip(
+      tooltip: 'View observed zap senders',
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      avatar: const Icon(Icons.bolt, size: 16),
+      label: Row(mainAxisSize: MainAxisSize.min, children: [
+        SizedBox(
+            width: 24 + (shown.length - 1) * 16.0,
+            height: 24,
+            child: Stack(children: [
+              for (var i = 0; i < shown.length; i++)
+                Positioned(
+                    left: i * 16.0,
+                    child: MolStrAvatar(
+                        name: shown[i].name,
+                        picture: shown[i].picture,
+                        loadImages: loadImages,
+                        radius: 12))
+            ])),
+        const SizedBox(width: 6),
+        Text('${senders.length}',
+            style: Theme.of(context).textTheme.labelSmall),
+      ]),
+      onPressed: () => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (sheetContext) => SafeArea(
+            child: SizedBox(
+          height: MediaQuery.sizeOf(sheetContext).height * 0.6,
+          child: Column(children: [
+            Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text('Observed zaps to $recipient',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(sheetContext).textTheme.titleMedium)),
+            Expanded(
+                child: ListView.builder(
+                    itemCount: senders.length,
+                    itemBuilder: (context, index) {
+                      final sender = senders[index];
+                      return ListTile(
+                        leading: MolStrAvatar(
+                            name: sender.name,
+                            picture: sender.picture,
+                            loadImages: loadImages),
+                        title: Text(sender.name,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(
+                            '${formatSats(sender.sats)} sats · zap request'),
+                        onTap: interactions == null
+                            ? null
+                            : () {
+                                Navigator.of(sheetContext).pop();
+                                Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                        builder: (_) => UserProfilePage(
+                                            pubkey: sender.pubkey,
+                                            interactions: interactions,
+                                            loadImages: loadImages)));
+                              },
+                      );
+                    })),
+          ]),
+        )),
+      ),
     );
   }
 }

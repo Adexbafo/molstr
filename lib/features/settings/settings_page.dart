@@ -1,7 +1,10 @@
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/nostr/identity_service.dart';
+import '../../core/nostr/interactions.dart';
+import '../../core/nostr/nip19.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../core/nostr/user_relays.dart';
 import '../../core/network/tor_proxy_service.dart';
@@ -11,13 +14,26 @@ import '../../ui/widgets/molstr_avatar.dart';
 import '../../ui/theme/app_design_tokens.dart';
 import '../../ui/theme/app_theme.dart';
 import '../../core/notifications/system_notifier.dart';
-import '../composer/note_composer_page.dart';
+import '../profile/user_profile_page.dart';
 import '../donate/support_molstr.dart';
 import 'export_key_page.dart';
 import 'tor_proxy_settings_card.dart';
 
-/// App version shown in Help & About — keep in sync with pubspec.yaml.
-const _molstrVersion = '0.1.0+1';
+/// Public profile supplied by the MolStr developer for private feedback.
+const molstrFeedbackNpub =
+    'npub1j6ema38etmt2dxyppllf2k9djxk2wq9024utqa0gwltsearg2zrq6jz8gn';
+
+Future<String> _installedVersion() async {
+  try {
+    final info = await PackageInfo.fromPlatform();
+    if (info.version.isEmpty) return 'Version unavailable';
+    return info.buildNumber.isEmpty
+        ? info.version
+        : '${info.version} (build ${info.buildNumber})';
+  } catch (_) {
+    return 'Version unavailable';
+  }
+}
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -344,11 +360,42 @@ class _PublishOwnRelayListPageState extends State<_PublishOwnRelayListPage> {
 
 class _SettingsPageState extends State<SettingsPage> {
   final _relayController = TextEditingController();
+  late final Future<String> _installedVersionFuture;
+  String? _versionLabel;
+
+  @override
+  void initState() {
+    super.initState();
+    _installedVersionFuture = _installedVersion().then((value) {
+      _versionLabel = value;
+      return value;
+    });
+  }
 
   @override
   void dispose() {
     _relayController.dispose();
     super.dispose();
+  }
+
+  Future<void> _openFeedbackProfile() async {
+    final me = await widget.identityService.currentIdentity();
+    if (!mounted) return;
+    final interactions = InteractionsScope.of(context) ??
+        Interactions(
+          identityService: widget.identityService,
+          relayService: widget.relayService,
+          relays: widget.relays,
+          preferences: widget.preferences,
+          canSign: me != null,
+        );
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => UserProfilePage(
+        pubkey: Nip19.hexFromNpub(molstrFeedbackNpub),
+        interactions: interactions,
+        loadImages: widget.loadImages,
+      ),
+    ));
   }
 
   Future<void> _run(
@@ -850,26 +897,27 @@ class _SettingsPageState extends State<SettingsPage> {
         Card(
           child: Column(
             children: [
+              ListTile(
+                leading: const Icon(Icons.info_outline),
+                title: const Text('Version'),
+                subtitle: FutureBuilder<String>(
+                  future: _installedVersionFuture,
+                  builder: (_, snapshot) =>
+                      Text(snapshot.data ?? 'Checking installed version…'),
+                ),
+              ),
+              const Divider(height: 1),
               const ListTile(
-                leading: Icon(Icons.info_outline),
-                title: Text('Version'),
-                subtitle: Text(_molstrVersion),
+                leading: Icon(Icons.people_outline),
+                title: Text('Contributors'),
+                subtitle: Text('Adexbafo\nMolStr Agent Mode'),
               ),
               const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.feedback_outlined),
-                title: const Text('Feedback on Nostr'),
-                subtitle: const Text('Publish a public note with #molstr'),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => NoteComposerPage(
-                      identityService: widget.identityService,
-                      relayService: widget.relayService,
-                      relays: widget.relays,
-                      initialText: 'Feedback for MolStr (#molstr):\n\n',
-                    ),
-                  ),
-                ),
+                title: const Text('Private feedback'),
+                subtitle: const Text('Open the MolStr profile and tap Message'),
+                onTap: _openFeedbackProfile,
               ),
               const Divider(height: 1),
               ListTile(
@@ -925,7 +973,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 onTap: () => showLicensePage(
                   context: context,
                   applicationName: 'MolStr',
-                  applicationVersion: _molstrVersion,
+                  applicationVersion: _versionLabel,
                 ),
               ),
               const Divider(height: 1),

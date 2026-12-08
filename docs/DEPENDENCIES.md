@@ -4,6 +4,10 @@ Audit date: 2026-12-01 · Flutter 3.50.1 stable · Dart 3.14.0 · `pubspec.lock`
 
 ## Direct dependencies (pinned set, from `pubspec.yaml`)
 
+Day 8 adds `package_info_plus` 10.2.2 for installed version/build metadata.
+It was not part of the audit dated above; review it as part of release
+preparation. Its minimums are Dart 3.10 and Flutter 3.38.1.
+
 | Package | Resolved | Latest | Role | Notes |
 |---|---|---|---|---|
 | `bip340` | 0.3.1 | = | Schnorr signing/verification | Crypto-critical; small surface (pulls `pointycastle`, `crypto`) |
@@ -16,6 +20,7 @@ Audit date: 2026-12-01 · Flutter 3.50.1 stable · Dart 3.14.0 · `pubspec.lock`
 | `go_router` | 14.8.1 | 18.1.5 | Routing | Currently only lightly used; candidate for removal rather than upgrade |
 | `http` | 1.6.0 | = | HTTP (goes through Tor HttpOverrides) | — |
 | `ndk` | 0.10.1 | = | Nostr primitives (NIP-44, bunker, bech32) | Rust-backed; pins its own toolchain (1.98.1); security-critical |
+| `package_info_plus` | 10.2.2 | — | Installed app version and build number | Added after the audit above; platform package metadata |
 | `qr_flutter` | 4.1.0 | = | NWC / export QR codes | — |
 | `share_plus` | 13.3.1 | = | Share sheet | Upgraded 12→13 (2026-12-01), forced by win32 6 requirement of file_picker 13 |
 | `shared_preferences` | 2.5.6 | = | Non-sensitive settings only | Never store keys here (enforced by review) |

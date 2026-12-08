@@ -46,6 +46,7 @@ class _ChatPageState extends State<ChatPage> {
 
   late final MessageService _service;
   List<PrivateMessage> _messages = const [];
+  final Map<String, PrivateMessage> _sentThisSession = {};
   ProfileMetadata? _profile;
   String? _myPubkey;
   bool _loading = true;
@@ -149,9 +150,12 @@ class _ChatPageState extends State<ChatPage> {
         },
       );
 
-      final filtered = messages
-          .where((message) => message.partnerFor(me) == _partnerKey)
-          .toList()
+      final byId = <String, PrivateMessage>{
+        ..._sentThisSession,
+        for (final message in messages)
+          if (message.partnerFor(me) == _partnerKey) message.id: message,
+      };
+      final filtered = byId.values.toList()
         ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
 
       var profile = _profile;
@@ -211,7 +215,10 @@ class _ChatPageState extends State<ChatPage> {
     }
     if (text.isEmpty) return;
 
-    setState(() => _sending = true);
+    setState(() {
+      _sending = true;
+      _status = null;
+    });
     try {
       final result = await _service.sendMessage(
         senderPubkey: me,
@@ -221,12 +228,28 @@ class _ChatPageState extends State<ChatPage> {
       );
 
       if (!mounted) return;
-      _controller.clear();
+      final current = await widget.identityService.currentIdentity();
+      if (!mounted) return;
+      if (current?.pubkey.toLowerCase() != me.toLowerCase()) {
+        _message(
+            'The account changed while sending. Check the original account.');
+        return;
+      }
+      if (result.message != null) {
+        final sent = result.message!;
+        _sentThisSession[sent.id] = sent;
+        setState(() {
+          _messages = [..._messages.where((m) => m.id != sent.id), sent]
+            ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+        });
+        _scrollToBottom();
+      }
+      if (result.deliveredToPartner) _controller.clear();
 
       if (!result.deliveredToPartner) {
         _message(
           'No relay accepted the copy for your partner. '
-          'Nothing was delivered.',
+          'Delivery was not confirmed.',
         );
       } else if (!result.savedForSelf) {
         _message(
@@ -243,9 +266,9 @@ class _ChatPageState extends State<ChatPage> {
 
       if (!_usesAmber) {
         await _load();
-      } else if (mounted) {
-        setState(() =>
-            _status = 'Message sent. Tap Refresh to check your messages.');
+      } else if (mounted && result.deliveredToPartner) {
+        setState(
+            () => _status = 'Sent. Tap Refresh to check for new messages.');
       }
     } catch (error) {
       _message(

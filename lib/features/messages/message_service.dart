@@ -24,6 +24,7 @@ class SendResult {
     required this.recipientAccepted,
     required this.selfAccepted,
     required this.relaysTried,
+    this.message,
   });
 
   /// How many relays accepted the copy addressed to the partner.
@@ -33,6 +34,7 @@ class SendResult {
   final int selfAccepted;
 
   final int relaysTried;
+  final PrivateMessage? message;
 
   bool get deliveredToPartner => recipientAccepted > 0;
   bool get savedForSelf => selfAccepted > 0;
@@ -425,17 +427,20 @@ class MessageService {
     }
 
     final senderPrivateKey = await identityService.currentNsecHex();
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final wraps = senderPrivateKey != null
         ? await wrapPrivateMessage(
             senderPrivateKeyHex: senderPrivateKey,
             senderPubkey: senderPubkey,
             recipients: [partnerPubkey],
             content: content,
+            nowSeconds: now,
           )
         : await wrapPrivateMessageWithSigner(
             senderPubkey: senderPubkey,
             recipients: [partnerPubkey],
             content: content,
+            nowSeconds: now,
             encryptor: (plaintext, recipientPubkey) =>
                 identityService.encryptNip44(
               plaintext: plaintext,
@@ -488,6 +493,21 @@ class MessageService {
       recipientAccepted: recipientAccepted,
       selfAccepted: selfAccepted,
       relaysTried: partnerDmRelays.length,
+      message: recipientAccepted > 0
+          ? PrivateMessage(
+              id: buildRumorJson(
+                  senderPubkey: me,
+                  recipients: [partner],
+                  content: content.trim(),
+                  createdAt: now)['id'] as String,
+              senderPubkey: me,
+              recipients: [partner],
+              content: content.trim(),
+              createdAt: now,
+              giftWrapId:
+                  wraps.firstWhere((wrap) => _addressedPubkey(wrap) == me).id,
+            )
+          : null,
     );
   }
 

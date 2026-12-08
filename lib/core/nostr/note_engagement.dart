@@ -2,6 +2,18 @@ import '../payments/zap_receipt.dart';
 import 'nip19.dart';
 import 'nostr_event.dart';
 
+class ZapSenderInfo {
+  const ZapSenderInfo(
+      {required this.pubkey,
+      required this.name,
+      this.picture,
+      required this.sats});
+  final String pubkey;
+  final String name;
+  final String? picture;
+  final int sats;
+}
+
 class NoteEngagement {
   const NoteEngagement({
     required this.replies,
@@ -10,6 +22,7 @@ class NoteEngagement {
     this.quotes = 0,
     this.zapSats = 0,
     this.zapSenderNames = const [],
+    this.zapSenders = const [],
   });
 
   final int replies;
@@ -22,6 +35,7 @@ class NoteEngagement {
   /// public — the kind-9734 request inside the receipt names them). Names
   /// resolved through kind-0 profiles when available, else a short npub.
   final List<String> zapSenderNames;
+  final List<ZapSenderInfo> zapSenders;
 }
 
 class NoteInteractions {
@@ -75,6 +89,7 @@ Map<String, NoteEngagement> tallyNoteEngagement({
   required Iterable<String> noteIds,
   required Iterable<NostrEvent> verifiedEvents,
   Map<String, String> senderNames = const {},
+  Map<String, ProfileMetadata> senderProfiles = const {},
 }) {
   final ids = noteIds.toSet();
 
@@ -100,6 +115,7 @@ Map<String, NoteEngagement> tallyNoteEngagement({
     for (final id in ids) id: <String>{},
   };
 
+  final sendersById = <String, Map<String, int>>{for (final id in ids) id: {}};
   final seenEvents = <String>{};
 
   for (final event in verifiedEvents) {
@@ -137,6 +153,9 @@ Map<String, NoteEngagement> tallyNoteEngagement({
           zapSenderNamesById[target]!.add(
             senderNames[zap.senderPubkey] ?? _shortSender(zap.senderPubkey),
           );
+          final senders = sendersById[target]!;
+          senders[zap.senderPubkey] =
+              (senders[zap.senderPubkey] ?? 0) + zap.amountMsats ~/ 1000;
         }
       }
     }
@@ -151,6 +170,14 @@ Map<String, NoteEngagement> tallyNoteEngagement({
         quotes: quoteIds[id]!.length,
         zapSats: zapSatsTotal[id]!,
         zapSenderNames: zapSenderNamesById[id]!.toList()..sort(),
+        zapSenders: [
+          for (final entry in sendersById[id]!.entries)
+            ZapSenderInfo(
+                pubkey: entry.key,
+                name: senderNames[entry.key] ?? _shortSender(entry.key),
+                picture: senderProfiles[entry.key]?.picture,
+                sats: entry.value),
+        ]..sort((a, b) => a.name.compareTo(b.name)),
       ),
   };
 }

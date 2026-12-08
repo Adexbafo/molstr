@@ -179,57 +179,84 @@ class _ThreadPageState extends State<ThreadPage> {
   }
 
   Widget _buildReplies(List<NostrEvent> replies) {
+    final data = _interactions;
     final flagged =
-        replies.where((event) => isLikelyReplySpam(event.content)).toList();
+        replies.where((event) => isLikelyReplySpam(event.content)).length;
     final shown = _hideLikelySpam
         ? replies.where((event) => !isLikelyReplySpam(event.content)).toList()
         : replies;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Wrap(
-            spacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              FilterChip(
-                label: const Text('Hide likely spam'),
-                selected: _hideLikelySpam,
-                onSelected: (value) => setState(() => _hideLikelySpam = value),
-              ),
-              Text(
-                _hideLikelySpam
-                    ? '${flagged.length} hidden · tap to show all'
-                    : 'Showing all · ${flagged.length} flagged',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-            child: _buildNoteList(
-          shown,
-          replies.isEmpty
-              ? 'No replies observed on your relays yet.'
-              : 'All observed replies were flagged as likely spam. Turn off the filter to review them.',
-        )),
-      ],
+    final loading = _loading && data == null;
+    final hasEmptyState = loading || shown.isEmpty;
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: 1 + (hasEmptyState ? 1 : shown.length),
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilterChip(
+                  label: const Text('Hide likely spam'),
+                  selected: _hideLikelySpam,
+                  onSelected: (value) =>
+                      setState(() => _hideLikelySpam = value),
+                ),
+                Text(
+                  _hideLikelySpam
+                      ? '$flagged hidden · tap to show all'
+                      : 'Showing all · $flagged flagged',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          );
+        }
+        if (loading) return const Center(child: CircularProgressIndicator());
+        if (shown.isEmpty || data == null) {
+          return Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              replies.isEmpty
+                  ? 'No replies observed on your relays yet.'
+                  : 'All observed replies were flagged as likely spam. Turn off the filter to review them.',
+              textAlign: TextAlign.center,
+            ),
+          );
+        }
+        final item = shown[index - 1];
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: NoteCard(
+              event: item,
+              profile: data.profiles[item.pubkey],
+              provenance: relayProvenance(data.eventRelays[item.id]),
+              loadImages: widget.loadImages),
+        );
+      },
     );
   }
 
-  /// Resolved display names for the verified zap senders in [data]
-  /// (day-3 beta #7). Falls back to a short npub when no kind-0 profile is
-  /// available.
-  List<String> _zapSenderNames(NoteInteractions data) {
-    final names = <String>{};
+  List<ZapSenderInfo> _zapSenders(NoteInteractions data) {
+    final totals = <String, int>{};
     for (final receipt in data.zaps) {
-      final sender = validateZapReceipt(receipt)?.senderPubkey;
-      if (sender == null) continue;
-      final profile = data.profiles[sender];
-      names.add(profile?.bestName ?? shortNpub(Nip19.npubFromHex(sender)));
+      final zap = validateZapReceipt(receipt);
+      if (zap == null) continue;
+      totals[zap.senderPubkey] =
+          (totals[zap.senderPubkey] ?? 0) + zap.amountMsats ~/ 1000;
     }
-    return names.toList()..sort();
+    final senders = [
+      for (final entry in totals.entries)
+        ZapSenderInfo(
+            pubkey: entry.key,
+            name: data.profiles[entry.key]?.bestName ??
+                shortNpub(Nip19.npubFromHex(entry.key)),
+            picture: data.profiles[entry.key]?.picture,
+            sats: entry.value)
+    ];
+    return senders..sort((a, b) => a.name.compareTo(b.name));
   }
 
   Widget _buildUserList(
@@ -347,7 +374,7 @@ class _ThreadPageState extends State<ThreadPage> {
             zapSats: data.totalZapSats,
             // Day-3 beta #7: name the verified zap senders on the parent
             // card too (receipts carry the kind-9734 sender pubkey).
-            zapSenderNames: _zapSenderNames(data),
+            zapSenders: _zapSenders(data),
           )
         : null;
 
