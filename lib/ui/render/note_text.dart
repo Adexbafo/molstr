@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../theme/app_design_tokens.dart';
 import 'hashtag_brand_mark.dart';
 
-class NoteText extends StatelessWidget {
+class NoteText extends StatefulWidget {
   const NoteText({
     super.key,
     required this.content,
@@ -17,6 +18,35 @@ class NoteText extends StatelessWidget {
   final TextStyle? style;
   final bool loadImages;
   final bool selectable;
+
+  @override
+  State<NoteText> createState() => _NoteTextState();
+}
+
+class _NoteTextState extends State<NoteText> {
+  final List<TapGestureRecognizer> _links = [];
+
+  @override
+  void dispose() {
+    for (final link in _links) {
+      link.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _openLink(Uri uri) async {
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not open this link.')));
+      }
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not open this link.')));
+    }
+  }
 
   static final _imagePattern = RegExp(
     r'https?://[^\s]+?\.(?:png|jpe?g|gif|webp)(?:\?[^\s]*)?',
@@ -34,35 +64,64 @@ class NoteText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final base = style ?? Theme.of(context).textTheme.bodyLarge!;
+    final content = widget.content;
+    final base = widget.style ?? Theme.of(context).textTheme.bodyLarge!;
     final accent = Theme.of(context).colorScheme.primary;
     final tagStyle = TextStyle(color: accent, fontWeight: FontWeight.w700);
 
-    final pattern = RegExp(r'#[A-Za-z0-9_]+');
+    for (final link in _links) {
+      link.dispose();
+    }
+    _links.clear();
+    // Match URLs before hashtags so a URL fragment never becomes a tag.
+    final pattern =
+        RegExp(r'https?://[^\s<>"\x27]+|#[A-Za-z0-9_]+', caseSensitive: false);
     final spans = <InlineSpan>[];
     var last = 0;
-
     for (final match in pattern.allMatches(content)) {
-      if (match.start > last) {
+      if (match.start < last) continue;
+      if (match.start > last)
         spans.add(TextSpan(text: content.substring(last, match.start)));
-      }
-      final tag = content.substring(match.start + 1, match.end);
-      // Day-3 beta #1: the brand mark trails the hashtag text instead of
-      // leading it, and a few well-known tags carry their own icon.
-      final icon = _hashtagIcon(tag.toLowerCase());
-      if (icon != null) {
-        spans.add(TextSpan(text: match.group(0), style: tagStyle));
-        spans.add(
-          WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 2),
-              child: icon,
-            ),
-          ),
-        );
+      final value = match.group(0)!;
+      if (!value.startsWith('#')) {
+        var end = match.end;
+        while (end > match.start && '.,!?;:'.contains(content[end - 1])) {
+          end--;
+        }
+        // Trim a closing parenthesis only when it is not balanced within the URL.
+        var url = content.substring(match.start, end);
+        while (url.endsWith(')') &&
+            ')'.allMatches(url).length > '('.allMatches(url).length) {
+          end--;
+          url = content.substring(match.start, end);
+        }
+        final uri = Uri.tryParse(url);
+        if (uri != null &&
+            (uri.scheme == 'http' || uri.scheme == 'https') &&
+            uri.host.isNotEmpty &&
+            uri.userInfo.isEmpty) {
+          final recognizer = TapGestureRecognizer()
+            ..onTap = () => _openLink(uri);
+          _links.add(recognizer);
+          spans.add(TextSpan(
+              text: url,
+              style: TextStyle(
+                  color: accent, decoration: TextDecoration.underline),
+              recognizer: recognizer));
+        } else {
+          spans.add(TextSpan(text: url));
+        }
+        if (end < match.end)
+          spans.add(TextSpan(text: content.substring(end, match.end)));
       } else {
-        spans.add(TextSpan(text: match.group(0), style: tagStyle));
+        final icon = _hashtagIcon(value.substring(1).toLowerCase());
+        spans.add(TextSpan(text: value, style: tagStyle));
+        if (icon != null) {
+          spans.add(WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Padding(
+                  padding: const EdgeInsets.only(left: 2), child: icon)));
+        }
       }
       last = match.end;
     }
@@ -78,12 +137,12 @@ class NoteText extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        selectable
+        widget.selectable
             ? SelectableText.rich(TextSpan(style: base, children: spans))
             : Text.rich(TextSpan(style: base, children: spans)),
         if (images.isNotEmpty) const SizedBox(height: 8),
         for (final url in images) ...[
-          _RemoteImage(url: url, autoLoad: loadImages),
+          _RemoteImage(url: url, autoLoad: widget.loadImages),
           const SizedBox(height: 8),
         ],
         if (videos.isNotEmpty) ...[

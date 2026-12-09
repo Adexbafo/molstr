@@ -47,6 +47,7 @@ class NoteCard extends StatelessWidget {
     required this.loadImages,
     this.engagement,
     this.inThread = false,
+    this.showReplyContext = false,
   });
 
   final NostrEvent event;
@@ -55,6 +56,7 @@ class NoteCard extends StatelessWidget {
   final bool loadImages;
   final NoteEngagement? engagement;
   final bool inThread;
+  final bool showReplyContext;
 
   void _openAuthor(BuildContext context) {
     final interactions = InteractionsScope.of(context);
@@ -78,6 +80,7 @@ class NoteCard extends StatelessWidget {
       MaterialPageRoute<void>(
         builder: (_) => ThreadPage(
           parent: event,
+          showReplyContext: showReplyContext,
           parentProfile: profile,
           interactions: interactions,
           loadImages: loadImages,
@@ -404,6 +407,7 @@ class NoteCard extends StatelessWidget {
                     loadImages: loadImages,
                     engagement: engagement,
                     inThread: inThread,
+                    showReplyContext: showReplyContext,
                   ),
               ],
             ),

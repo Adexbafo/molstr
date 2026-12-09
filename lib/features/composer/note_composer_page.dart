@@ -375,6 +375,28 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
       tags = hashtagTags;
     }
 
+    if (kind == 1 && _powBits >= 20) {
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Mining $_powBits-bit proof of work'),
+          content: Text(
+              'Mining repeatedly hashes the note until it meets the target. '
+              'It is random and depends on your device; 24 bits averages 16 times '
+              'as many attempts as 20 bits. It may take many minutes, use battery, '
+              'and can time out. Nothing is sent until mining and signing succeed.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel')),
+            FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Continue')),
+          ],
+        ),
+      );
+      if (proceed != true || !mounted) return;
+    }
     setState(() => _publishing = true);
 
     try {
@@ -500,9 +522,33 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
                     Card(
                       child: Padding(
                         padding: const EdgeInsets.all(16),
-                        child: NoteText(
-                          content: _controller.text,
-                          loadImages: false,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            NoteText(
+                                content: _controller.text, loadImages: false),
+                            if (_mode == 'poll') ...[
+                              const SizedBox(height: 12),
+                              for (final option in _optionControllers
+                                  .map((c) => c.text.trim())
+                                  .where((s) => s.isNotEmpty))
+                                ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: Icon(_multipleChoice
+                                      ? Icons.check_box_outline_blank
+                                      : Icons.radio_button_unchecked),
+                                  title: Text(option),
+                                ),
+                              Text(_multipleChoice
+                                  ? 'Multiple choices'
+                                  : 'Single choice'),
+                              Text(
+                                  'Duration: $_pollDurationHours hours from publication'),
+                              const Text(
+                                  'Preview only — voting begins after publication.'),
+                            ],
+                          ],
                         ),
                       ),
                     ),
@@ -762,6 +808,9 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
                             ),
                         ],
                       ),
+                      if (_powBits >= 20)
+                        const Text(
+                            'High difficulty can take many minutes and use substantial battery.'),
                       const SizedBox(height: 8),
                     ],
                     Card(

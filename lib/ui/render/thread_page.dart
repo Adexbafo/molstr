@@ -12,6 +12,7 @@ import '../theme/app_design_tokens.dart';
 import '../widgets/molstr_avatar.dart';
 import '../widgets/nip05_badge.dart';
 import 'note_card.dart';
+import 'poll_card.dart';
 
 class ThreadPage extends StatefulWidget {
   const ThreadPage({
@@ -21,6 +22,7 @@ class ThreadPage extends StatefulWidget {
     required this.interactions,
     required this.loadImages,
     this.onReplySent,
+    this.showReplyContext = false,
   });
 
   final NostrEvent parent;
@@ -28,6 +30,7 @@ class ThreadPage extends StatefulWidget {
   final Interactions interactions;
   final bool loadImages;
   final VoidCallback? onReplySent;
+  final bool showReplyContext;
 
   @override
   State<ThreadPage> createState() => _ThreadPageState();
@@ -39,11 +42,35 @@ class _ThreadPageState extends State<ThreadPage> {
   bool _loading = true;
   bool _sending = false;
   bool _hideLikelySpam = true;
+  NostrEvent? _replyParent;
+  bool _parentUnavailable = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+    if (widget.showReplyContext) _loadReplyParent();
+  }
+
+  Future<void> _loadReplyParent() async {
+    final id = directReplyTarget(widget.parent.tags);
+    if (id == null || id == widget.parent.id) return;
+    try {
+      final result = await widget.interactions.relayService.queryEvents(
+        {
+          'ids': [id],
+          'limit': 1
+        },
+        widget.interactions.relays,
+      );
+      if (!mounted) return;
+      setState(() {
+        _replyParent = result.events.where((e) => e.id == id).firstOrNull;
+        _parentUnavailable = _replyParent == null;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _parentUnavailable = true);
+    }
   }
 
   @override
@@ -414,16 +441,54 @@ class _ThreadPageState extends State<ThreadPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                NoteCard(
-                                  event: widget.parent,
-                                  profile: _interactions
-                                          ?.profiles[widget.parent.pubkey] ??
-                                      widget.parentProfile,
-                                  provenance: '',
-                                  loadImages: widget.loadImages,
-                                  engagement: parentEngagement,
-                                  inThread: true,
-                                ),
+                                if (_replyParent != null) ...[
+                                  Text('Replying to',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelMedium),
+                                  if (PollData.fromEvent(_replyParent!)
+                                      case final parentPoll?)
+                                    PollCard(
+                                        poll: parentPoll,
+                                        profile: _interactions
+                                            ?.profiles[_replyParent!.pubkey],
+                                        provenance: '',
+                                        loadImages: widget.loadImages)
+                                  else
+                                    NoteCard(
+                                      event: _replyParent!,
+                                      profile: _interactions
+                                          ?.profiles[_replyParent!.pubkey],
+                                      provenance: '',
+                                      loadImages: widget.loadImages,
+                                    ),
+                                  const SizedBox(height: 8),
+                                ] else if (_parentUnavailable)
+                                  const Text(
+                                      'Parent note unavailable on your relays.'),
+                                if (PollData.fromEvent(widget.parent)
+                                    case final poll?)
+                                  PollCard(
+                                    poll: poll,
+                                    profile: _interactions
+                                            ?.profiles[widget.parent.pubkey] ??
+                                        widget.parentProfile,
+                                    provenance: '',
+                                    loadImages: widget.loadImages,
+                                    engagement: parentEngagement,
+                                    inThread: true,
+                                  )
+                                else
+                                  NoteCard(
+                                    event: widget.parent,
+                                    profile: _interactions
+                                            ?.profiles[widget.parent.pubkey] ??
+                                        widget.parentProfile,
+                                    provenance: '',
+                                    loadImages: widget.loadImages,
+                                    engagement: parentEngagement,
+                                    inThread: true,
+                                  ),
                                 const SizedBox(height: 6),
                                 Text(
                                   'Interactions observed on your connected relays.',

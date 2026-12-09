@@ -187,7 +187,8 @@ class _ProfilePageState extends State<ProfilePage>
   }
 
   /// A note or poll as a card. Pins can be either.
-  Widget _card(NostrEvent event, FeedResult result) {
+  Widget _card(NostrEvent event, FeedResult result,
+      {bool showReplyContext = false}) {
     if (event.kind == 1068) {
       final poll = PollData.fromEvent(event);
       if (poll != null) {
@@ -208,6 +209,7 @@ class _ProfilePageState extends State<ProfilePage>
       provenance: relayProvenance(result.noteRelays[event.id]),
       loadImages: widget.loadImages,
       engagement: _engagement[event.id],
+      showReplyContext: showReplyContext,
     );
   }
 
@@ -224,14 +226,15 @@ class _ProfilePageState extends State<ProfilePage>
     ];
   }
 
-  List<Widget> _notesTab(List<NostrEvent> notes) {
+  List<Widget> _notesTab(List<NostrEvent> notes,
+      {bool showReplyContext = false}) {
     if (notes.isEmpty) return _emptyNotes();
     final result = _result!;
     return [
       for (final note in notes)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: _card(note, result),
+          child: _card(note, result, showReplyContext: showReplyContext),
         ),
     ];
   }
@@ -624,7 +627,7 @@ class _ProfilePageState extends State<ProfilePage>
               ),
               ListView(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-                children: _notesTab(replies),
+                children: _notesTab(replies, showReplyContext: true),
               ),
             ],
           ),

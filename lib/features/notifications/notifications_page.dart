@@ -40,7 +40,7 @@ Future<NostrEvent?> resolveNotificationTarget(
   required List<String> relays,
 }) async {
   if (event.kind == 1) {
-    final parentId = _notificationTargetId(event);
+    final parentId = directReplyTarget(event.tags);
     if (parentId != null) {
       final parentQuery = await relayService.queryEvents(
         {
@@ -49,9 +49,7 @@ Future<NostrEvent?> resolveNotificationTarget(
         },
         relays,
       );
-      return parentQuery.events.isNotEmpty
-          ? parentQuery.events.first
-          : event;
+      return parentQuery.events.isNotEmpty ? parentQuery.events.first : event;
     }
     return event;
   }
@@ -67,6 +65,32 @@ Future<NostrEvent?> resolveNotificationTarget(
     relays,
   );
   return query.events.isNotEmpty ? query.events.first : null;
+}
+
+/// Kind 3 is a replaceable contact list, not a follow event. Show at most
+/// one observed list per author; the filtered relay query cannot prove when
+/// a follow began or whether a newer list omitted us.
+List<NostrEvent> collapseNotifications(Iterable<NostrEvent> input, String me) {
+  final byId = <String, NostrEvent>{};
+  final contacts = <String, NostrEvent>{};
+  for (final event in input) {
+    if (event.pubkey == me) continue;
+    if (event.kind == 3) {
+      final previous = contacts[event.pubkey];
+      if (previous == null ||
+          event.createdAt > previous.createdAt ||
+          (event.createdAt == previous.createdAt &&
+              event.id.compareTo(previous.id) < 0)) {
+        contacts[event.pubkey] = event;
+      }
+    } else {
+      byId[event.id] = event;
+    }
+  }
+  return [...byId.values, ...contacts.values]..sort((a, b) {
+      final order = b.createdAt.compareTo(a.createdAt);
+      return order != 0 ? order : a.id.compareTo(b.id);
+    });
 }
 
 class NotificationsPage extends StatefulWidget {
@@ -134,7 +158,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
       relays: widget.relays,
       filter: notificationLiveFilter(me),
       onEvent: (event, _) {
-        if (event.pubkey != me &&
+        if (event.kind != 3 &&
+            event.pubkey != me &&
             UnreadInbox.instance.activeDestination !=
                 MolStrTab.notifications.index) {
           UnreadInbox.instance.incrementNotifications(me);
@@ -173,10 +198,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
       widget.relays,
     );
 
-    final events = query.events
-        .where((event) => event.pubkey != pubkey)
-        .toList()
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final events = collapseNotifications(query.events, pubkey);
 
     final profiles = <String, ProfileMetadata>{};
     final authors = events.map((event) => event.pubkey).toSet().take(50);
@@ -216,7 +238,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
       1 when event.tags.any((tag) => tag.isNotEmpty && tag.first == 'e') =>
         'replied to your note',
       1 => 'mentioned you',
-      3 => 'followed you',
+      3 => 'listed you in a contact list',
       6 => 'reposted your note',
       7 => 'liked your note',
       1018 => 'voted on your poll',

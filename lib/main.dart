@@ -358,7 +358,8 @@ class _MolStrShellState extends State<MolStrShell> {
 
   // User-driven only. Coalesce bursts into one trailing refresh; manual
   // refresh remains available immediately.
-  void _refreshAfterAction({bool refreshProfile = true, bool refreshFeed = true}) {
+  void _refreshAfterAction(
+      {bool refreshProfile = true, bool refreshFeed = true}) {
     if (!mounted) return;
     _pendingProfileRefresh |= refreshProfile;
     _pendingFeedRefresh |= refreshFeed;
@@ -763,6 +764,7 @@ class _MolStrShellState extends State<MolStrShell> {
         floatingActionButton: _index == MolStrTab.home.index
             ? FloatingActionButton(
                 tooltip: 'Create note',
+                shape: const CircleBorder(),
                 onPressed: _openComposer,
                 child: const Icon(Icons.add),
               )

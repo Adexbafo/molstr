@@ -73,8 +73,7 @@ Future<MinedNote> mineTextNote({
   required int bits,
 }) {
   if (bits < 1 || bits > maxPowBits) {
-    throw const NotePowException(
-        'Choose a difficulty between 1 and 24 bits.');
+    throw const NotePowException('Choose a difficulty between 1 and 24 bits.');
   }
 
   return compute(
@@ -116,24 +115,30 @@ MinedNote _mine(_Work work) {
 
   final Stopwatch stopwatch = Stopwatch()..start();
   if (markerIdx >= 0 && closeQuote > markerIdx) {
-    final prefix = utf8.encode(serialized.substring(0, markerIdx + marker.length));
+    final prefix =
+        utf8.encode(serialized.substring(0, markerIdx + marker.length));
     final suffix = utf8.encode(serialized.substring(closeQuote));
     final buffer = Uint8List(prefix.length + 20 + suffix.length);
     buffer.setRange(0, prefix.length, prefix);
 
-    for (var nonce = 0; ; nonce++) {
-      if (stopwatch.elapsed > const Duration(minutes: 2)) {
+    for (var nonce = 0;; nonce++) {
+      if (stopwatch.elapsed >
+          Duration(
+              minutes: work.bits >= 24
+                  ? 30
+                  : work.bits >= 20
+                      ? 10
+                      : 2)) {
         throw const NotePowException(
-            'Proof of work took over two minutes. Try a lower difficulty.');
+            'Proof of work timed out. Nothing was sent; try a lower difficulty.');
       }
       final digits = utf8.encode('$nonce');
       buffer.setRange(prefix.length, prefix.length + digits.length, digits);
-      buffer.setRange(
-          prefix.length + digits.length,
-          prefix.length + digits.length + suffix.length,
-          suffix);
+      buffer.setRange(prefix.length + digits.length,
+          prefix.length + digits.length + suffix.length, suffix);
       final id = sha256
-          .convert(buffer.sublist(0, prefix.length + digits.length + suffix.length))
+          .convert(
+              buffer.sublist(0, prefix.length + digits.length + suffix.length))
           .toString();
       if (leadingZeroBits(id) >= work.bits) {
         nonceTag[1] = '$nonce';
@@ -156,10 +161,16 @@ MinedNote _mine(_Work work) {
   }
 
   // Fallback: canonical path (should not normally be reached).
-  for (var nonce = 0; ; nonce++) {
-    if (stopwatch.elapsed > const Duration(minutes: 2)) {
+  for (var nonce = 0;; nonce++) {
+    if (stopwatch.elapsed >
+        Duration(
+            minutes: work.bits >= 24
+                ? 30
+                : work.bits >= 20
+                    ? 10
+                    : 2)) {
       throw const NotePowException(
-          'Proof of work took over two minutes. Try a lower difficulty.');
+          'Proof of work timed out. Nothing was sent; try a lower difficulty.');
     }
     nonceTag[1] = '$nonce';
     final id = NostrEvent.computeId(

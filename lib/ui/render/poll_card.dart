@@ -20,6 +20,7 @@ class PollCard extends StatefulWidget {
     required this.provenance,
     required this.loadImages,
     this.engagement,
+    this.inThread = false,
   });
 
   final PollData poll;
@@ -27,6 +28,7 @@ class PollCard extends StatefulWidget {
   final String provenance;
   final bool loadImages;
   final NoteEngagement? engagement;
+  final bool inThread;
 
   @override
   State<PollCard> createState() => _PollCardState();
@@ -370,6 +372,7 @@ class _PollCardState extends State<PollCard> {
               profile: widget.profile,
               loadImages: widget.loadImages,
               engagement: widget.engagement,
+              inThread: widget.inThread,
             ),
           ],
         ),

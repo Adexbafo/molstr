@@ -22,6 +22,7 @@ class NoteActionBar extends StatefulWidget {
     required this.loadImages,
     this.engagement,
     this.inThread = false,
+    this.showReplyContext = false,
   });
 
   final NostrEvent event;
@@ -29,6 +30,7 @@ class NoteActionBar extends StatefulWidget {
   final bool loadImages;
   final NoteEngagement? engagement;
   final bool inThread;
+  final bool showReplyContext;
 
   @override
   State<NoteActionBar> createState() => _NoteActionBarState();
@@ -340,6 +342,7 @@ class _NoteActionBarState extends State<NoteActionBar> {
       MaterialPageRoute<void>(
         builder: (_) => ThreadPage(
           parent: widget.event,
+          showReplyContext: widget.showReplyContext,
           parentProfile: widget.profile,
           interactions: interactions,
           loadImages: widget.loadImages,

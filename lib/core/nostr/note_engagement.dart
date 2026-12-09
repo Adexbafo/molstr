@@ -128,7 +128,7 @@ Map<String, NoteEngagement> tallyNoteEngagement({
         }
       }
 
-      final parentId = _directReplyTarget(event.tags);
+      final parentId = directReplyTarget(event.tags);
       if (parentId != null && ids.contains(parentId)) {
         replyIds[parentId]!.add(event.id);
       }
@@ -278,7 +278,7 @@ String? _lastEventReference(List<List<String>> tags) {
   return null;
 }
 
-String? _directReplyTarget(List<List<String>> tags) {
+String? directReplyTarget(List<List<String>> tags) {
   final references =
       tags.where((tag) => tag.length >= 2 && tag[0] == 'e').toList();
 
