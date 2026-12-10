@@ -5,6 +5,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:molstr/core/network/tor_proxy_service.dart';
 import 'package:molstr/core/nostr/nostr_event.dart';
+import 'package:molstr/core/payments/lnurl.dart';
+import 'package:molstr/core/payments/zap_outgoing_invoice_inspection.dart';
+import 'package:molstr/core/payments/zap_outgoing_request_inspection.dart';
 import 'package:molstr/core/payments/zap_provider_resolver.dart';
 import 'package:molstr/core/payments/zap_provider_https.dart';
 import 'package:molstr/core/payments/zap_invoice_preflight.dart';
@@ -483,6 +486,393 @@ void main() {
       expect(proxy.connectedAddresses, isEmpty);
       await proxy.close();
     }
+  });
+  test(
+      'signed request through fake provider and callback to invoice inspection',
+      () async {
+    const dir = 'test/fixtures/zap_validation';
+    final note = NostrEvent.fromJsonVerified(
+        jsonDecode(File('$dir/target.json').readAsStringSync())
+            as Map<String, dynamic>)!;
+    final request = NostrEvent.fromJsonVerified(
+        jsonDecode(File('$dir/request.json').readAsStringSync())
+            as Map<String, dynamic>)!;
+    final profile = NostrEvent.sign(
+      privateKeyHex: '11' * 32,
+      kind: 0,
+      createdAt: 1700000001,
+      content: jsonEncode({'lud16': 'alice@zaptest.example.org'}),
+    );
+    final now =
+        DateTime.fromMillisecondsSinceEpoch(1700000100 * 1000, isUtc: true);
+    final snapshot = inspectOutgoingZapRequest(
+      target: note,
+      recipientProfile: profile,
+      zapRequest: request,
+      expectedSenderPubkey: request.pubkey,
+      expectedMsats: 21000,
+      now: now,
+    );
+    expect(snapshot, isNotNull);
+    var calls = 0;
+    final invoice = File('$dir/invoice.txt').readAsStringSync().trim();
+    final origin = await server((incoming) async {
+      calls++;
+      if (incoming.uri.path == '/.well-known/lnurlp/alice') {
+        incoming.response.write(jsonEncode({
+          'callback': 'https://zaptest.example.org/callback',
+          'minSendable': 1000,
+          'maxSendable': 1000000,
+          'metadata': '[]',
+          'allowsNostr': true,
+          'nostrPubkey': 'ab' * 32,
+        }));
+      } else {
+        expect(incoming.uri.path, '/callback');
+        expect(incoming.uri.queryParameters['amount'], '21000');
+        expect(
+            incoming.uri.queryParameters['nostr'], snapshot!.exactRequestJson);
+        incoming.response.write(jsonEncode({'pr': invoice}));
+      }
+      await incoming.response.close();
+    });
+    addTearDown(() => origin.close(force: true));
+    final service = await routing();
+    final transport = ZapProviderHttpsLookup.forTesting(
+      routing: service,
+      resolveHost: (_) async => [InternetAddress('8.8.8.8')],
+      connect: (_, __) =>
+          Socket.startConnect(InternetAddress.loopbackIPv4, origin.port),
+      securityContext: trustedContext(),
+      environmentProxy: (_) => 'DIRECT',
+    );
+    final provider = await transport.start(snapshot!.providerUri).result;
+    final params = LnurlPayParams.fromJson(
+        jsonDecode(provider.body) as Map<String, dynamic>);
+    expect(params.allowsNostr, isTrue);
+    validateAmountMsats(snapshot.amountMsats, params);
+    final callback = await transport
+        .startInvoiceCallback(
+          callback: Uri.parse(params.callback),
+          amountMsats: snapshot.amountMsats,
+          requestJson: snapshot.exactRequestJson,
+        )
+        .result;
+    final returned =
+        (jsonDecode(callback.body) as Map<String, dynamic>)['pr'] as String;
+    final evidence = inspectOutgoingZapInvoice(
+      invoice: returned,
+      expectedMsats: snapshot.amountMsats,
+      requestJson: snapshot.exactRequestJson,
+      expectedNetwork: ZapInvoiceNetwork.bitcoin,
+      now: now,
+    );
+    expect(evidence, isNotNull);
+    expect(calls, 2);
+    // All credentials, events, TLS and network are test-only. This does not
+    // authorize payment, prove recipient identity or establish profile freshness.
+  });
+
+  test('invoice callback URL preserves exact request and existing parameters',
+      () {
+    const request = '{"kind":9734,"content":"space + snowman ☃"}';
+    final callback =
+        Uri.parse('https://zaptest.example.org/cb?token=test&multi=a&multi=b');
+    final url = buildZapInvoiceCallbackUri(
+        callback: callback, amountMsats: 21000, requestJson: request);
+    expect(url.scheme, 'https');
+    expect(url.path, '/cb');
+    expect(url.queryParametersAll['multi'], ['a', 'b']);
+    expect(url.queryParameters['token'], 'test');
+    expect(url.queryParameters['amount'], '21000');
+    expect(url.queryParameters['nostr'], request);
+  });
+
+  test('invoice callback rejects unsafe destinations and parameter conflicts',
+      () {
+    for (final value in [
+      'http://zaptest.example.org/cb',
+      'http://127.0.0.1/cb',
+      'https://127.0.0.1/cb',
+      'https://[::1]/cb',
+      'https://zaptest.example.org:444/cb',
+      'https://name@zaptest.example.org/cb',
+      'https://zaptest.example.org/cb#fragment',
+      'https://example.local/cb',
+      'https://zaptest.example.org/cb?amount=2',
+      'https://zaptest.example.org/cb?NOSTR=conflict',
+      'https://zaptest.example.org/cb?%61mount=2',
+      'https://zaptest.example.org/%00',
+      'https://zaptest.example.org/cb?x=%0A',
+    ]) {
+      expect(
+          () => buildZapInvoiceCallbackUri(
+              callback: Uri.parse(value),
+              amountMsats: 21000,
+              requestJson: '{}'),
+          throwsFormatException,
+          reason: value);
+    }
+    final good = Uri.parse('https://zaptest.example.org/cb');
+    for (final amount in [0, -1, 2100000000000000001]) {
+      expect(
+          () => buildZapInvoiceCallbackUri(
+              callback: good, amountMsats: amount, requestJson: '{}'),
+          throwsFormatException);
+    }
+    for (final request in ['', 'x' * 16385, '☃' * 6000]) {
+      expect(
+          () => buildZapInvoiceCallbackUri(
+              callback: good, amountMsats: 1, requestJson: request),
+          throwsFormatException);
+    }
+  });
+
+  test('invoice callback pins DNS, checks TLS and sends the exact query',
+      () async {
+    const description = '{"kind":9734,"content":"test + snowman ☃"}';
+    final origin = await server((request) async {
+      expect(request.uri.path, '/callback');
+      expect(request.uri.queryParameters['token'], 'dummy');
+      expect(request.uri.queryParameters['amount'], '21000');
+      expect(request.uri.queryParameters['nostr'], description);
+      request.response.write('{"pr":"fake-invoice"}');
+      await request.response.close();
+    });
+    addTearDown(() => origin.close(force: true));
+    final service = await routing();
+    final connections = <String>[];
+    final lookup = ZapProviderHttpsLookup.forTesting(
+      routing: service,
+      resolveHost: (_) async => [InternetAddress('8.8.8.8')],
+      connect: (address, port) {
+        connections.add('${address.address}:$port');
+        return Socket.startConnect(InternetAddress.loopbackIPv4, origin.port);
+      },
+      securityContext: trustedContext(),
+      environmentProxy: (_) => 'DIRECT',
+    );
+    final result = await lookup
+        .startInvoiceCallback(
+            callback:
+                Uri.parse('https://zaptest.example.org/callback?token=dummy'),
+            amountMsats: 21000,
+            requestJson: description)
+        .result
+        .timeout(const Duration(seconds: 5));
+    expect(result.body, '{"pr":"fake-invoice"}');
+    expect(connections, ['8.8.8.8:443']);
+  });
+
+  test('invoice callback rejects private DNS, redirects and bad TLS', () async {
+    var requests = 0;
+    final origin = await server((request) async {
+      requests++;
+      request.response.statusCode = 302;
+      request.response.headers.set('Location', 'https://127.0.0.1/leak');
+      await request.response.close();
+    });
+    addTearDown(() => origin.close(force: true));
+    final service = await routing();
+    var connections = 0;
+    ZapProviderHttpsLookup lookup(
+            List<InternetAddress> addresses, SecurityContext? context) =>
+        ZapProviderHttpsLookup.forTesting(
+          routing: service,
+          resolveHost: (_) async => addresses,
+          connect: (_, __) {
+            connections++;
+            return Socket.startConnect(
+                InternetAddress.loopbackIPv4, origin.port);
+          },
+          securityContext: context,
+          environmentProxy: (_) => 'DIRECT',
+        );
+    final callback = Uri.parse('https://zaptest.example.org/callback');
+    ZapProviderLookupOperation invoke(ZapProviderHttpsLookup value) =>
+        value.startInvoiceCallback(
+            callback: callback, amountMsats: 1, requestJson: '{}');
+    await expectLater(
+        invoke(lookup(
+                [InternetAddress('8.8.8.8'), InternetAddress('127.0.0.1')],
+                trustedContext()))
+            .result,
+        throwsA(anything));
+    expect(connections, 0);
+    await expectLater(
+        invoke(lookup([InternetAddress('8.8.8.8')],
+                SecurityContext(withTrustedRoots: false)))
+            .result,
+        throwsA(anything));
+    expect(requests, 0);
+    final result =
+        await invoke(lookup([InternetAddress('8.8.8.8')], trustedContext()))
+            .result;
+    expect(result.statusCode, 302);
+    expect(requests, 1);
+  });
+
+  test('unsafe callback is rejected before DNS or socket creation', () async {
+    final service = await routing();
+    var dns = 0;
+    var connections = 0;
+    final lookup = ZapProviderHttpsLookup.forTesting(
+      routing: service,
+      resolveHost: (_) async {
+        dns++;
+        return [InternetAddress('8.8.8.8')];
+      },
+      connect: (address, port) {
+        connections++;
+        return Socket.startConnect(address, port);
+      },
+      securityContext: null,
+      environmentProxy: (_) => 'DIRECT',
+    );
+    expect(
+      () => lookup.startInvoiceCallback(
+          callback: Uri.parse('http://127.0.0.1:8080/secret'),
+          amountMsats: 21000,
+          requestJson: '{}'),
+      throwsFormatException,
+    );
+    expect(dns, 0);
+    expect(connections, 0);
+  });
+
+  test('invoice callback rejects oversized and compressed response bodies',
+      () async {
+    final origin = await server((request) async {
+      if (request.uri.path == '/large') {
+        request.response.write('x' * 16385);
+      } else {
+        request.response.headers.set('Content-Encoding', 'gzip');
+        request.response.add([0, 1, 2]);
+      }
+      await request.response.close();
+    });
+    addTearDown(() => origin.close(force: true));
+    final service = await routing();
+    final lookup = ZapProviderHttpsLookup.forTesting(
+      routing: service,
+      resolveHost: (_) async => [InternetAddress('8.8.8.8')],
+      connect: (_, __) =>
+          Socket.startConnect(InternetAddress.loopbackIPv4, origin.port),
+      securityContext: trustedContext(),
+      environmentProxy: (_) => 'DIRECT',
+    );
+    for (final path in ['large', 'compressed']) {
+      await expectLater(
+        lookup
+            .startInvoiceCallback(
+                callback: Uri.parse('https://zaptest.example.org/$path'),
+                amountMsats: 1,
+                requestJson: '{}')
+            .result,
+        throwsA(anything),
+      );
+    }
+  });
+
+  test('invoice callback does not fall back when Tor resolution fails',
+      () async {
+    final proxy = await FakeTor.start(0, rejectResolve: true);
+    addTearDown(proxy.close);
+    final service = await routing();
+    await service.save(enabled: true, host: '127.0.0.1', port: proxy.port);
+    var localDns = 0;
+    final lookup = ZapProviderHttpsLookup.forTesting(
+      routing: service,
+      resolveHost: (_) async {
+        localDns++;
+        throw StateError('local target DNS');
+      },
+      connect: (address, port) => Socket.startConnect(address, port),
+      securityContext: null,
+      environmentProxy: (_) => 'DIRECT',
+    );
+    await expectLater(
+      lookup
+          .startInvoiceCallback(
+              callback: Uri.parse('https://zaptest.example.org/callback'),
+              amountMsats: 1,
+              requestJson: '{}')
+          .result
+          .timeout(const Duration(seconds: 5)),
+      throwsA(anything),
+    );
+    expect(localDns, 0);
+    expect(proxy.connectedAddresses, isEmpty);
+  });
+
+  test('invoice callback uses fake Tor resolution and no local target DNS',
+      () async {
+    final origin = await server((request) async {
+      expect(request.uri.path, '/callback');
+      expect(request.uri.queryParameters['nostr'], '{"test":true}');
+      request.response.write('{"pr":"fake"}');
+      await request.response.close();
+    });
+    final proxy = await FakeTor.start(origin.port);
+    addTearDown(() => origin.close(force: true));
+    addTearDown(proxy.close);
+    final service = await routing();
+    await service.save(enabled: true, host: '127.0.0.1', port: proxy.port);
+    var localDns = 0;
+    final lookup = ZapProviderHttpsLookup.forTesting(
+      routing: service,
+      resolveHost: (_) async {
+        localDns++;
+        throw StateError('local target DNS');
+      },
+      connect: (address, port) => Socket.startConnect(address, port),
+      securityContext: trustedContext(),
+      environmentProxy: (_) => 'DIRECT',
+    );
+    final result = await lookup
+        .startInvoiceCallback(
+            callback: Uri.parse('https://zaptest.example.org/callback'),
+            amountMsats: 1,
+            requestJson: '{"test":true}')
+        .result
+        .timeout(const Duration(seconds: 5));
+    expect(result.body, '{"pr":"fake"}');
+    expect(localDns, 0);
+    expect(proxy.resolvedHosts, ['zaptest.example.org']);
+    expect(proxy.connectedAddresses, ['8.8.8.8:443']);
+  });
+
+  test('invoice callback is cancelled when routing changes', () async {
+    final received = Completer<void>();
+    final release = Completer<void>();
+    final origin = await server((request) async {
+      received.complete();
+      await release.future;
+      try {
+        await request.response.close();
+      } catch (_) {}
+    });
+    addTearDown(() {
+      if (!release.isCompleted) release.complete();
+      return origin.close(force: true);
+    });
+    final service = await routing();
+    final lookup = ZapProviderHttpsLookup.forTesting(
+      routing: service,
+      resolveHost: (_) async => [InternetAddress('8.8.8.8')],
+      connect: (_, __) =>
+          Socket.startConnect(InternetAddress.loopbackIPv4, origin.port),
+      securityContext: trustedContext(),
+      environmentProxy: (_) => 'DIRECT',
+    );
+    final op = lookup.startInvoiceCallback(
+        callback: Uri.parse('https://zaptest.example.org/callback'),
+        amountMsats: 1,
+        requestJson: '{}');
+    final failure = expectLater(op.result, throwsA(anything));
+    await received.future.timeout(const Duration(seconds: 3));
+    await service.save(enabled: true, host: '127.0.0.1', port: 9050);
+    await failure.timeout(const Duration(seconds: 3));
   });
 }
 

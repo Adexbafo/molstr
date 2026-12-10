@@ -326,6 +326,55 @@ class NwcRequestUnavailable implements Exception {
       };
 }
 
+/// The optional pre-publication hook refused or failed. The error deliberately
+/// contains no callback exception text, invoice, relay URL, or wallet data.
+class NwcRequestPreparationFailed implements Exception {
+  const NwcRequestPreparationFailed();
+  @override
+  String toString() => 'Wallet request preparation failed before publication.';
+}
+
+/// Cooperative, single-use cancellation for one NWC request in this isolate.
+///
+/// Cancel before publication to stop this transport from publishing. Cancel
+/// after an attempt only stops waiting; it cannot retract the event or prove
+/// payment failure. Callers must explicitly cancel: a timeout on the returned
+/// Future alone does not do so. This is NOT payment authorization, durable
+/// retry protection, or a cross-isolate/process/device lock.
+class NwcPublicationControl {
+  bool _claimed = false;
+  bool _publicationAttempted = false;
+  final Completer<void> _cancelled = Completer<void>();
+
+  bool get isCancelled => _cancelled.isCompleted;
+  bool get publicationAttempted => _publicationAttempted;
+
+  void cancel() {
+    if (!_cancelled.isCompleted) _cancelled.complete();
+  }
+
+  bool _claim() {
+    if (_claimed) return false;
+    _claimed = true;
+    return true;
+  }
+
+  // Runs synchronously, without an await between this check and sink.add.
+  bool _beginPublication() {
+    if (isCancelled) return false;
+    _publicationAttempted = true;
+    return true;
+  }
+}
+
+/// This invocation was cancelled before this transport attempted publication.
+/// It does not prove a prior attempt, another client, or wallet did nothing.
+class NwcRequestCancelledBeforePublication implements Exception {
+  const NwcRequestCancelledBeforePublication();
+  @override
+  String toString() => 'Wallet request cancelled before publication.';
+}
+
 Future<NwcResponse?> sendNwcRequest({
   required NwcConnection connection,
   required RelayService relayService,
@@ -333,13 +382,53 @@ Future<NwcResponse?> sendNwcRequest({
   Map<String, dynamic> params = const {},
   NwcEncryption encryption = NwcEncryption.nip44V2,
   Duration overallTimeout = const Duration(seconds: 30),
+  // Experimental: called after signing but before opening any socket. A true
+  // result is NOT payment authorization or proof of durable persistence.
+  // Callers must bound this future, handle uncertain commits, and avoid logging
+  // the ID; it can correlate private wallet activity. Timeout on the outer Future
+  // does NOT cancel it: use publicationControl.cancel() explicitly. Cancellation
+  // cannot undo a journal commit or a publication attempt. The production zap
+  // UI does not use this hook and connected-wallet zaps remain disabled.
+  Future<bool> Function(String requestId)? beforePublish,
+  NwcPublicationControl? publicationControl,
 }) async {
+  final control = publicationControl ?? NwcPublicationControl();
+  if (!control._claim()) {
+    throw StateError('NWC publication control already used.');
+  }
+  if (control.isCancelled) {
+    throw const NwcRequestCancelledBeforePublication();
+  }
   final request = await buildNwcRequest(
     connection: connection,
     method: method,
     params: params,
     encryption: encryption,
   );
+  if (control.isCancelled) {
+    throw const NwcRequestCancelledBeforePublication();
+  }
+  if (beforePublish != null) {
+    try {
+      final prepared = await Future.any<bool>([
+        Future<bool>.sync(() => beforePublish(request.id)),
+        control._cancelled.future.then((_) => false),
+      ]);
+      if (control.isCancelled) {
+        throw const NwcRequestCancelledBeforePublication();
+      }
+      if (!prepared) throw const NwcRequestPreparationFailed();
+    } on NwcRequestCancelledBeforePublication {
+      rethrow;
+    } catch (_) {
+      // The callback may have committed despite failure or cancellation. Do not
+      // leak its exception text or open a wallet relay socket here.
+      throw const NwcRequestPreparationFailed();
+    }
+  }
+  if (control.isCancelled) {
+    throw const NwcRequestCancelledBeforePublication();
+  }
   // NIP-47 replies are ephemeral. Subscribe *before* sending the request
   // on each socket; polling after publish loses fast replies on relays that
   // correctly do not store ephemeral events. Never retry a payment request.
@@ -362,7 +451,11 @@ Future<NwcResponse?> sendNwcRequest({
       final channel =
           TorProxyService.connectInstalledWebSocket(Uri.parse(relay));
       channels.add(channel);
-      await channel.ready.timeout(const Duration(seconds: 8));
+      final connected = await Future.any<bool>([
+        channel.ready.then((_) => true),
+        control._cancelled.future.then((_) => false),
+      ]).timeout(const Duration(seconds: 8));
+      if (!connected || control.isCancelled) return;
       final subscribed = Completer<bool>();
       void finishSubscription(bool ready) {
         if (!subscribed.isCompleted) subscribed.complete(ready);
@@ -414,14 +507,16 @@ Future<NwcResponse?> sendNwcRequest({
       channel.sink.add(jsonEncode(['REQ', subId, filter]));
       // Wait for EOSE so the relay has acknowledged the subscription before
       // any ephemeral wallet response can arrive.
-      final ready = await subscribed.future.timeout(const Duration(seconds: 8),
-          onTimeout: () {
+      final ready = await Future.any<bool>([
+        subscribed.future,
+        control._cancelled.future.then((_) => false),
+      ]).timeout(const Duration(seconds: 8), onTimeout: () {
         subscriptionTimedOut = true;
         return false;
       });
-      if (!ready) return;
-      // Mark before sending: if publication is uncertain, a payment must not
-      // be described as failed or automatically retried.
+      if (!ready || !control._beginPublication()) return;
+      // No await between the synchronous cancellation check and publication.
+      // Mark before sending: the wallet may act even if sink.add later fails.
       publishAttempted = true;
       channel.sink.add(jsonEncode(['EVENT', request.toJson()]));
     } catch (_) {
@@ -430,7 +525,22 @@ Future<NwcResponse?> sendNwcRequest({
   }
 
   try {
-    await Future.wait(connection.relays.toSet().map(connectAndSend));
+    if (method == 'pay_invoice') {
+      // Only move to another relay while no publication has been attempted.
+      // Once sink.add is attempted its outcome is ambiguous even if it throws:
+      // another relay could cause the wallet to process the same payment twice.
+      // Separate callers or a relay replay can still duplicate delivery; this
+      // alone is NOT a payment authorization or durable retry protection.
+      for (final relay in connection.relays.toSet()) {
+        await connectAndSend(relay);
+        if (publishAttempted || control.isCancelled) break;
+      }
+    } else {
+      await Future.wait(connection.relays.toSet().map(connectAndSend));
+    }
+    if (!publishAttempted && control.isCancelled) {
+      throw const NwcRequestCancelledBeforePublication();
+    }
     if (!publishAttempted) {
       throw NwcRequestUnavailable(subscriptionClosed
           ? NwcRequestProblem.subscriptionClosed
@@ -438,9 +548,12 @@ Future<NwcResponse?> sendNwcRequest({
               ? NwcRequestProblem.subscriptionTimeout
               : NwcRequestProblem.connection);
     }
-    return await response.future
-        .then<NwcResponse?>((value) => value)
-        .timeout(overallTimeout, onTimeout: () => null);
+    // After publication, cancellation or timeout only stops waiting. The
+    // wallet may still pay; neither null nor cancellation permits a retry.
+    return await Future.any<NwcResponse?>([
+      response.future.then<NwcResponse?>((value) => value),
+      control._cancelled.future.then<NwcResponse?>((_) => null),
+    ]).timeout(overallTimeout, onTimeout: () => null);
   } finally {
     for (final subscription in subscriptions) {
       await subscription.cancel();

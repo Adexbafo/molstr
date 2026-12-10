@@ -52,6 +52,27 @@ class ZapProviderHttpsLookup implements ZapProviderLookup {
   @override
   ZapProviderLookupOperation start(Uri url) => _HttpsOperation(this, url);
 
+  /// Experimental transport for a user-initiated LNURL invoice callback.
+  /// This validates the destination shape, but does not authenticate the
+  /// profile, the LNURL response, the request, the invoice or the payee.
+  /// It is not connected to the production zap UI or NWC. The caller must
+  /// bound time/concurrency, cancel stalled work and recheck routing/profile
+  /// freshness before use. The full URI contains the signed request; never log
+  /// it. The callback host may differ from the Lightning-address host and will
+  /// receive the signed request and the user's IP address (or Tor exit IP).
+  ZapProviderLookupOperation startInvoiceCallback({
+    required Uri callback,
+    required int amountMsats,
+    required String requestJson,
+  }) {
+    final url = buildZapInvoiceCallbackUri(
+      callback: callback,
+      amountMsats: amountMsats,
+      requestJson: requestJson,
+    );
+    return _HttpsOperation(this, url, approvedInvoiceCallback: true);
+  }
+
   static Future<List<InternetAddress>> _systemResolve(String host) =>
       InternetAddress.lookup(host, type: InternetAddressType.IPv4);
   static Future<ConnectionTask<Socket>> _systemConnect(
@@ -59,6 +80,79 @@ class ZapProviderHttpsLookup implements ZapProviderLookup {
       Socket.startConnect(address, port);
   static String _systemProxy(Uri url) => HttpOverrides.runWithHttpOverrides(
       () => HttpClient.findProxyFromEnvironment(url), _NativeHttpOverrides());
+}
+
+/// Builds a bounded callback request URL. This checks URL shape only: the
+/// caller must independently validate the signed request and recipient profile.
+/// DNS/IP safety, TLS, redirect and Tor policy are enforced only by the
+/// transport, not this builder. Never use the returned URL for logging.
+@visibleForTesting
+Uri buildZapInvoiceCallbackUri({
+  required Uri callback,
+  required int amountMsats,
+  required String requestJson,
+}) {
+  try {
+    if (!_safeInvoiceCallback(callback) ||
+        amountMsats <= 0 ||
+        amountMsats > 2100000000000000000 ||
+        requestJson.isEmpty ||
+        requestJson.length > 16384 ||
+        utf8.encode(requestJson).length > 16384) {
+      throw const FormatException('Invalid invoice callback request.');
+    }
+    final existing = callback.queryParametersAll;
+    if (existing.keys.any((key) =>
+        key.toLowerCase() == 'amount' || key.toLowerCase() == 'nostr')) {
+      throw const FormatException('Conflicting invoice callback parameters.');
+    }
+    final url = callback.replace(queryParameters: <String, dynamic>{
+      ...existing,
+      'amount': amountMsats.toString(),
+      'nostr': requestJson,
+    });
+    if (url.toString().length > 65536) {
+      throw const FormatException('Invoice callback request is too large.');
+    }
+    return url;
+  } on FormatException {
+    rethrow;
+  } catch (_) {
+    throw const FormatException('Invalid invoice callback request.');
+  }
+}
+
+bool _safeInvoiceCallback(Uri callback) {
+  if (callback.scheme != 'https' ||
+      !callback.hasAuthority ||
+      callback.userInfo.isNotEmpty ||
+      callback.hasFragment ||
+      (callback.hasPort && callback.port != 443) ||
+      callback.toString().length > 2048 ||
+      callback.path.length > 1024 ||
+      callback.query.length > 1024) {
+    return false;
+  }
+  // Reuse the conservative hostname rules. This is not a DNS safety check.
+  final hostnameProbe = Uri.https(callback.host, '/.well-known/lnurlp/check');
+  if (!isSafeZapProviderUri(hostnameProbe)) return false;
+  bool hasControl(String value) =>
+      value.codeUnits.any((unit) => unit < 0x20 || unit == 0x7f);
+  if (callback.pathSegments.any((segment) =>
+          segment == '.' || segment == '..' || hasControl(segment)) ||
+      hasControl(callback.host)) {
+    return false;
+  }
+  final entries = callback.queryParametersAll;
+  if (entries.length > 32) return false;
+  for (final entry in entries.entries) {
+    if (entry.value.length > 8 ||
+        hasControl(entry.key) ||
+        entry.value.any(hasControl)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /// Composes the production transport with the bounded profile-key cache.
@@ -72,7 +166,7 @@ ZapProviderResolver createZapProviderResolver(TorProxyService routing) =>
 class _NativeHttpOverrides extends HttpOverrides {}
 
 class _HttpsOperation implements ZapProviderLookupOperation {
-  _HttpsOperation(this.owner, this.url)
+  _HttpsOperation(this.owner, this.url, {this.approvedInvoiceCallback = false})
       : generation = owner._routing.routingGeneration,
         config = owner._routing.config {
     owner._routing.addRoutingListener(cancel);
@@ -87,6 +181,9 @@ class _HttpsOperation implements ZapProviderLookupOperation {
 
   final ZapProviderHttpsLookup owner;
   final Uri url;
+  // Private constructor; only startInvoiceCallback can set this after building
+  // and validating the immutable URI. Never infer authorization from it.
+  final bool approvedInvoiceCallback;
   final int generation;
   final TorProxyConfig config;
   final _sockets = <Socket>[];
@@ -279,7 +376,7 @@ class _HttpsOperation implements ZapProviderLookupOperation {
 
   Future<ZapProviderLookupResponse> _run() async {
     _check();
-    if (!isSafeZapProviderUri(url)) {
+    if (!approvedInvoiceCallback && !isSafeZapProviderUri(url)) {
       throw const FormatException('Unsafe provider URL.');
     }
     // This private native client avoids the global proxy override; routing is

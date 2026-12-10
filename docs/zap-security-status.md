@@ -36,6 +36,106 @@ signature validity nor a provider receipt independently proves payment. The
 parser checks its own structural invariants but does not replace our zap
 amount, network, expiry, request-commitment, provider, or preimage checks.
 
+An isolated outgoing-invoice inspection now combines the local amount, network,
+expiry, exact request commitment and BOLT11 parser/signature checks in one
+fail-closed snapshot. It makes no network or wallet calls, does not authenticate
+the payee, and cannot authorize a payment. A recovered invoice key alone does
+not identify the intended recipient. This synchronous inspection is not wired
+to NWC or external-wallet flows; a future caller must bound work, recheck
+freshness and establish the intended recipient and safe transport separately.
+Tests use signed fixtures, not actual Rizful or ZEUS payments.
+
+Local-only simulated NWC transport tests now exercise a fake loopback relay and
+fake wallet using disposable test keys and a non-invoice string. The NWC
+transport now tries relays sequentially for `pay_invoice` and stops after the
+first publication attempt, even if its outcome is uncertain. It may try another
+relay only before any publish attempt; a subscribed relay without the wallet can
+therefore lead to an unknown result. Other methods retain multi-relay behavior.
+This is not exactly-once delivery: relays may replay events and separate calls
+can submit distinct requests for the same invoice. A null response after
+publication means unknown, not failure, and the current transport success flag
+does not check preimages.
+One test joins outgoing inspection and a fake wallet within the test harness
+only. These simulations do not connect inspection to production NWC,
+authenticate a recipient, implement retry/reconciliation or durable duplicate
+protection, exercise a real wallet, or permit enabling payments.
+
+An isolated outgoing-request inspector now snapshots and verifies a signed
+kind-1 note, recipient profile and zap request; it checks the expected sender,
+note/recipient tags, amount, timestamp and conservative provider URL. It
+rejects optional P/lnurl/k tags, split, addressable and profile zaps for now,
+which can reject otherwise valid requests. One fake HTTPS test joins that
+snapshot to provider lookup, callback and local invoice inspection without a
+wallet. The caller must independently track the newest observed profile, active
+sender and routing, recheck freshness at point of use, and manage cancellation.
+Relays can hide a newer profile. The result does not authenticate the payee or
+authorize network access or payment, and is not wired into the production UI.
+
+**Current outgoing LNURL limitation:** the production external-wallet flow uses
+a general HTTP client for Lightning-address discovery and provider-supplied
+callbacks. It does not use the experimental destination-IP pinning or redirect
+restrictions described below. The installed Tor HTTP override may route these
+requests when supported and active, but this is not equivalent to the pinned
+transport's SSRF protection. Avoid using untrusted recipients for external
+wallet zaps while this path is under review. Connected-wallet payments remain
+disabled.
+
+The experimental pinned HTTPS transport now also has an isolated invoice
+callback mode. It bounds callback/request size, requires a conservative HTTPS
+host shape, rejects conflicting amount/nostr parameters, uses pinned public IPv4
+and TLS, refuses redirects and compressed or oversized bodies, and cancels on
+routing changes. A provider may specify a different callback host; it receives
+the signed request and the user's IP address or Tor exit IP. The caller must
+enforce timeout/concurrency and explicitly cancel operations; Future.timeout
+alone does not cancel I/O. Local fake TLS and Tor tests are not real Android,
+Rizful, live Tor or interoperability validation. This transport authenticates
+neither the profile, callback relationship, invoice, nor payee; it is not
+connected to the production external-wallet or NWC flow.
+
+An isolated NWC response inspector can check whether a supplied preimage hashes
+to an independently supplied invoice payment hash, with expected request ID and
+method checks. NwcResponse objects can be constructed without authentication;
+the inspector does not authenticate a wallet, prove settlement, or authorize a
+payment or retry. Errors, malformed data and timeouts remain unknown. An
+experimental optional transport hook can expose the signed request ID before
+opening any relay socket, and can refuse publication if its callback fails. The
+hook does not itself persist, authenticate or authorize anything. The transport
+now offers an optional, single-use cooperative cancellation control. If explicitly
+cancelled before publication, it prevents this invocation from publishing even
+when a preparation callback finishes later. A callback may still commit its
+journal after cancellation. After a publication attempt, cancellation stops
+waiting but the wallet may have paid: the outcome remains unknown. Timeout on
+the outer Future alone does NOT cancel the operation. This control coordinates
+only one invocation in one isolate; UI lifecycle, freshness, real wallet
+correlation and crash recovery still need design and real-device testing.
+
+An isolated in-memory reservation experiment rejects duplicate network/payment
+hash keys within one instance and fails closed when full. It performs no
+payment and is not production protection: a new instance, restart, another
+isolate/device or data loss forgets attempts. Durable ownership, safe
+reconciliation after uncertain publication, cross-process/device limitations,
+privacy and backup/rollback behavior remain unresolved. Neither experiment is
+wired into NWC or enables real payments.
+
+A separate experimental SQLite NWC attempt journal records a network/payment
+hash and optional request ID transactionally in a private caller-supplied path.
+Request IDs, like payment hashes, reveal activity and must not be logged.
+It never sends a request; duplicate, busy, full, missing, corrupt, or ambiguous
+outcomes do not authorize payment. Only fake-wallet tests join it to the hook;
+it is not wired into the production zap UI. Schema v2 rejects old experimental
+v1 files and has no automatic migration. Explicit initialization is only for a
+genuinely new installation and must not be used as missing-store recovery.
+Prior reservations survive normal reopen in tests, and a Linux test kills an
+uncommitted writer; this is not physical power-loss certification.
+A transaction may commit even if the result becomes unavailable; the journal
+does not say whether publication occurred and offers no automatic release.
+Old backups, deletion/reinitialization, writable-file tampering, other devices
+or other journal paths can bypass it. A lookup does not authenticate the wallet
+or prove publication, payment, or that a retry is safe; ephemeral replies may
+be unavailable after restart. Safe ownership, recovery, wallet/request
+authentication, privacy/retention, replay and real Android/SQLite testing remain
+necessary. No outcome of this experiment is permission to pay.
+
 An experimental combined receipt-checking path now joins these stages for a
 single kind-1 note: signed target, signed request and receipt envelope, a
 signed recipient profile, exact invoice amount and description hash, invoice
