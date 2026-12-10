@@ -1,8 +1,31 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+
+val releaseProperties = Properties()
+val releasePropertiesFile = rootProject.file("key.properties")
+if (releasePropertiesFile.isFile) {
+    releasePropertiesFile.inputStream().use { releaseProperties.load(it) }
+}
+val releaseKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+val hasReleaseSigning = releaseKeys.all { !releaseProperties.getProperty(it).isNullOrBlank() } &&
+    file(releaseProperties.getProperty("storeFile") ?: "").isFile
+
+// Never silently produce an unsigned or debug-signed release APK/AAB.
+gradle.taskGraph.whenReady { graph ->
+    if (graph.allTasks.any { task ->
+            task.project == project &&
+                task.name.matches(Regex("(?i)(assemble|bundle|package|sign).*release.*"))
+        } && !hasReleaseSigning) {
+        throw GradleException("Release signing is not configured. See docs/release-signing.md.")
+    }
+}
+
 
 android {
     namespace = "com.rizful.molstr"
@@ -33,11 +56,20 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseProperties.getProperty("storeFile"))
+                storePassword = releaseProperties.getProperty("storePassword")
+                keyAlias = releaseProperties.getProperty("keyAlias")
+                keyPassword = releaseProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 }

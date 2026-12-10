@@ -50,6 +50,13 @@ void main() {
   });
 
   group('amounts', () {
+    test('sats conversion rejects invalid values before multiplication', () {
+      for (final sats in [0, -1, 2100000000000001, 9223372036854775807]) {
+        expect(() => satsToMsats(sats), throwsFormatException);
+      }
+      expect(satsToMsats(2100000000000000), 2100000000000000000);
+    });
+
     test('sats convert to msats and validate against limits', () {
       expect(satsToMsats(21), 21000);
       final params = LnurlPayParams.fromJson({

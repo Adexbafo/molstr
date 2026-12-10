@@ -179,6 +179,7 @@ class _MemoryRelayService extends RelayService {
     NostrEvent event,
     List<String> relays, {
     Duration timeout = const Duration(seconds: 5),
+    void Function(String relay, String status)? onRelayResult,
   }) async {
     publishedEvent = event;
     return {for (final relay in relays) relay: 'ok'};

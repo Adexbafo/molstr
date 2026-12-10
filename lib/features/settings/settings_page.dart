@@ -18,6 +18,7 @@ import '../profile/user_profile_page.dart';
 import '../donate/support_molstr.dart';
 import 'export_key_page.dart';
 import 'tor_proxy_settings_card.dart';
+import 'zap_verification_privacy_notice.dart';
 
 /// Public profile supplied by the MolStr developer for private feedback.
 const molstrFeedbackNpub =
@@ -890,6 +891,8 @@ class _SettingsPageState extends State<SettingsPage> {
               'storing them. They will see your IP address.',
         ),
         const SizedBox(height: 12),
+        const ZapVerificationPrivacyNotice(),
+        const SizedBox(height: 12),
         TorProxySettingsCard(service: widget.torProxyService),
         const Divider(height: 44),
         Text('Help & About', style: textTheme.headlineSmall),
@@ -918,6 +921,16 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: const Text('Private feedback'),
                 subtitle: const Text('Open the MolStr profile and tap Message'),
                 onTap: _openFeedbackProfile,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.code),
+                title: const Text('Source code'),
+                subtitle: const Text('View MolStr on GitHub'),
+                onTap: () => launchUrl(
+                  Uri.parse('https://github.com/Adexbafo/molstr'),
+                  mode: LaunchMode.externalApplication,
+                ),
               ),
               const Divider(height: 1),
               ListTile(

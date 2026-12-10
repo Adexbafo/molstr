@@ -1,5 +1,9 @@
 # MolStr roadmap
 
+This is a historical planning document; milestones may not reflect the current
+implementation. For zap and payment restrictions, see
+[zap security status](zap-security-status.md).
+
 ## Milestone 1: done
 
 - Multiple accounts, sign-out, keys in secure storage
@@ -37,7 +41,9 @@
 ## Known limits
 
 - Counts are observed on your selected relays, not network totals.
-- Zap amounts come from the sender-signed request in each receipt. Payment itself is not yet verified against the recipient's Lightning server.
+- Zap receipt verification is disabled: totals, senders and zap notifications
+  are hidden, not verified zero. Connected-wallet zap payments are blocked.
+  A provider receipt is an assertion, not independent proof of payment.
 - Home shows recent notes from your relays. It is not follow-based yet.
 - Image uploads skip the privacy notice that video uploads show.
 - Relays see your IP address unless Tor is enabled.

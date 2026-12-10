@@ -47,6 +47,7 @@ class NoteCard extends StatelessWidget {
     required this.loadImages,
     this.engagement,
     this.inThread = false,
+    this.onInteractionPublished,
     this.showReplyContext = false,
   });
 
@@ -56,6 +57,7 @@ class NoteCard extends StatelessWidget {
   final bool loadImages;
   final NoteEngagement? engagement;
   final bool inThread;
+  final VoidCallback? onInteractionPublished;
   final bool showReplyContext;
 
   void _openAuthor(BuildContext context) {
@@ -391,13 +393,6 @@ class NoteCard extends StatelessWidget {
                           ],
                         ),
                       ),
-                    if (engagement?.zapSenders.isNotEmpty ?? false)
-                      ZapSenderAvatars(
-                        senders: engagement!.zapSenders,
-                        recipient:
-                            profile?.bestName ?? shortNpub(event.authorNpub),
-                        loadImages: loadImages,
-                      ),
                   ],
                 ),
                 if (event.kind == 1)
@@ -407,6 +402,7 @@ class NoteCard extends StatelessWidget {
                     loadImages: loadImages,
                     engagement: engagement,
                     inThread: inThread,
+                    onInteractionPublished: onInteractionPublished,
                     showReplyContext: showReplyContext,
                   ),
               ],

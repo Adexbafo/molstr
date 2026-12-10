@@ -18,8 +18,13 @@ class IngressLimits {
   /// Most tags a single event may carry.
   static const maxTagCount = 512;
 
-  /// Longest single tag value accepted.
+  /// Longest ordinary tag value accepted.
   static const maxTagValueLength = 2048;
+
+  /// Narrow exceptions for kind-9735 receipt payloads. These match the later
+  /// verification-stage limits and do not make a receipt trusted.
+  static const maxZapDescriptionLength = 16384;
+  static const maxZapInvoiceLength = 4096;
 
   /// Largest `limit` we send in a REQ filter (NIP-01 recommend 500).
   static const maxQueryLimit = 500;
@@ -39,8 +44,14 @@ class IngressLimits {
     if (tags.length > maxTagCount) return false;
     for (final tag in tags) {
       if (tag is! List) continue;
-      for (final item in tag) {
-        if (item is String && item.length > maxTagValueLength) return false;
+      for (var index = 0; index < tag.length; index++) {
+        final item = tag[index];
+        var limit = maxTagValueLength;
+        if (event['kind'] == 9735 && index == 1 && tag.isNotEmpty) {
+          if (tag[0] == 'description') limit = maxZapDescriptionLength;
+          if (tag[0] == 'bolt11') limit = maxZapInvoiceLength;
+        }
+        if (item is String && item.length > limit) return false;
       }
     }
     return true;

@@ -1,4 +1,3 @@
-
 import 'package:http/http.dart' as http;
 import '../nostr/safe_json.dart';
 
@@ -125,7 +124,13 @@ Future<LnurlPayParams> fetchLnurlPayParams(LightningAddress address) async {
   }
 }
 
-int satsToMsats(int sats) => sats * 1000;
+int satsToMsats(int sats) {
+  // Bound before multiplication to prevent native-int overflow or wrapping.
+  if (sats <= 0 || sats > 2100000000000000) {
+    throw const FormatException('Invalid zap amount.');
+  }
+  return sats * 1000;
+}
 
 void validateAmountMsats(int amountMsats, LnurlPayParams params) {
   if (amountMsats < params.minSendable) {

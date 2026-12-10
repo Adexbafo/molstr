@@ -42,9 +42,10 @@ class _NoteTextState extends State<NoteText> {
             const SnackBar(content: Text('Could not open this link.')));
       }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Could not open this link.')));
+      }
     }
   }
 
@@ -80,8 +81,9 @@ class _NoteTextState extends State<NoteText> {
     var last = 0;
     for (final match in pattern.allMatches(content)) {
       if (match.start < last) continue;
-      if (match.start > last)
+      if (match.start > last) {
         spans.add(TextSpan(text: content.substring(last, match.start)));
+      }
       final value = match.group(0)!;
       if (!value.startsWith('#')) {
         var end = match.end;
@@ -111,8 +113,9 @@ class _NoteTextState extends State<NoteText> {
         } else {
           spans.add(TextSpan(text: url));
         }
-        if (end < match.end)
+        if (end < match.end) {
           spans.add(TextSpan(text: content.substring(end, match.end)));
+        }
       } else {
         final icon = _hashtagIcon(value.substring(1).toLowerCase());
         spans.add(TextSpan(text: value, style: tagStyle));

@@ -21,6 +21,7 @@ class PollCard extends StatefulWidget {
     required this.loadImages,
     this.engagement,
     this.inThread = false,
+    this.onInteractionPublished,
   });
 
   final PollData poll;
@@ -29,6 +30,7 @@ class PollCard extends StatefulWidget {
   final bool loadImages;
   final NoteEngagement? engagement;
   final bool inThread;
+  final VoidCallback? onInteractionPublished;
 
   @override
   State<PollCard> createState() => _PollCardState();
@@ -164,12 +166,16 @@ class _PollCardState extends State<PollCard> {
         _selected.clear();
         _changingVote = false;
         _message(
-          'Vote published to $accepted relay${accepted == 1 ? '' : 's'}.',
+          'Vote published to at least $accepted relay${accepted == 1 ? '' : 's'}.',
         );
         await _loadResults();
       } else {
         _message('No relay accepted your vote.');
       }
+    } on PublishOutcomeUnknown {
+      _message('Could not confirm the vote. Check the poll before retrying.');
+    } catch (_) {
+      _message('Could not sign or publish the vote.');
     } finally {
       if (mounted) setState(() => _voting = false);
     }
@@ -373,6 +379,7 @@ class _PollCardState extends State<PollCard> {
               loadImages: widget.loadImages,
               engagement: widget.engagement,
               inThread: widget.inThread,
+              onInteractionPublished: widget.onInteractionPublished,
             ),
           ],
         ),

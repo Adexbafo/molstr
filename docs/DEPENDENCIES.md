@@ -1,8 +1,13 @@
 # Dependency audit — Group E5 (security hardening)
 
-Audit date: 2026-12-01 · Flutter 3.50.1 stable · Dart 3.14.0 · `pubspec.lock` committed (exact resolution).
+Historical Group E5 audit date: 2026-12-01; recorded with Flutter 3.50.1 and
+Dart 3.14.0. The table below is not a current security or vulnerability
+assessment. Versions and “Latest” comparisons are historical.
+The app's `pubspec.yaml` and `pubspec.lock` are the source of truth for Dart
+constraints and resolutions; SDK changes or a new `flutter pub get` can
+change the lockfile. Additions after the audit are listed separately below.
 
-## Direct dependencies (pinned set, from `pubspec.yaml`)
+## Historical direct dependencies
 
 Day 8 adds `package_info_plus` 10.2.2 for installed version/build metadata.
 It was not part of the audit dated above; review it as part of release
@@ -35,11 +40,37 @@ Dev: `flutter_lints` 5.0.0 (6.0.0 available), `flutter_launcher_icons` 0.14.4, `
 - **Security-critical packages** (`bip340`, `flutter_secure_storage`, `ndk`, `socks5_proxy`, `web_socket_channel`, `crypto`): upgrade in dedicated commits with the full test suite plus manual signer/relay smoke tests. Never bundled with feature work.
 - **Known-major-behind packages** (`go_router`, `cupertino_icons`, `flutter_lints`): planned upgrades tracked here; each major bump gets its own review because they can change platform-channel behavior.
 - **2026-12-01 Android toolchain fix**: Flutter ≥3.47 ships AGP 9; with the template's `android.builtInKotlin=false`, plugins that neither apply KGP nor support built-in Kotlin (file_picker 11) fail to compile. file_picker/share_plus/flutter_secure_storage upgraded together; verified `flutter build apk --debug` path via analyzer+tests (KGP warnings for these two plugins are now gone).
-- **Advisory check**: run `dart pub outdated` and review each direct dep's changelog at upgrade time. pub.dev has no offline advisory database; this file is the audit record. No currently pinned version has a known published vulnerability advisory as of the audit date.
-- The full resolved tree snapshot is committed as `docs/dependency_tree.txt` (regenerate with `flutter pub deps --style=compact`).
+- **Advisory check**: `flutter pub outdated` and changelogs help identify
+  upgrades but are not vulnerability scanners. Review current Dart, Rust and
+  native-library advisories separately before a release.
+- `docs/dependency_tree.txt` may contain a placeholder or an older snapshot.
+  After resolving dependencies with the intended Flutter SDK, regenerate it
+  locally with `flutter pub deps --style=compact > docs/dependency_tree.tmp &&
+  mv docs/dependency_tree.tmp docs/dependency_tree.txt`, then review both that
+  file and `pubspec.lock` for unintended changes.
+
+## Additions requiring review
+
+| Dependency | Current declaration | Purpose and limitations |
+|---|---|---|
+| `sqlite3` | Exact `2.9.4` | Dart FFI binding for the isolated experimental replay store. Linux needs a compatible native SQLite library; Android and release packaging are not established. |
+| `molstr_bolt11` | Local path `packages/molstr_bolt11` | Experimental signed-invoice validation; Rust `lightning-invoice` is pinned to `0.34.2` and its Cargo dependencies are recorded in the package's `rust/Cargo.lock`. |
+| `flutter_local_notifications` | `^22.3.3` | Notification integration; review current transitive dependencies and platform requirements. |
+
+These additions were not covered by the historical audit above. Review their
+licenses, advisories, update policies, native builds and platform support before
+release. A dependency tree alone does not establish security or reproducibility.
 
 ## Supply-chain notes
 
-- `ndk` compiles Rust via `flutter_rust_bridge` at build time — builds require a Rust toolchain; treat toolchain version bumps in `ndk` updates as security-relevant.
-- No git dependencies, no path dependencies, no dependency overrides: everything resolves from pub.dev.
-- `pubspec.lock` is committed for the app; CI and contributors get identical trees.
+- `ndk` and the local BOLT11 package use Rust/native build tooling. The local
+  package's Cargo lockfile and `--locked` build pin its Rust dependency graph;
+  platform toolchains and native libraries are separate build inputs.
+- `molstr_bolt11` is a local path dependency, so its tracked source and Cargo
+  lockfile must be included with the app. Other dependencies and their sources
+  should be reviewed from the actual resolved lockfiles rather than assumed.
+- `pubspec.lock` records the app's resolved Dart packages. Reproducible builds
+  also require matching SDKs, native toolchains, dependencies and platform
+  inputs; the lockfile alone does not guarantee identical builds.
+- Flathub, Android native assets and production replay-store packaging remain
+  unverified. See [zap security status](zap-security-status.md).

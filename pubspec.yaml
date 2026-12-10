@@ -25,8 +25,11 @@ dependencies:
   crypto: ^3.0.8
   file_picker: ^13.4.1
   ndk: ^0.10.1
+  molstr_bolt11:
+    path: packages/molstr_bolt11
   share_plus: ^13.3.1
   flutter_local_notifications: ^22.3.3
+  sqlite3: 2.9.4
   
 
 dev_dependencies:

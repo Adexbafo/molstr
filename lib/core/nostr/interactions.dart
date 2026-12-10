@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,6 +9,11 @@ import 'identity_service.dart';
 import 'nip19.dart';
 import 'nostr_event.dart';
 import 'relay_service.dart';
+
+/// A relay may have received an event even if its acknowledgement was lost.
+class PublishOutcomeUnknown implements Exception {
+  const PublishOutcomeUnknown();
+}
 
 class Interactions {
   Interactions({
@@ -42,10 +48,37 @@ class Interactions {
   }
 
   Future<int> _publish(NostrEvent event) async {
-    final results = await relayService.publishEvent(event, relays);
-    final accepted = results.values.where((v) => v == 'ok').length;
-    if (accepted > 0) onPublished?.call();
-    return accepted;
+    // Start every relay publish as before, but unblock the UI once any one
+    // relay explicitly accepts the exact signed event. Remaining requests keep
+    // running; a timeout alone is never treated as success or definite failure.
+    final first = Completer<int>();
+    void onResult(String relay, String status) {
+      if (status == 'ok' && !first.isCompleted) first.complete(1);
+    }
+
+    try {
+      final pending =
+          relayService.publishEvent(event, relays, onRelayResult: onResult);
+      unawaited(pending.then((results) {
+        if (first.isCompleted) return;
+        final accepted = results.values.where((v) => v == 'ok').length;
+        if (accepted > 0) {
+          first.complete(accepted);
+        } else if (results.values.any((v) =>
+            v == 'timeout' || v == 'failed' || v == 'connection closed')) {
+          first.completeError(const PublishOutcomeUnknown());
+        } else {
+          first.complete(0);
+        }
+      }, onError: (Object error, StackTrace stack) {
+        if (!first.isCompleted) first.completeError(error, stack);
+      }));
+      final accepted = await first.future;
+      if (accepted > 0) onPublished?.call();
+      return accepted;
+    } catch (_) {
+      rethrow;
+    }
   }
 
   /// NIP-25 reaction.

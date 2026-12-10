@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:molstr/core/nostr/nostr_event.dart';
+import 'package:molstr/core/nostr/live_subscription.dart';
 import 'package:molstr/core/nostr/relay_service.dart';
 import 'package:molstr/features/notifications/notifications_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,6 +22,23 @@ void main() {
       tags: tags,
     );
   }
+
+  test(
+      'unverified zaps cannot appear as notifications or increment live unread',
+      () {
+    final target = signed('11', 1, 'target', 1700000000);
+    final receipt = signed('22', 9735, '', 1700000001, tags: [
+      ['p', target.pubkey],
+      ['e', target.id],
+    ]);
+    final like = signed('33', 7, '+', 1700000002, tags: [
+      ['p', target.pubkey],
+      ['e', target.id],
+    ]);
+    expect(collapseNotifications([receipt, like], target.pubkey), [like]);
+    expect(
+        notificationLiveFilter(target.pubkey)['kinds'], isNot(contains(9735)));
+  });
 
   group('resolveNotificationTarget (day-3 beta #2)', () {
     test('reply notification opens the ORIGINAL note, not the reply', () async {
@@ -104,8 +122,7 @@ void main() {
 
 /// Fake RelayService that answers queryEvents from a fixed map.
 class _FakeRelayService extends RelayService {
-  _FakeRelayService()
-      : super(preferences: null);
+  _FakeRelayService() : super(preferences: null);
 
   final map = <String, NostrEvent>{};
 
@@ -115,10 +132,7 @@ class _FakeRelayService extends RelayService {
     List<String> relays,
   ) async {
     final ids = (filter['ids'] as List?)?.cast<String>() ?? const [];
-    final hits = ids
-        .where(map.containsKey)
-        .map((id) => map[id]!)
-        .toList();
+    final hits = ids.where(map.containsKey).map((id) => map[id]!).toList();
     return RelayQueryResult(events: hits, respondingRelays: relays.length);
   }
 }

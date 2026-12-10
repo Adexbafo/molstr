@@ -2,15 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../nostr/note_engagement.dart';
+
 /// Watches a note's zap total after you close a zap sheet, so the note card
 /// updates when a receipt appears, without a manual refresh.
 ///
 /// Totals come from the normal engagement query, which counts only receipts
-/// that validate against a signed zap request. A watch never marks a payment
-/// as complete on its own.
+/// that pass receipt verification. Receipt verification is currently disabled;
+/// a watch never marks a payment as complete on its own.
 class ZapWatch extends ChangeNotifier {
   ZapWatch({
-    this.interval = const Duration(seconds: 10),
+    this.interval = const Duration(seconds: 5),
     this.limit = const Duration(minutes: 2),
   });
 
@@ -24,10 +26,14 @@ class ZapWatch extends ChangeNotifier {
   final Duration limit;
 
   final Map<String, int> _observed = {};
+  final Map<String, NoteEngagement> _observedEngagement = {};
   final Map<String, Timer> _timers = {};
 
   /// The highest zap total seen for [noteId] during this session.
   int observedFor(String noteId) => _observed[noteId] ?? 0;
+
+  /// Verified relay-observed senders from the latest successful watch.
+  NoteEngagement? engagementFor(String noteId) => _observedEngagement[noteId];
 
   /// Whether a watch for [noteId] is still running.
   bool isPending(String noteId) => _timers.containsKey(noteId);
@@ -39,6 +45,8 @@ class ZapWatch extends ChangeNotifier {
     required String noteId,
     required int baseline,
     required Future<int> Function() fetchTotal,
+    Future<NoteEngagement?> Function(void Function(NoteEngagement))?
+        fetchEngagement,
   }) {
     _timers.remove(noteId)?.cancel();
 
@@ -53,8 +61,18 @@ class ZapWatch extends ChangeNotifier {
       if (busy || !isCurrent()) return;
       busy = true;
       int? total;
+      NoteEngagement? engagement;
       try {
-        total = await fetchTotal();
+        if (fetchEngagement != null) {
+          engagement = await fetchEngagement((partial) {
+            if (!isCurrent() || partial.zapSats <= baseline) return;
+            _observedEngagement[noteId] = partial;
+            _record(noteId, partial.zapSats);
+          });
+          total = engagement?.zapSats;
+        } else {
+          total = await fetchTotal();
+        }
       } catch (_) {
         // A failed query is tried again on the next tick.
         total = null;
@@ -64,6 +82,7 @@ class ZapWatch extends ChangeNotifier {
 
       if (!isCurrent()) return;
       if (total != null && total > baseline) {
+        if (engagement != null) _observedEngagement[noteId] = engagement;
         _record(noteId, total);
         _stop(noteId);
       }

@@ -1,0 +1,11 @@
+[package]
+name = "molstr_bolt11"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+lightning-invoice = { version = "=0.34.2", features = ["std"] }

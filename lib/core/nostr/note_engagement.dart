@@ -138,7 +138,7 @@ Map<String, NoteEngagement> tallyNoteEngagement({
       if (targetId != null && ids.contains(targetId)) {
         likeAuthors[targetId]!.add(event.pubkey);
       }
-    } else if (event.kind == 6) {
+    } else if (event.kind == 6 || event.kind == 16) {
       final targetId = _lastEventReference(event.tags);
       if (targetId != null && ids.contains(targetId)) {
         repostAuthors[targetId]!.add(event.pubkey);
@@ -215,10 +215,7 @@ NoteInteractions buildNoteInteractions({
         quotesById.putIfAbsent(event.id, () => event);
       }
 
-      final referencesEvent = event.tags.any(
-        (tag) => tag.length >= 2 && tag[0] == 'e' && tag[1] == targetId,
-      );
-      if (referencesEvent) {
+      if (directReplyTarget(event.tags) == targetId) {
         repliesById.putIfAbsent(event.id, () => event);
       }
     } else if (event.kind == 7) {
@@ -229,7 +226,7 @@ NoteInteractions buildNoteInteractions({
       if (existing == null || event.createdAt > existing.createdAt) {
         likesByAuthor[event.pubkey] = event;
       }
-    } else if (event.kind == 6) {
+    } else if (event.kind == 6 || event.kind == 16) {
       if (_lastEventReference(event.tags) != targetId) continue;
 
       final existing = repostsByAuthor[event.pubkey];

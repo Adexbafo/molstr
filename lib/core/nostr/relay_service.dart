@@ -51,15 +51,51 @@ class _VerifiedEvent {
 List<_VerifiedEvent> _verifyRawEvents(List<_RawEvent> rawEvents) {
   final result = <_VerifiedEvent>[];
 
+  // The same signed event is often delivered by every relay. Cache only an
+  // exact copy of all signed fields and the signature, never by ID alone:
+  // a forged event claiming a real ID must not inherit verification.
+  final verifiedCopies = <String, NostrEvent>{};
   for (final raw in rawEvents) {
-    final event = NostrEvent.fromJsonVerified(raw.json);
-    if (event != null) {
-      result.add(_VerifiedEvent(event, raw.relay));
+    final json = raw.json;
+    final key = jsonEncode([
+      json['id'],
+      json['pubkey'],
+      json['created_at'],
+      json['kind'],
+      json['tags'],
+      json['content'],
+      json['sig']
+    ]);
+    var event = verifiedCopies[key];
+    if (event == null) {
+      event = NostrEvent.fromJsonVerified(json);
+      if (event == null) continue;
+      verifiedCopies[key] = event;
     }
+    result.add(_VerifiedEvent(event, raw.relay));
   }
 
   return result;
 }
+
+typedef _TallyInput = ({
+  List<String> ids,
+  List<NostrEvent> events,
+  Map<String, String> names,
+  Map<String, ProfileMetadata> profiles,
+});
+
+Map<String, NoteEngagement> _tallyOnWorker(_TallyInput input) =>
+    tallyNoteEngagement(
+        noteIds: input.ids,
+        verifiedEvents: input.events,
+        senderNames: input.names,
+        senderProfiles: input.profiles);
+
+List<String> _zapSendersOnWorker(List<NostrEvent> events) => {
+      for (final event in events)
+        if (event.kind == 9735) validateZapReceipt(event)?.senderPubkey,
+    }.whereType<String>().toList();
 
 class RelayQueryResult {
   const RelayQueryResult({
@@ -113,6 +149,7 @@ class RelayService {
     NostrEvent event,
     List<String> relays, {
     Duration timeout = const Duration(seconds: 5),
+    void Function(String relay, String status)? onRelayResult,
   }) async {
     final results = <String, String>{};
 
@@ -169,6 +206,12 @@ class RelayService {
         results[relayUrl] = 'failed';
         debugLog('MolStr: publish failed on $relayUrl: $error');
       } finally {
+        final status = results[relayUrl];
+        if (status != null && onRelayResult != null) {
+          try {
+            onRelayResult(relayUrl, status);
+          } catch (_) {/* Observer cannot interrupt delivery. */}
+        }
         unawaited(subscription?.cancel());
         final sink = channel?.sink;
         if (sink != null) {
@@ -416,8 +459,9 @@ class RelayService {
 
   Future<Map<String, NoteEngagement>> fetchNoteEngagement(
     Iterable<String> noteIds,
-    List<String> relays,
-  ) async {
+    List<String> relays, {
+    void Function(Map<String, NoteEngagement> counts)? onPartial,
+  }) async {
     final ids = noteIds.toSet().take(60).toList();
     if (ids.isEmpty || relays.isEmpty) return const {};
 
@@ -430,7 +474,7 @@ class RelayService {
           relayUrl,
           [
             {
-              'kinds': [1, 6, 7, 9735],
+              'kinds': [1, 6, 7, 16, 9735],
               '#e': ids,
               'limit': 300,
             },
@@ -456,32 +500,32 @@ class RelayService {
 
     final verified = await compute(_verifyRawEvents, raw);
 
-    // Day-3 beta #7: zap senders are public (the embedded kind-9734 request
-    // carries their pubkey). Resolve their kind-0 profiles so the feed shows
-    // names instead of raw npubs.
+    final events = verified.map((item) => item.event).toList();
     final senderNames = <String, String>{};
     final senderProfiles = <String, ProfileMetadata>{};
-    final senders = {
-      for (final item in verified)
-        if (item.event.kind == 9735)
-          validateZapReceipt(item.event)?.senderPubkey,
-    }.whereType<String>().toList();
+    final input = (
+      ids: ids,
+      events: events,
+      names: senderNames,
+      profiles: senderProfiles
+    );
+    // Surface signed, verified receipt attribution before waiting for optional
+    // author metadata. Fallback npubs require no extra network access.
+    if (onPartial != null) {
+      final partial = await compute(_tallyOnWorker, input);
+      try {
+        onPartial(partial);
+      } catch (_) {/* Observer cannot affect the query. */}
+    }
+    final senders = await compute(_zapSendersOnWorker, events);
     if (senders.isNotEmpty) {
-      senderProfiles.addAll(await _fetchProfiles(
-        responding,
-        senders.take(60).toList(),
-      ));
+      senderProfiles
+          .addAll(await _fetchProfiles(responding, senders.take(60).toList()));
       senderProfiles.forEach((pubkey, profile) {
         senderNames[pubkey] = profile.bestName;
       });
     }
-
-    final counts = tallyNoteEngagement(
-      noteIds: ids,
-      verifiedEvents: verified.map((item) => item.event),
-      senderNames: senderNames,
-      senderProfiles: senderProfiles,
-    );
+    final counts = await compute(_tallyOnWorker, input);
 
     debugLog(
       'MolStr: counted ${verified.length} verified interaction deliveries '
@@ -507,7 +551,7 @@ class RelayService {
           relayUrl,
           [
             {
-              'kinds': [1, 6, 7, 9735],
+              'kinds': [1, 6, 7, 16, 9735],
               '#e': [eventId],
               'limit': 200,
             },
@@ -689,7 +733,7 @@ class RelayService {
 
       subscription = channel.stream.listen(
         (raw) {
-          if (raw is! String) return;
+          if (done.isCompleted || raw is! String) return;
           // Group E3: drop oversized frames before any parsing.
           if (!IngressLimits.acceptMessage(raw)) return;
           try {
@@ -702,6 +746,9 @@ class RelayService {
               if (rawEvent is Map<String, dynamic> &&
                   IngressLimits.acceptEvent(rawEvent)) {
                 events.add(rawEvent);
+                // Relays are untrusted and can ignore REQ limits. Bound the
+                // total events retained from each subscription, too.
+                if (events.length >= IngressLimits.maxQueryLimit) finish();
               }
             } else if ((type == 'EOSE' || type == 'CLOSED') &&
                 message[1] == subId) {

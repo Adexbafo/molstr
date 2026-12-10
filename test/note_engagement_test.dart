@@ -147,7 +147,7 @@ void main() {
     expect(details.likes.single.pubkey, like.pubkey);
   });
 
-  test('parses zap receipt amount and sums zaps per note', () {
+  test('does not count unverified zap receipts', () {
     final target = signed('11', 1, 'Zapped note', 1700000000);
     final zapRequest = signed(
       '88',
@@ -177,14 +177,14 @@ void main() {
       verifiedEvents: [zapReceipt],
     );
 
-    expect(counts[target.id]!.zapSats, 21);
+    expect(counts[target.id]!.zapSats, 0);
     expect(formatSats(21), '21');
     expect(formatSats(2500), '2.5k');
     expect(formatSats(1200000), '1.2M');
   });
 
   group('zap sender names (day-3 beta #7)', () {
-    test('records verified zap senders by display name', () {
+    test('does not attribute an unverified receipt even with a profile', () {
       final target = signed('11', 1, 'Zapped note', 1700000000);
       final zapRequest = signed(
         '88',
@@ -215,15 +215,12 @@ void main() {
         senderNames: {zapRequest.pubkey: 'Satoshi'},
       );
 
-      expect(counts[target.id]!.zapSats, 21);
-      expect(counts[target.id]!.zapSenderNames, ['Satoshi']);
-      final sender = counts[target.id]!.zapSenders.single;
-      expect(sender.pubkey, zapRequest.pubkey);
-      expect(sender.name, 'Satoshi');
-      expect(sender.sats, 21);
+      expect(counts[target.id]!.zapSats, 0);
+      expect(counts[target.id]!.zapSenderNames, isEmpty);
+      expect(counts[target.id]!.zapSenders, isEmpty);
     });
 
-    test('falls back to npub when no display name is supplied', () {
+    test('does not show fallback identities from unverified receipts', () {
       final target = signed('11', 1, 'Zapped note', 1700000000);
       final zapRequest = signed(
         '88',
@@ -253,9 +250,8 @@ void main() {
         verifiedEvents: [zapReceipt],
       );
 
-      final sender = counts[target.id]!.zapSenderNames.single;
-      // Without a resolved name we surface a short npub.
-      expect(sender.startsWith('npub'), isTrue);
+      expect(counts[target.id]!.zapSenderNames, isEmpty);
+      expect(counts[target.id]!.zapSenders, isEmpty);
     });
   });
 }

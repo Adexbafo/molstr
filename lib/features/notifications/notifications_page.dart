@@ -74,7 +74,7 @@ List<NostrEvent> collapseNotifications(Iterable<NostrEvent> input, String me) {
   final byId = <String, NostrEvent>{};
   final contacts = <String, NostrEvent>{};
   for (final event in input) {
-    if (event.pubkey == me) continue;
+    if (event.pubkey == me || event.kind == 9735) continue;
     if (event.kind == 3) {
       final previous = contacts[event.pubkey];
       if (previous == null ||
@@ -159,6 +159,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
       filter: notificationLiveFilter(me),
       onEvent: (event, _) {
         if (event.kind != 3 &&
+            event.kind != 9735 &&
             event.pubkey != me &&
             UnreadInbox.instance.activeDestination !=
                 MolStrTab.notifications.index) {
@@ -191,7 +192,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
     final query = await widget.relayService.queryEvents(
       {
-        'kinds': [1, 3, 6, 7, 9735, 1018],
+        'kinds': [1, 3, 6, 7, 1018],
         '#p': [pubkey],
         'limit': 100,
       },
@@ -242,7 +243,6 @@ class _NotificationsPageState extends State<NotificationsPage> {
       6 => 'reposted your note',
       7 => 'liked your note',
       1018 => 'voted on your poll',
-      9735 => 'zapped you ${parseZapReceiptAmountMsats(event) ~/ 1000} sats',
       _ => 'interacted with you',
     };
   }
@@ -348,7 +348,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
             children: [
               Expanded(
                 child: Text(
-                  'Notifications observed on your selected relays.',
+                  'Notifications observed on your selected relays. '
+                  'Zap notifications are temporarily unavailable.',
                   style: textTheme.bodySmall?.copyWith(color: tokens.textMuted),
                 ),
               ),
@@ -396,7 +397,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Replies, likes, reposts, and zaps from your '
+                              'Replies, likes, and reposts from your '
                               'selected relays appear here.',
                               style: textTheme.bodySmall
                                   ?.copyWith(color: tokens.textMuted),

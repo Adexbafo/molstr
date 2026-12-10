@@ -6,6 +6,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../network/tor_proxy_service.dart';
 import 'nostr_event.dart';
+import 'ingress_limits.dart';
 import 'safe_json.dart';
 
 /// Delay before reconnecting after [attempt] failures: 2s, 4s, 8s ... max 60s.
@@ -28,7 +29,7 @@ Map<String, dynamic> giftWrapLiveFilter(String pubkey) => {
 /// Interactions aimed at [pubkey]: replies, reposts, reactions, zaps, votes,
 /// and follows. These are not backdated.
 Map<String, dynamic> notificationLiveFilter(String pubkey) => {
-      'kinds': [1, 3, 6, 7, 1018, 9735],
+      'kinds': [1, 3, 6, 7, 1018],
       '#p': [pubkey.toLowerCase()],
       'since': _unixNow() - 300,
       'limit': 100,
@@ -94,7 +95,9 @@ class LiveSubscription {
   }
 
   void _handle(String relay, dynamic raw) {
-    if (raw is! String || !_running) return;
+    if (raw is! String || !_running || !IngressLimits.acceptMessage(raw)) {
+      return;
+    }
     try {
       final message = safeJsonDecode(raw);
       if (message is! List || message.length < 2) return;
@@ -102,16 +105,19 @@ class LiveSubscription {
 
       if (message[0] == 'EVENT' && message.length >= 3) {
         final json = message[2];
-        if (json is! Map<String, dynamic>) return;
+        if (json is! Map<String, dynamic> || !IngressLimits.acceptEvent(json)) {
+          return;
+        }
         final id = json['id'];
-        if (id is! String) return;
-        if (!_seenIds.add(id)) return;
-        if (_seenIds.length > 5000) _seenIds.clear();
+        if (id is! String || _seenIds.contains(id)) return;
 
-        // Signature verification runs here. Volume is small for DMs and
-        // notifications; move it to an isolate if this ever grows.
+        // Do not let an invalid event poison the deduplication set: another
+        // relay may subsequently deliver the authentic event with that ID.
         final event = NostrEvent.fromJsonVerified(json);
-        if (event != null) onEvent(event, relay);
+        if (event == null) return;
+        _seenIds.add(event.id);
+        if (_seenIds.length > 5000) _seenIds.remove(_seenIds.first);
+        onEvent(event, relay);
       } else if (message[0] == 'CLOSED') {
         onStatus?.call(relay, 'closed by relay');
       }

@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import '../nostr/nostr_event.dart';
 import 'lnurl.dart';
+import 'zap_invoice_preflight.dart';
 import '../nostr/safe_json.dart';
 
 List<List<String>> buildZapRequestTags({
@@ -41,18 +42,29 @@ Future<String> fetchZapInvoice({
   required LnurlPayParams params,
   required NostrEvent zapRequest,
   required int amountMsats,
+  http.Client? client,
 }) async {
   validateAmountMsats(amountMsats, params);
-  if (zapRequest.kind != 9734) {
+  final amountTags = zapRequest.tags
+      .where((tag) => tag.isNotEmpty && tag[0] == 'amount')
+      .toList();
+  if (zapRequest.kind != 9734 ||
+      !zapRequest.verify() ||
+      amountTags.length != 1 ||
+      amountTags.single.length < 2 ||
+      amountTags.single[1] != amountMsats.toString()) {
     throw const FormatException('Invalid zap request.');
   }
+  final requestJson = jsonEncode(zapRequest.toJson());
   final callbackUri = Uri.parse(params.callback);
   final requestUri = callbackUri.replace(queryParameters: {
     ...callbackUri.queryParameters,
     'amount': amountMsats.toString(),
-    'nostr': jsonEncode(zapRequest.toJson()),
+    'nostr': requestJson,
   });
-  final res = await http.get(requestUri).timeout(const Duration(seconds: 12));
+  final res =
+      await (client == null ? http.get(requestUri) : client.get(requestUri))
+          .timeout(const Duration(seconds: 12));
   if (res.statusCode != 200) {
     throw Exception('Invoice request failed (${res.statusCode}).');
   }
@@ -62,12 +74,11 @@ Future<String> fetchZapInvoice({
     if (pr is! String || pr.isEmpty) {
       throw const FormatException('LNURL server did not return an invoice.');
     }
-    final lower = pr.toLowerCase();
-    if (!lower.startsWith('lnbc') &&
-        !lower.startsWith('lntb') &&
-        !lower.startsWith('lnbcrt')) {
-      throw const FormatException('LNURL server returned an invalid invoice.');
-    }
+    preflightZapInvoice(
+      invoice: pr,
+      expectedMsats: amountMsats,
+      requestJson: requestJson,
+    );
     return pr;
   } on FormatException {
     rethrow;

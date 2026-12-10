@@ -33,7 +33,8 @@ class SendRelay extends RelayService {
   @override
   Future<Map<String, String>> publishEvent(
       NostrEvent event, List<String> relays,
-      {Duration timeout = const Duration(seconds: 5)}) async {
+      {Duration timeout = const Duration(seconds: 5),
+      void Function(String relay, String status)? onRelayResult}) async {
     events.add(event);
     return {for (final relay in relays) relay: accept ? 'ok' : 'rejected'};
   }

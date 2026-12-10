@@ -58,6 +58,54 @@ void main() {
       );
     });
 
+    test('receipt exceptions apply only to named payload value positions', () {
+      Map<String, dynamic> receipt(List<List<String>> tags,
+              {int kind = 9735}) =>
+          _event()
+            ..['kind'] = kind
+            ..['tags'] = tags;
+      expect(
+          IngressLimits.acceptEvent(receipt([
+            ['description', 'x' * 16384]
+          ])),
+          isTrue);
+      expect(
+          IngressLimits.acceptEvent(receipt([
+            ['description', 'x' * 16385]
+          ])),
+          isFalse);
+      expect(
+          IngressLimits.acceptEvent(receipt([
+            ['bolt11', 'x' * 4096]
+          ])),
+          isTrue);
+      expect(
+          IngressLimits.acceptEvent(receipt([
+            ['bolt11', 'x' * 4097]
+          ])),
+          isFalse);
+      expect(
+          IngressLimits.acceptEvent(receipt([
+            ['other', 'x' * 2049]
+          ])),
+          isFalse);
+      expect(
+          IngressLimits.acceptEvent(receipt([
+            ['description', 'x', 'x' * 2049]
+          ])),
+          isFalse);
+      expect(
+          IngressLimits.acceptEvent(receipt([
+            ['description', 'x' * 2049]
+          ], kind: 1)),
+          isFalse);
+      expect(
+          IngressLimits.acceptEvent(receipt([
+            ['bolt11', 'x' * 2049]
+          ], kind: 1)),
+          isFalse);
+    });
+
     test('acceptEvent tolerates malformed tag shapes (verified later)', () {
       final weird = _event()..['tags'] = ['not-a-list', 42, null];
       expect(IngressLimits.acceptEvent(weird), isTrue);

@@ -48,7 +48,8 @@ void main() {
     );
   }
 
-  test('accepts a receipt with a validly signed embedded request', () {
+  test('rejects a signed request without authenticated provider and invoice',
+      () {
     final zap = request();
     final recipient = zap.tags.firstWhere((t) => t[0] == 'p')[1];
     final parsed = validateZapReceipt(
@@ -58,10 +59,7 @@ void main() {
       ),
     );
 
-    expect(parsed, isNotNull);
-    expect(parsed!.amountMsats, 21000);
-    expect(parsed.eventId, noteId);
-    expect(parsed.senderPubkey, zap.pubkey);
+    expect(parsed, isNull);
   });
 
   test('rejects a tampered embedded request', () {

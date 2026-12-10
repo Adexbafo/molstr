@@ -114,8 +114,9 @@ class _FakeRelayService extends RelayService {
   @override
   Future<Map<String, NoteEngagement>> fetchNoteEngagement(
     Iterable<String> noteIds,
-    List<String> relays,
-  ) async {
+    List<String> relays, {
+    void Function(Map<String, NoteEngagement> counts)? onPartial,
+  }) async {
     return const {};
   }
 }
@@ -318,8 +319,8 @@ void main() {
     PackageInfo.setMockInitialValues(
         appName: 'MolStr',
         packageName: 'com.example.molstr',
-        version: '0.1.0',
-        buildNumber: '1',
+        version: '4.2.3',
+        buildNumber: '45',
         buildSignature: '');
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -393,8 +394,9 @@ void main() {
         scrollable: find.byType(Scrollable).first);
     await tester.ensureVisible(find.text('Version'));
     await tester.pumpAndSettle();
-    expect(find.text('0.1.0 (build 1)'), findsOneWidget);
+    expect(find.text('4.2.3 (build 45)'), findsOneWidget);
     expect(find.text('Contributors'), findsOneWidget);
+    expect(find.text('Source code'), findsOneWidget);
     expect(find.text('Adexbafo\nMolStr Agent Mode'), findsOneWidget);
     await tester.ensureVisible(find.text('Licence'));
     await tester.pumpAndSettle();

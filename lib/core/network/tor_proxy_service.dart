@@ -91,6 +91,15 @@ class TorProxyConfig {
       };
 }
 
+/// A routed WebSocket and a best-effort immediate abort for its HTTP upgrade
+/// and established channel. Aborting also force-closes the owning HttpClient.
+class RoutedWebSocket {
+  RoutedWebSocket._(this.channel, this._abort);
+  final WebSocketChannel channel;
+  final void Function() _abort;
+  void abort() => _abort();
+}
+
 class TorProxyService {
   TorProxyService({required SharedPreferences preferences})
       : _preferences = preferences,
@@ -103,10 +112,31 @@ class TorProxyService {
   final List<WeakReference<HttpClient>> _httpClients = [];
   final List<WeakReference<Socket>> _liveSockets = [];
   final List<WeakReference<WebSocketChannel>> _liveChannels = [];
+  final Set<VoidCallback> _routingListeners = {};
   TorProxyConfig _config;
   int _generation = 0;
 
   TorProxyConfig get config => _config;
+
+  /// True only while this service controls the active HTTP override in the
+  /// current zone. A different or absent override must not be assumed to
+  /// enforce this service's Tor policy.
+  bool get isInstalled {
+    final current = HttpOverrides.current;
+    return identical(_installedService, this) &&
+        current is _TorProxyHttpOverrides &&
+        identical(current._service, this);
+  }
+
+  /// Changes whenever the active routing policy changes.
+  int get routingGeneration => _generation;
+
+  /// Callers with in-flight privacy-sensitive operations must cancel them
+  /// immediately when the routing policy changes.
+  void addRoutingListener(VoidCallback listener) =>
+      _routingListeners.add(listener);
+  void removeRoutingListener(VoidCallback listener) =>
+      _routingListeners.remove(listener);
 
   bool get isSupported =>
       !kIsWeb && defaultTargetPlatform != TargetPlatform.iOS;
@@ -124,7 +154,10 @@ class TorProxyService {
     return service.connectWebSocket(uri);
   }
 
-  WebSocketChannel connectWebSocket(Uri uri) {
+  WebSocketChannel connectWebSocket(Uri uri) =>
+      connectCancellableWebSocket(uri).channel;
+
+  RoutedWebSocket connectCancellableWebSocket(Uri uri) {
     // Dart's Uri gives ws/wss URLs without an explicit port a port of zero.
     // WebSocket.connect converts the URI to http/https while retaining that
     // zero; explicitly supply the WebSocket default before the conversion.
@@ -147,7 +180,14 @@ class TorProxyService {
         onError: (Object _) => client.close(force: true),
       ),
     );
-    return channel;
+    return RoutedWebSocket._(channel, () {
+      try {
+        client.close(force: true);
+      } catch (_) {}
+      try {
+        unawaited(channel.sink.close().catchError((_) {}));
+      } catch (_) {}
+    });
   }
 
   Future<TorProxyConfig> save({
@@ -176,6 +216,13 @@ class TorProxyService {
 
     _config = next;
     _generation++;
+    for (final listener in _routingListeners.toList()) {
+      try {
+        listener();
+      } catch (_) {
+        // One observer must not prevent enforcing the new routing policy.
+      }
+    }
     _refreshHttpClients();
     _closeLiveChannels();
     _closeLiveSockets();

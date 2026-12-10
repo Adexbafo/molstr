@@ -8,7 +8,6 @@ import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/nostr_lists.dart';
 import '../../core/nostr/note_engagement.dart';
 import '../../core/payments/monero.dart';
-import '../../core/payments/zap_watch.dart';
 import '../payments/monero_sheet.dart';
 import '../payments/zap_sheet.dart';
 import '../theme/app_design_tokens.dart';
@@ -23,6 +22,7 @@ class NoteActionBar extends StatefulWidget {
     this.engagement,
     this.inThread = false,
     this.showReplyContext = false,
+    this.onInteractionPublished,
   });
 
   final NostrEvent event;
@@ -31,6 +31,7 @@ class NoteActionBar extends StatefulWidget {
   final NoteEngagement? engagement;
   final bool inThread;
   final bool showReplyContext;
+  final VoidCallback? onInteractionPublished;
 
   @override
   State<NoteActionBar> createState() => _NoteActionBarState();
@@ -41,6 +42,7 @@ class _NoteActionBarState extends State<NoteActionBar> {
   int _replyDelta = 0;
   int _likeDelta = 0;
   int _repostDelta = 0;
+  int _quoteDelta = 0;
 
   bool _listStateLoaded = false;
   bool _listBusy = false;
@@ -59,11 +61,24 @@ class _NoteActionBarState extends State<NoteActionBar> {
   @override
   void didUpdateWidget(covariant NoteActionBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.event.id != widget.event.id ||
-        oldWidget.engagement != widget.engagement) {
-      _replyDelta = 0;
-      _likeDelta = 0;
-      _repostDelta = 0;
+    if (oldWidget.event.id != widget.event.id) {
+      _replyDelta = _likeDelta = _repostDelta = _quoteDelta = 0;
+    } else if (oldWidget.engagement != widget.engagement &&
+        oldWidget.engagement != null &&
+        widget.engagement != null) {
+      // A new snapshot may not yet contain our accepted event. Retire only
+      // the part of the local delta reflected by an increased relay count.
+      int remaining(int delta, int oldCount, int newCount) {
+        final increase = newCount > oldCount ? newCount - oldCount : 0;
+        return delta > increase ? delta - increase : 0;
+      }
+
+      final old = oldWidget.engagement!;
+      final next = widget.engagement!;
+      _replyDelta = remaining(_replyDelta, old.replies, next.replies);
+      _likeDelta = remaining(_likeDelta, old.likes, next.likes);
+      _repostDelta = remaining(_repostDelta, old.reposts, next.reposts);
+      _quoteDelta = remaining(_quoteDelta, old.quotes, next.quotes);
     }
     if (oldWidget.event.id != widget.event.id) {
       _refreshListFlags();
@@ -162,14 +177,6 @@ class _NoteActionBarState extends State<NoteActionBar> {
     });
   }
 
-  /// The zap total on this card: the engagement count, or a higher total
-  /// that a receipt watch has seen since.
-  int get _zapSatsShown {
-    final fromEngagement = widget.engagement?.zapSats ?? 0;
-    final observed = ZapWatch.instance.observedFor(widget.event.id);
-    return fromEngagement > observed ? fromEngagement : observed;
-  }
-
   String _recipientName() {
     final best = widget.profile?.bestName;
     if (best != null && best.isNotEmpty) return best;
@@ -197,10 +204,14 @@ class _NoteActionBarState extends State<NoteActionBar> {
       final ok = await action(interactions);
       _message(
         ok > 0
-            ? '$success on $ok relay${ok == 1 ? '' : 's'}.'
+            ? '$success on at least $ok relay${ok == 1 ? '' : 's'}.'
             : 'No relay accepted it.',
       );
       return ok > 0;
+    } on PublishOutcomeUnknown {
+      _message(
+          'Could not confirm publication. Check the note before retrying.');
+      return false;
     } catch (_) {
       _message('Could not sign or publish.');
       return false;
@@ -216,7 +227,10 @@ class _NoteActionBarState extends State<NoteActionBar> {
       return;
     }
     final ok = await _run((i) => i.like(widget.event), 'Liked');
-    if (ok && mounted) setState(() => _likeDelta++);
+    if (ok && mounted) {
+      setState(() => _likeDelta++);
+      widget.onInteractionPublished?.call();
+    }
   }
 
   Future<void> _openRepostOrQuote() async {
@@ -279,7 +293,10 @@ class _NoteActionBarState extends State<NoteActionBar> {
     );
     if (confirmed == true) {
       final ok = await _run((i) => i.repost(widget.event), 'Reposted');
-      if (ok && mounted) setState(() => _repostDelta++);
+      if (ok && mounted) {
+        setState(() => _repostDelta++);
+        widget.onInteractionPublished?.call();
+      }
     }
   }
 
@@ -332,16 +349,20 @@ class _NoteActionBarState extends State<NoteActionBar> {
     // assert (beta finding: quote red screen).
     if (commentary == null || commentary.isEmpty || !mounted) return;
     final ok = await _run((i) => i.quote(widget.event, commentary), 'Quoted');
-    if (ok && mounted) setState(() => _repostDelta++);
+    if (ok && mounted) {
+      setState(() => _quoteDelta++);
+      widget.onInteractionPublished?.call();
+    }
   }
 
-  void _openThread() {
+  void _openThread({int initialTab = 0}) {
     final interactions = InteractionsScope.of(context);
     if (interactions == null) return;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ThreadPage(
           parent: widget.event,
+          initialTab: initialTab,
           showReplyContext: widget.showReplyContext,
           parentProfile: widget.profile,
           interactions: interactions,
@@ -352,15 +373,6 @@ class _NoteActionBarState extends State<NoteActionBar> {
         ),
       ),
     );
-  }
-
-  /// Asks every selected relay for the note's current zap total.
-  Future<int> _fetchZapTotal(Interactions interactions, String noteId) async {
-    final result = await interactions.relayService.fetchNoteEngagement(
-      [noteId],
-      interactions.relays,
-    );
-    return result[noteId]?.zapSats ?? 0;
   }
 
   Future<void> _openZap() async {
@@ -375,9 +387,6 @@ class _NoteActionBarState extends State<NoteActionBar> {
       return;
     }
 
-    final noteId = widget.event.id;
-    final baseline = _zapSatsShown;
-
     await showZapSheet(
       context: context,
       recipientName: _recipientName(),
@@ -387,13 +396,6 @@ class _NoteActionBarState extends State<NoteActionBar> {
       relays: interactions.relays,
       identityService: interactions.identityService,
       relayService: interactions.relayService,
-    );
-
-    if (!mounted) return;
-    ZapWatch.instance.watch(
-      noteId: noteId,
-      baseline: baseline,
-      fetchTotal: () => _fetchZapTotal(interactions, noteId),
     );
   }
 
@@ -437,8 +439,11 @@ class _NoteActionBarState extends State<NoteActionBar> {
         ? engagement.replies + _replyDelta
         : (_replyDelta > 0 ? _replyDelta : null);
     final repostCount = engagement != null
-        ? engagement.reposts + engagement.quotes + _repostDelta
+        ? engagement.reposts + _repostDelta
         : (_repostDelta > 0 ? _repostDelta : null);
+    final quoteCount = engagement != null
+        ? engagement.quotes + _quoteDelta
+        : (_quoteDelta > 0 ? _quoteDelta : null);
     final likeCount = engagement != null
         ? engagement.likes + _likeDelta
         : (_likeDelta > 0 ? _likeDelta : null);
@@ -448,19 +453,28 @@ class _NoteActionBarState extends State<NoteActionBar> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (!widget.inThread)
-            _ActionCountButton(
-              tooltip: 'Replies & interactions (observed on your relays)',
-              icon: Icons.chat_bubble_outline,
-              count: replyCount,
-              onTap: _openThread,
-            ),
+          _ActionCountButton(
+            tooltip: 'Replies & interactions (observed on your relays)',
+            icon: Icons.chat_bubble_outline,
+            count: replyCount,
+            onTap: widget.inThread
+                ? () => DefaultTabController.maybeOf(context)?.animateTo(0)
+                : () => _openThread(),
+          ),
           _ActionCountButton(
             tooltip: 'Repost or quote (observed on your relays)',
             icon: Icons.repeat,
             count: repostCount,
             color: reposted ? accent : null,
             onTap: _busy ? null : _openRepostOrQuote,
+          ),
+          _ActionCountButton(
+            tooltip: 'Quotes (observed on your relays)',
+            icon: Icons.format_quote,
+            count: quoteCount,
+            onTap: widget.inThread
+                ? () => DefaultTabController.maybeOf(context)?.animateTo(3)
+                : () => _openThread(initialTab: 3),
           ),
           _ActionCountButton(
             tooltip: liked
@@ -471,22 +485,11 @@ class _NoteActionBarState extends State<NoteActionBar> {
             color: liked ? accent : null,
             onTap: _busy ? null : _like,
           ),
-          ListenableBuilder(
-            listenable: ZapWatch.instance,
-            builder: (context, _) {
-              final zapSats = _zapSatsShown;
-              final pending = ZapWatch.instance.isPending(widget.event.id);
-              return _ActionCountButton(
-                tooltip: pending
-                    ? 'Checking for the zap receipt…'
-                    : 'Zap with Bitcoin Lightning (observed on your relays)',
-                icon: Icons.bolt,
-                label: zapSats > 0 ? formatSats(zapSats) : null,
-                color: zapSats > 0 ? context.tokens.statusWarning : null,
-                pending: pending,
-                onTap: _busy ? null : _openZap,
-              );
-            },
+          _ActionCountButton(
+            tooltip:
+                'Zap with Bitcoin Lightning (receipt verification unavailable)',
+            icon: Icons.bolt,
+            onTap: _busy ? null : _openZap,
           ),
           IconButton(
             tooltip: 'Tip with Monero (private)',
@@ -551,25 +554,21 @@ class _ActionCountButton extends StatelessWidget {
     required this.icon,
     required this.onTap,
     this.count,
-    this.label,
     this.color,
-    this.pending = false,
   });
 
   final String tooltip;
   final IconData icon;
   final int? count;
-  final String? label;
   final VoidCallback? onTap;
   final Color? color;
-  final bool pending;
 
   @override
   Widget build(BuildContext context) {
     final textStyle = tabularStyle(
       Theme.of(context).textTheme.bodySmall?.copyWith(color: color),
     );
-    final text = label ?? (count != null ? '$count' : null);
+    final text = count != null ? '$count' : null;
 
     return Tooltip(
       message: tooltip,
@@ -582,14 +581,6 @@ class _ActionCountButton extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(icon, size: 18, color: color),
-              if (pending) ...[
-                const SizedBox(width: 4),
-                const SizedBox(
-                  width: 10,
-                  height: 10,
-                  child: CircularProgressIndicator(strokeWidth: 1.5),
-                ),
-              ],
               if (text != null) ...[
                 const SizedBox(width: 4),
                 Text(text, style: textStyle),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -23,6 +25,7 @@ class ThreadPage extends StatefulWidget {
     required this.loadImages,
     this.onReplySent,
     this.showReplyContext = false,
+    this.initialTab = 0,
   });
 
   final NostrEvent parent;
@@ -31,6 +34,7 @@ class ThreadPage extends StatefulWidget {
   final bool loadImages;
   final VoidCallback? onReplySent;
   final bool showReplyContext;
+  final int initialTab;
 
   @override
   State<ThreadPage> createState() => _ThreadPageState();
@@ -42,6 +46,7 @@ class _ThreadPageState extends State<ThreadPage> {
   bool _loading = true;
   bool _sending = false;
   bool _hideLikelySpam = true;
+  int _loadGeneration = 0;
   NostrEvent? _replyParent;
   bool _parentUnavailable = false;
 
@@ -85,18 +90,34 @@ class _ThreadPageState extends State<ThreadPage> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
-    var data = await widget.interactions.relayService.fetchNoteInteractions(
-      widget.parent.id,
-      widget.interactions.relays,
-    );
-    data = await _withParentProfile(data);
-    if (!mounted) return;
-    setState(() {
-      _interactions = data;
-      _loading = false;
-    });
+    final generation = ++_loadGeneration;
+    if (mounted) setState(() => _loading = true);
+    try {
+      final data = await widget.interactions.relayService.fetchNoteInteractions(
+        widget.parent.id,
+        widget.interactions.relays,
+      );
+      if (!mounted || generation != _loadGeneration) return;
+      // Show verified interactions immediately, even if author metadata is slow.
+      setState(() {
+        _interactions = data;
+        _loading = false;
+      });
+      final enriched = await _withParentProfile(data);
+      if (!mounted ||
+          generation != _loadGeneration ||
+          identical(enriched, data)) {
+        return;
+      }
+      setState(() => _interactions = enriched);
+    } catch (_) {
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() => _loading = false);
+      _message('Could not load interactions. Use refresh to try again.');
+    }
   }
+
+  void _refreshInteractions() => unawaited(_load());
 
   /// Day-5 finding #2: the parent card must show the author's display name,
   /// npub, and NIP-05. `fetchNoteInteractions` only resolves profiles for
@@ -156,11 +177,14 @@ class _ThreadPageState extends State<ThreadPage> {
       if (ok > 0) {
         _controller.clear();
         widget.onReplySent?.call();
-        _message('Reply published to $ok relay${ok == 1 ? '' : 's'}.');
-        await _load();
+        _message('Reply published to at least $ok relay${ok == 1 ? '' : 's'}.');
+        _refreshInteractions();
       } else {
         _message('No relay accepted the reply.');
       }
+    } on PublishOutcomeUnknown {
+      _message(
+          'Could not confirm publication. Check the thread before retrying.');
     } catch (_) {
       _message('Could not sign or publish the reply.');
     } finally {
@@ -406,6 +430,7 @@ class _ThreadPageState extends State<ThreadPage> {
         : null;
 
     return DefaultTabController(
+      initialIndex: widget.initialTab,
       length: 5,
       child: Scaffold(
         appBar: AppBar(
@@ -477,6 +502,8 @@ class _ThreadPageState extends State<ThreadPage> {
                                     loadImages: widget.loadImages,
                                     engagement: parentEngagement,
                                     inThread: true,
+                                    onInteractionPublished:
+                                        _refreshInteractions,
                                   )
                                 else
                                   NoteCard(
@@ -488,6 +515,8 @@ class _ThreadPageState extends State<ThreadPage> {
                                     loadImages: widget.loadImages,
                                     engagement: parentEngagement,
                                     inThread: true,
+                                    onInteractionPublished:
+                                        _refreshInteractions,
                                   ),
                                 const SizedBox(height: 6),
                                 Text(
@@ -507,8 +536,7 @@ class _ThreadPageState extends State<ThreadPage> {
                               Tab(text: 'Reposts (${reposts.length})'),
                               Tab(text: 'Quotes (${quotes.length})'),
                               Tab(
-                                text:
-                                    'Zaps (${data?.totalZapSats != null && data!.totalZapSats > 0 ? '${formatSats(data.totalZapSats)} sats' : '${data?.zaps.length ?? 0}'})',
+                                text: 'Zaps (unavailable)',
                               ),
                             ],
                           ),
@@ -531,7 +559,7 @@ class _ThreadPageState extends State<ThreadPage> {
                           ),
                           _buildUserList(
                             data?.zaps ?? const <NostrEvent>[],
-                            'No zap receipts observed on your relays yet.',
+                            'Zap verification is temporarily unavailable; totals and senders are hidden.',
                             senderOf: (event) =>
                                 validateZapReceipt(event)?.senderPubkey,
                           ),
