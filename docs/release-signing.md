@@ -49,6 +49,9 @@ It is Java properties format: escape special characters as needed, including
 backslashes; an absolute path avoids ambiguity. Do not enter credentials as
 command-line arguments. Release packaging should fail if this configuration or
 keystore is missing. Debug builds continue to use the usual debug signing key.
+The release guard checks that required properties and the keystore file exist;
+it does not verify the password or certificate. The build must complete and the
+resulting APK certificate must still be checked below.
 
 Build and verify locally using your installed Android SDK's `apksigner`:
 

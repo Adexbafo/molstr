@@ -1,4 +1,12 @@
+import java.io.File
 import java.util.Properties
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.TaskAction
 
 plugins {
     id("com.android.application")
@@ -17,15 +25,49 @@ val hasReleaseSigning = releaseKeys.all { !releaseProperties.getProperty(it).isN
     file(releaseProperties.getProperty("storeFile") ?: "").isFile
 
 // Never silently produce an unsigned or debug-signed release APK/AAB.
-gradle.taskGraph.whenReady { graph ->
-    if (graph.allTasks.any { task ->
-            task.project == project &&
-                task.name.matches(Regex("(?i)(assemble|bundle|package|sign).*release.*"))
-        } && !hasReleaseSigning) {
-        throw GradleException("Release signing is not configured. See docs/release-signing.md.")
+// This task executes even on configuration-cache hits, unlike a task-graph
+// callback. It checks the configuration and re-reads the local file at use.
+abstract class VerifyReleaseSigning : DefaultTask() {
+    @get:Internal
+    abstract val propertiesFile: RegularFileProperty
+
+    @get:Internal
+    abstract val signingBaseDirectory: DirectoryProperty
+
+    @get:Input
+    abstract val signingWasConfigured: Property<Boolean>
+
+    @TaskAction
+    fun verify() {
+        val current = Properties()
+        val settings = propertiesFile.get().asFile
+        if (settings.isFile) {
+            settings.inputStream().use { current.load(it) }
+        }
+        val required = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+        val currentStore = current.getProperty("storeFile")
+        val currentStoreFile = currentStore?.takeIf { it.isNotBlank() }?.let {
+            val location = File(it)
+            if (location.isAbsolute) location else File(signingBaseDirectory.get().asFile, it)
+        }
+        if (!signingWasConfigured.get() ||
+            required.any { current.getProperty(it).isNullOrBlank() } ||
+            currentStoreFile?.isFile != true) {
+            throw GradleException("Release signing is not configured. See docs/release-signing.md.")
+        }
     }
 }
-
+val verifyReleaseSigning = tasks.register<VerifyReleaseSigning>("verifyReleaseSigning") {
+    group = "verification"
+    propertiesFile.set(rootProject.layout.projectDirectory.file("key.properties"))
+    signingBaseDirectory.set(layout.projectDirectory)
+    signingWasConfigured.set(hasReleaseSigning)
+}
+tasks.configureEach {
+    if (name.matches(Regex("(?i)(assemble|bundle|package|sign).*release.*"))) {
+        dependsOn(verifyReleaseSigning)
+    }
+}
 
 android {
     namespace = "com.rizful.molstr"
