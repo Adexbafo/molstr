@@ -346,6 +346,169 @@ void main() {
     }
     expect(lookup.operations.length, 3);
   });
+
+  test(
+      'outgoing resolution binds vetted cross-host callback, limits and coalesced cache',
+      () async {
+    final lookup = FakeLookup();
+    var generation = 0;
+    var clock = DateTime.utc(2026);
+    var tick = Duration.zero;
+    final resolver = ZapProviderResolver(
+      lookup: lookup,
+      routingGeneration: () => generation,
+      clock: () => clock,
+      monotonicClock: () => tick,
+      successTtl: const Duration(minutes: 10),
+    );
+    final recipient = profile('alice@example.com');
+    final incomingFuture = resolver.resolveWithValidity(
+      profile: recipient,
+      recipientPubkey: recipient.pubkey,
+    );
+    final outgoingFuture = resolver.resolveOutgoingWithValidity(
+      profile: recipient,
+      recipientPubkey: recipient.pubkey,
+    );
+    expect(lookup.operations, hasLength(1));
+    lookup.operations.single.completer.complete(
+      ZapProviderLookupResponse(
+        statusCode: 200,
+        body: jsonEncode({
+          'callback': 'https://callback.example.net/lnurlp/alice/pay?tenant=1',
+          'minSendable': 1000,
+          'maxSendable': 5000000,
+          'metadata': '[]',
+          'allowsNostr': true,
+          'nostrPubkey': provider.toUpperCase(),
+        }),
+      ),
+    );
+    final incoming = (await incomingFuture)!;
+    final outgoing = (await outgoingFuture)!;
+    expect(incoming.key, provider);
+    expect(outgoing.providerPubkey, provider);
+    expect(outgoing.recipientPubkey, recipient.pubkey);
+    expect(outgoing.profileId, recipient.id);
+    expect(
+      outgoing.providerUri.toString(),
+      'https://example.com/.well-known/lnurlp/alice',
+    );
+    expect(
+      outgoing.callbackUri.toString(),
+      'https://callback.example.net/lnurlp/alice/pay?tenant=1',
+    );
+    expect(outgoing.minSendableMsats, 1000);
+    expect(outgoing.maxSendableMsats, 5000000);
+    expect(outgoing.allowsAmountMsats(999), isFalse);
+    expect(outgoing.allowsAmountMsats(1000), isTrue);
+    expect(outgoing.allowsAmountMsats(5000000), isTrue);
+    expect(outgoing.allowsAmountMsats(5000001), isFalse);
+    expect(resolver.isOutgoingCurrent(outgoing), isTrue);
+
+    clock = clock.add(const Duration(minutes: 5));
+    tick += const Duration(minutes: 5);
+    final cached = (await resolver.resolveOutgoingWithValidityOffThread(
+      profile: recipient,
+      recipientPubkey: recipient.pubkey,
+      isStillAllowed: () => true,
+    ))!;
+    expect(lookup.operations, hasLength(1));
+    expect(cached.expiresAt, outgoing.expiresAt);
+    expect(resolver.isOutgoingCurrent(cached), isTrue);
+
+    generation++;
+    expect(resolver.isOutgoingCurrent(cached), isFalse);
+  });
+
+  test('outgoing resolution fails closed on missing or unsafe callback/limits',
+      () async {
+    final lookup = FakeLookup();
+    var generation = 0;
+    final resolver = ZapProviderResolver(
+      lookup: lookup,
+      routingGeneration: () => generation,
+    );
+    final recipient = profile('alice@example.com');
+    final invalidBodies = <Map<String, Object?>>[
+      {'allowsNostr': true, 'nostrPubkey': provider},
+      {
+        'callback': 'http://callback.example.net/cb',
+        'minSendable': 1000,
+        'maxSendable': 2000,
+        'metadata': '[]',
+        'allowsNostr': true,
+        'nostrPubkey': provider,
+      },
+      {
+        'callback': 'https://127.0.0.1/cb',
+        'minSendable': 1000,
+        'maxSendable': 2000,
+        'metadata': '[]',
+        'allowsNostr': true,
+        'nostrPubkey': provider,
+      },
+      {
+        'callback': 'https://callback.local/cb',
+        'minSendable': 1000,
+        'maxSendable': 2000,
+        'metadata': '[]',
+        'allowsNostr': true,
+        'nostrPubkey': provider,
+      },
+      {
+        'callback': 'https://callback.onion/cb',
+        'minSendable': 1000,
+        'maxSendable': 2000,
+        'metadata': '[]',
+        'allowsNostr': true,
+        'nostrPubkey': provider,
+      },
+      {
+        'callback': 'https://callback.example.net/cb?amount=1000',
+        'minSendable': 1000,
+        'maxSendable': 2000,
+        'metadata': '[]',
+        'allowsNostr': true,
+        'nostrPubkey': provider,
+      },
+      {
+        'callback': ' https://callback.example.net/cb ',
+        'minSendable': 1000,
+        'maxSendable': 2000,
+        'metadata': '[]',
+        'allowsNostr': true,
+        'nostrPubkey': provider,
+      },
+      {
+        'callback': 'https://callback.example.net/cb',
+        'minSendable': 1000.5,
+        'maxSendable': 2000,
+        'metadata': '[]',
+        'allowsNostr': true,
+        'nostrPubkey': provider,
+      },
+      {
+        'callback': 'https://callback.example.net/cb',
+        'minSendable': 3000,
+        'maxSendable': 2000,
+        'metadata': '[]',
+        'allowsNostr': true,
+        'nostrPubkey': provider,
+      },
+    ];
+    for (final body in invalidBodies) {
+      generation++;
+      final pending = resolver.resolveOutgoingWithValidity(
+        profile: recipient,
+        recipientPubkey: recipient.pubkey,
+      );
+      lookup.operations.last.completer.complete(
+        ZapProviderLookupResponse(statusCode: 200, body: jsonEncode(body)),
+      );
+      expect(await pending, isNull, reason: jsonEncode(body));
+    }
+  });
 }
 
 class HangingOperation implements ZapProviderLookupOperation {

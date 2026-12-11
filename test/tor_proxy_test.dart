@@ -199,6 +199,57 @@ void main() {
       throwsFormatException,
     );
   });
+
+  test(
+    'connectCancellableWebSocket routes via TorProxyService without global HttpOverrides and aborts stalled upgrades',
+    () async {
+      final preferences = await SharedPreferences.getInstance();
+      final service = TorProxyService(preferences: preferences);
+      final proxy = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final accepted = Completer<void>();
+      final closed = Completer<void>();
+      proxy.listen((socket) {
+        socket.listen(
+          (data) {
+            if (data.length >= 3 &&
+                data[0] == 5 &&
+                data[1] == 1 &&
+                data[2] == 0 &&
+                !accepted.isCompleted) {
+              accepted.complete();
+              // Deliberately stall inside SOCKS5 handshake to verify abort().
+            }
+          },
+          onDone: () {
+            if (!closed.isCompleted) closed.complete();
+            socket.destroy();
+          },
+          onError: (Object _) {
+            if (!closed.isCompleted) closed.complete();
+            socket.destroy();
+          },
+        );
+      });
+      addTearDown(proxy.close);
+
+      await service.save(
+        enabled: true,
+        host: '127.0.0.1',
+        port: proxy.port,
+      );
+      final routed = service.connectCancellableWebSocket(
+        Uri.parse('wss://example.test/ws'),
+      );
+      final readyDone = routed.channel.ready.then<bool>(
+        (_) => true,
+        onError: (Object _) => false,
+      );
+      await accepted.future.timeout(const Duration(seconds: 3));
+      routed.abort();
+      expect(await readyDone.timeout(const Duration(seconds: 2)), isFalse);
+      await closed.future.timeout(const Duration(seconds: 2));
+    },
+  );
 }
 
 Future<HttpServer> _startWebSocketEchoServer() async {
@@ -359,7 +410,8 @@ Future<int> _captureSocksPort(String url) async {
     service.install();
     await service.save(enabled: true, host: '127.0.0.1', port: proxy.port);
     final channel = service.connectWebSocket(Uri.parse(url));
-    await expectLater(channel.ready.timeout(const Duration(seconds: 5)), throwsA(anything));
+    await expectLater(
+        channel.ready.timeout(const Duration(seconds: 5)), throwsA(anything));
     unawaited(channel.sink.close().catchError((_) {}));
     return await port.future.timeout(const Duration(seconds: 5));
   } finally {

@@ -9,16 +9,30 @@ import 'zap_provider_resolver.dart';
 
 typedef _ResolveHost = Future<List<InternetAddress>> Function(String host);
 typedef _Connect = Future<ConnectionTask<Socket>> Function(
-    InternetAddress address, int port);
+  InternetAddress address,
+  int port,
+);
 
-/// HTTPS transport for provider discovery. The app does not yet call it:
-/// receipt display remains disabled until invoice signatures and the complete
-/// verification chain are implemented and reviewed.
+/// Transport contract for a single-use outgoing LNURL-pay invoice callback.
+/// Production implementations must enforce HTTPS:443, public IPv4 pinning, TLS
+/// hostname verification, no redirects, bounded response size, and active Tor
+/// SOCKS routing without direct fallback, and must abort I/O when cancelled.
+abstract interface class ZapInvoiceCallbackLookup {
+  ZapProviderLookupOperation startInvoiceCallback({
+    required Uri callback,
+    required int amountMsats,
+    required String requestJson,
+  });
+}
+
+/// HTTPS transport for provider discovery and outgoing invoice callbacks. The
+/// app does not yet wire it to UI or connected-wallet payments.
 ///
 /// For now only globally routable IPv4 destinations are supported. With Tor,
 /// DNS is resolved via Tor's SOCKS RESOLVE extension, then the validated IP is
 /// sent in a separate SOCKS CONNECT. Unsupported proxies fail closed.
-class ZapProviderHttpsLookup implements ZapProviderLookup {
+class ZapProviderHttpsLookup
+    implements ZapProviderLookup, ZapInvoiceCallbackLookup {
   ZapProviderHttpsLookup({required TorProxyService routing})
       : _routing = routing,
         _resolveHost = _systemResolve,
@@ -33,8 +47,9 @@ class ZapProviderHttpsLookup implements ZapProviderLookup {
     required TorProxyService routing,
     required Future<List<InternetAddress>> Function(String host) resolveHost,
     required Future<ConnectionTask<Socket>> Function(
-            InternetAddress address, int port)
-        connect,
+      InternetAddress address,
+      int port,
+    ) connect,
     required SecurityContext? securityContext,
     required String Function(Uri url) environmentProxy,
   })  : _routing = routing,
@@ -60,6 +75,7 @@ class ZapProviderHttpsLookup implements ZapProviderLookup {
   /// freshness before use. The full URI contains the signed request; never log
   /// it. The callback host may differ from the Lightning-address host and will
   /// receive the signed request and the user's IP address (or Tor exit IP).
+  @override
   ZapProviderLookupOperation startInvoiceCallback({
     required Uri callback,
     required int amountMsats,
@@ -76,24 +92,27 @@ class ZapProviderHttpsLookup implements ZapProviderLookup {
   static Future<List<InternetAddress>> _systemResolve(String host) =>
       InternetAddress.lookup(host, type: InternetAddressType.IPv4);
   static Future<ConnectionTask<Socket>> _systemConnect(
-          InternetAddress address, int port) =>
+    InternetAddress address,
+    int port,
+  ) =>
       Socket.startConnect(address, port);
   static String _systemProxy(Uri url) => HttpOverrides.runWithHttpOverrides(
-      () => HttpClient.findProxyFromEnvironment(url), _NativeHttpOverrides());
+        () => HttpClient.findProxyFromEnvironment(url),
+        _NativeHttpOverrides(),
+      );
 }
 
 /// Builds a bounded callback request URL. This checks URL shape only: the
 /// caller must independently validate the signed request and recipient profile.
 /// DNS/IP safety, TLS, redirect and Tor policy are enforced only by the
 /// transport, not this builder. Never use the returned URL for logging.
-@visibleForTesting
 Uri buildZapInvoiceCallbackUri({
   required Uri callback,
   required int amountMsats,
   required String requestJson,
 }) {
   try {
-    if (!_safeInvoiceCallback(callback) ||
+    if (!isSafeZapInvoiceCallbackUri(callback) ||
         amountMsats <= 0 ||
         amountMsats > 2100000000000000000 ||
         requestJson.isEmpty ||
@@ -102,15 +121,18 @@ Uri buildZapInvoiceCallbackUri({
       throw const FormatException('Invalid invoice callback request.');
     }
     final existing = callback.queryParametersAll;
-    if (existing.keys.any((key) =>
-        key.toLowerCase() == 'amount' || key.toLowerCase() == 'nostr')) {
+    if (existing.keys.any(
+      (key) => key.toLowerCase() == 'amount' || key.toLowerCase() == 'nostr',
+    )) {
       throw const FormatException('Conflicting invoice callback parameters.');
     }
-    final url = callback.replace(queryParameters: <String, dynamic>{
-      ...existing,
-      'amount': amountMsats.toString(),
-      'nostr': requestJson,
-    });
+    final url = callback.replace(
+      queryParameters: <String, dynamic>{
+        ...existing,
+        'amount': amountMsats.toString(),
+        'nostr': requestJson,
+      },
+    );
     if (url.toString().length > 65536) {
       throw const FormatException('Invoice callback request is too large.');
     }
@@ -120,39 +142,6 @@ Uri buildZapInvoiceCallbackUri({
   } catch (_) {
     throw const FormatException('Invalid invoice callback request.');
   }
-}
-
-bool _safeInvoiceCallback(Uri callback) {
-  if (callback.scheme != 'https' ||
-      !callback.hasAuthority ||
-      callback.userInfo.isNotEmpty ||
-      callback.hasFragment ||
-      (callback.hasPort && callback.port != 443) ||
-      callback.toString().length > 2048 ||
-      callback.path.length > 1024 ||
-      callback.query.length > 1024) {
-    return false;
-  }
-  // Reuse the conservative hostname rules. This is not a DNS safety check.
-  final hostnameProbe = Uri.https(callback.host, '/.well-known/lnurlp/check');
-  if (!isSafeZapProviderUri(hostnameProbe)) return false;
-  bool hasControl(String value) =>
-      value.codeUnits.any((unit) => unit < 0x20 || unit == 0x7f);
-  if (callback.pathSegments.any((segment) =>
-          segment == '.' || segment == '..' || hasControl(segment)) ||
-      hasControl(callback.host)) {
-    return false;
-  }
-  final entries = callback.queryParametersAll;
-  if (entries.length > 32) return false;
-  for (final entry in entries.entries) {
-    if (entry.value.length > 8 ||
-        hasControl(entry.key) ||
-        entry.value.any(hasControl)) {
-      return false;
-    }
-  }
-  return true;
 }
 
 /// Composes the production transport with the bounded profile-key cache.
@@ -278,7 +267,9 @@ class _HttpsOperation implements ZapProviderLookupOperation {
   }
 
   Future<Socket> _torConnect(
-      InternetAddress proxy, InternetAddress destination) async {
+    InternetAddress proxy,
+    InternetAddress destination,
+  ) async {
     final socket = await _connect(proxy, config.port);
     final reader = _SocketReader(socket);
     var handedToTls = false;
@@ -318,8 +309,11 @@ class _HttpsOperation implements ZapProviderLookupOperation {
       // SecureSocket.secure detaches the socket's existing subscription. Pause
       // it so no bytes are consumed between the SOCKS and TLS handshakes.
       reader.pause();
-      final secure = await SecureSocket.secure(socket,
-          host: url.host, context: owner._securityContext);
+      final secure = await SecureSocket.secure(
+        socket,
+        host: url.host,
+        context: owner._securityContext,
+      );
       handedToTls = true;
       _sockets.add(secure);
       _check();
@@ -339,7 +333,8 @@ class _HttpsOperation implements ZapProviderLookupOperation {
     if (config.enabled) {
       if (!owner._routing.isSupported) {
         throw const SocketException(
-            'Tor proxy is unavailable on this platform.');
+          'Tor proxy is unavailable on this platform.',
+        );
       }
       proxy = await _proxyAddress();
       destination = await _torResolve(proxy);
@@ -367,8 +362,11 @@ class _HttpsOperation implements ZapProviderLookupOperation {
       return _torConnect(proxy, destination);
     }
     final raw = await _connect(destination, 443);
-    final secure = await SecureSocket.secure(raw,
-        host: url.host, context: owner._securityContext);
+    final secure = await SecureSocket.secure(
+      raw,
+      host: url.host,
+      context: owner._securityContext,
+    );
     _sockets.add(secure);
     _check();
     return secure;
@@ -382,8 +380,9 @@ class _HttpsOperation implements ZapProviderLookupOperation {
     // This private native client avoids the global proxy override; routing is
     // enforced in the pinned factory below instead. Never use it for other URLs.
     final client = HttpOverrides.runWithHttpOverrides(
-        () => HttpClient(context: owner._securityContext),
-        _NativeHttpOverrides());
+      () => HttpClient(context: owner._securityContext),
+      _NativeHttpOverrides(),
+    );
     _client = client;
     client.autoUncompress = false;
     client.findProxy = (_) => 'DIRECT';
@@ -404,12 +403,15 @@ class _HttpsOperation implements ZapProviderLookupOperation {
     _check();
     if (response.statusCode != 200) {
       return ZapProviderLookupResponse(
-          statusCode: response.statusCode, body: '');
+        statusCode: response.statusCode,
+        body: '',
+      );
     }
     final encoding = response.headers.value(HttpHeaders.contentEncodingHeader);
     if (encoding != null && encoding.toLowerCase().trim() != 'identity') {
       throw const FormatException(
-          'Compressed provider responses are unsupported.');
+        'Compressed provider responses are unsupported.',
+      );
     }
     if (response.contentLength > 16384) {
       throw const FormatException('Provider response is too large.');
@@ -448,23 +450,27 @@ bool isPublicProviderIPv4(InternetAddress address) {
 
 class _SocketReader {
   _SocketReader(Socket socket) {
-    _subscription = socket.listen((data) {
-      if (_bytes.length + data.length > 1024) {
-        _error = const FormatException('Oversized SOCKS response.');
-      } else {
-        _bytes.addAll(data);
-      }
-      _waiter?.complete();
-      _waiter = null;
-    }, onError: (Object error) {
-      _error = error;
-      _waiter?.complete();
-      _waiter = null;
-    }, onDone: () {
-      _closed = true;
-      _waiter?.complete();
-      _waiter = null;
-    });
+    _subscription = socket.listen(
+      (data) {
+        if (_bytes.length + data.length > 1024) {
+          _error = const FormatException('Oversized SOCKS response.');
+        } else {
+          _bytes.addAll(data);
+        }
+        _waiter?.complete();
+        _waiter = null;
+      },
+      onError: (Object error) {
+        _error = error;
+        _waiter?.complete();
+        _waiter = null;
+      },
+      onDone: () {
+        _closed = true;
+        _waiter?.complete();
+        _waiter = null;
+      },
+    );
   }
   late final StreamSubscription<Uint8List> _subscription;
   final List<int> _bytes = [];

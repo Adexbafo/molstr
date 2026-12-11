@@ -120,6 +120,10 @@ void main() {
         relayService: RelayService(),
         method: 'pay_invoice',
         params: const {'invoice': 'test-only'},
+        publicationControl: NwcPublicationControl(),
+        beforePublish: (_) async => true,
+        beforePublicationAttempt: () => true,
+        relayRoute: NwcRelayRoute.loopbackForTesting(),
         overallTimeout: const Duration(milliseconds: 400));
     expect(result, isNull);
     expect(published, 1);
@@ -148,6 +152,10 @@ void main() {
             relayService: RelayService(),
             method: 'pay_invoice',
             params: const {'invoice': 'test-only'},
+            publicationControl: NwcPublicationControl(),
+            beforePublish: (_) async => true,
+            beforePublicationAttempt: () => true,
+            relayRoute: NwcRelayRoute.loopbackForTesting(),
             overallTimeout: const Duration(seconds: 1)),
         throwsA(isA<NwcRequestUnavailable>().having((e) => e.problem, 'problem',
             NwcRequestProblem.subscriptionClosed)));

@@ -123,6 +123,10 @@ Future<NwcResponse?> sendFake(List<FakeRelay> relays,
       relayService: RelayService(),
       method: 'pay_invoice',
       params: {'invoice': invoice},
+      publicationControl: NwcPublicationControl(),
+      beforePublish: (_) async => true,
+      beforePublicationAttempt: () => true,
+      relayRoute: NwcRelayRoute.loopbackForTesting(),
       overallTimeout: timeout,
     );
 
@@ -293,6 +297,9 @@ void main() {
       relayService: RelayService(),
       method: 'pay_invoice',
       params: const {'invoice': fakeInvoice},
+      publicationControl: NwcPublicationControl(),
+      beforePublicationAttempt: () => true,
+      relayRoute: NwcRelayRoute.loopbackForTesting(),
       beforePublish: (id) async =>
           await journal.reserve(
               network: ZapInvoiceNetwork.bitcoin,
@@ -324,6 +331,9 @@ void main() {
           relayService: RelayService(),
           method: 'pay_invoice',
           params: const {'invoice': fakeInvoice},
+          publicationControl: NwcPublicationControl(),
+          beforePublicationAttempt: () => true,
+          relayRoute: NwcRelayRoute.loopbackForTesting(),
           beforePublish: before,
         );
     await expectLater(
@@ -352,6 +362,9 @@ void main() {
       relayService: RelayService(),
       method: 'pay_invoice',
       params: const {'invoice': fakeInvoice},
+      publicationControl: NwcPublicationControl(),
+      beforePublicationAttempt: () => true,
+      relayRoute: NwcRelayRoute.loopbackForTesting(),
       beforePublish: (_) {
         started.complete();
         return allow.future;
@@ -375,6 +388,9 @@ void main() {
           method: 'pay_invoice',
           params: const {'invoice': fakeInvoice},
           publicationControl: control,
+          beforePublish: (_) async => true,
+          beforePublicationAttempt: () => true,
+          relayRoute: NwcRelayRoute.loopbackForTesting(),
         );
     await expectLater(
         send(), throwsA(isA<NwcRequestCancelledBeforePublication>()));
@@ -404,6 +420,8 @@ void main() {
       method: 'pay_invoice',
       params: const {'invoice': fakeInvoice},
       publicationControl: control,
+      beforePublicationAttempt: () => true,
+      relayRoute: NwcRelayRoute.loopbackForTesting(),
       beforePublish: (id) async {
         started.complete();
         await release.future;
@@ -457,6 +475,9 @@ void main() {
       method: 'pay_invoice',
       params: const {'invoice': fakeInvoice},
       publicationControl: control,
+      beforePublish: (_) async => true,
+      beforePublicationAttempt: () => true,
+      relayRoute: NwcRelayRoute.loopbackForTesting(),
     );
     final outcome = expectLater(
         pending, throwsA(isA<NwcRequestCancelledBeforePublication>()));
@@ -479,6 +500,9 @@ void main() {
       method: 'pay_invoice',
       params: const {'invoice': fakeInvoice},
       publicationControl: control,
+      beforePublish: (_) async => true,
+      beforePublicationAttempt: () => true,
+      relayRoute: NwcRelayRoute.loopbackForTesting(),
     );
     final outcome = expectLater(
         pending, throwsA(isA<NwcRequestCancelledBeforePublication>()));
@@ -503,6 +527,9 @@ void main() {
       method: 'pay_invoice',
       params: const {'invoice': fakeInvoice},
       publicationControl: control,
+      beforePublish: (_) async => true,
+      beforePublicationAttempt: () => true,
+      relayRoute: NwcRelayRoute.loopbackForTesting(),
       overallTimeout: const Duration(seconds: 10),
     );
     await first.published.future.timeout(const Duration(seconds: 3));
@@ -526,6 +553,8 @@ void main() {
           method: 'pay_invoice',
           params: const {'invoice': fakeInvoice},
           publicationControl: control,
+          beforePublicationAttempt: () => true,
+          relayRoute: NwcRelayRoute.loopbackForTesting(),
           beforePublish: (_) {
             if (!started.isCompleted) started.complete();
             return release.future;
@@ -555,6 +584,8 @@ void main() {
       method: 'pay_invoice',
       params: const {'invoice': fakeInvoice},
       publicationControl: control,
+      beforePublicationAttempt: () => true,
+      relayRoute: NwcRelayRoute.loopbackForTesting(),
       beforePublish: (_) {
         started.complete();
         return release.future;
@@ -587,6 +618,8 @@ void main() {
       method: 'pay_invoice',
       params: const {'invoice': fakeInvoice},
       publicationControl: control,
+      beforePublicationAttempt: () => true,
+      relayRoute: NwcRelayRoute.loopbackForTesting(),
       beforePublish: (_) async {
         started.complete();
         await release.future;
@@ -619,6 +652,9 @@ void main() {
       relayService: RelayService(),
       method: 'pay_invoice',
       params: const {'invoice': fakeInvoice},
+      publicationControl: NwcPublicationControl(),
+      beforePublicationAttempt: () => true,
+      relayRoute: NwcRelayRoute.loopbackForTesting(),
       beforePublish: (_) {
         started.complete();
         return allow.future;
@@ -652,6 +688,9 @@ void main() {
         relayService: RelayService(),
         method: 'pay_invoice',
         params: const {'invoice': fakeInvoice},
+        publicationControl: NwcPublicationControl(),
+        beforePublicationAttempt: () => true,
+        relayRoute: NwcRelayRoute.loopbackForTesting(),
         beforePublish: (id) async {
           expect(
               await journal.reserve(
@@ -824,6 +863,10 @@ void main() {
       relayService: RelayService(),
       method: 'pay_invoice',
       params: const {'invoice': fakeInvoice},
+      publicationControl: NwcPublicationControl(),
+      beforePublish: (_) async => true,
+      beforePublicationAttempt: () => true,
+      relayRoute: NwcRelayRoute.loopbackForTesting(),
       overallTimeout: const Duration(seconds: 2),
     );
     expect(result?.success, isTrue);

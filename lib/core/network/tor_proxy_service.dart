@@ -109,7 +109,7 @@ class TorProxyService {
   static TorProxyService? _installedService;
 
   final SharedPreferences _preferences;
-  final List<WeakReference<HttpClient>> _httpClients = [];
+  final List<_RegisteredHttpClient> _httpClients = [];
   final List<WeakReference<Socket>> _liveSockets = [];
   final List<WeakReference<WebSocketChannel>> _liveChannels = [];
   final Set<VoidCallback> _routingListeners = {};
@@ -157,7 +157,10 @@ class TorProxyService {
   WebSocketChannel connectWebSocket(Uri uri) =>
       connectCancellableWebSocket(uri).channel;
 
-  RoutedWebSocket connectCancellableWebSocket(Uri uri) {
+  RoutedWebSocket connectCancellableWebSocket(
+    Uri uri, {
+    SecurityContext? securityContext,
+  }) {
     // Dart's Uri gives ws/wss URLs without an explicit port a port of zero.
     // WebSocket.connect converts the URI to http/https while retaining that
     // zero; explicitly supply the WebSocket default before the conversion.
@@ -170,7 +173,8 @@ class TorProxyService {
             'wss' => uri.replace(port: 443),
             _ => uri,
           };
-    final client = HttpClient();
+    final client = _RawHttpOverrides().createHttpClient(securityContext);
+    _registerHttpClient(client, securityContext: securityContext);
     final channel = IOWebSocketChannel.connect(target, customClient: client);
     _liveChannels.removeWhere((reference) => reference.target == null);
     _liveChannels.add(WeakReference(channel));
@@ -271,24 +275,44 @@ class TorProxyService {
     }
   }
 
-  void _registerHttpClient(HttpClient client) {
-    _httpClients.removeWhere((reference) => reference.target == null);
-    _httpClients.add(WeakReference(client));
-    _configureHttpClient(client);
+  void _registerHttpClient(
+    HttpClient client, {
+    SecurityContext? securityContext,
+  }) {
+    _httpClients.removeWhere((entry) => entry.client.target == null);
+    _httpClients.add(
+      _RegisteredHttpClient(WeakReference(client), securityContext),
+    );
+    _configureHttpClient(client, securityContext: securityContext);
   }
 
   void _refreshHttpClients() {
-    _httpClients.removeWhere((reference) => reference.target == null);
-    for (final reference in _httpClients) {
-      final client = reference.target;
-      if (client != null) _configureHttpClient(client);
+    _httpClients.removeWhere((entry) => entry.client.target == null);
+    for (final entry in _httpClients) {
+      final client = entry.client.target;
+      if (client != null) {
+        _configureHttpClient(client, securityContext: entry.securityContext);
+      }
     }
   }
 
-  void _configureHttpClient(HttpClient client) {
-    if (isSupported && _config.enabled) {
+  void _configureHttpClient(
+    HttpClient client, {
+    SecurityContext? securityContext,
+  }) {
+    if (_config.enabled && !isSupported) {
       client
-        ..connectionFactory = _connect
+        ..connectionFactory = _rejectUnsupportedProxy
+        ..findProxy = _directProxy
+        ..connectionTimeout = const Duration(seconds: 15);
+    } else if (_config.enabled) {
+      client
+        ..connectionFactory = ((uri, proxyHost, proxyPort) => _connect(
+              uri,
+              proxyHost,
+              proxyPort,
+              securityContext: securityContext,
+            ))
         ..findProxy = _directProxy
         ..connectionTimeout = const Duration(seconds: 15);
     } else {
@@ -299,19 +323,38 @@ class TorProxyService {
     }
   }
 
+  static Future<ConnectionTask<Socket>> _rejectUnsupportedProxy(
+    Uri uri,
+    String? proxyHost,
+    int? proxyPort,
+  ) {
+    final failed = Future<Socket>.error(
+      const SocketException('Tor SOCKS5 proxy is not supported.'),
+    );
+    failed.ignore();
+    return Future.value(ConnectionTask.fromSocket(failed, () {}));
+  }
+
   static String _directProxy(Uri _) => 'DIRECT';
 
   Future<ConnectionTask<Socket>> _connect(
     Uri uri,
     String? proxyHost,
-    int? proxyPort,
-  ) async {
+    int? proxyPort, {
+    SecurityContext? securityContext,
+  }) async {
     final config = _config;
     final generation = _generation;
     final ConnectionTask<Socket> task;
 
-    if (isSupported && config.enabled) {
-      task = await _connectThroughSocks(uri, config);
+    if (config.enabled && !isSupported) {
+      return _rejectUnsupportedProxy(uri, proxyHost, proxyPort);
+    } else if (config.enabled) {
+      task = await _connectThroughSocks(
+        uri,
+        config,
+        securityContext: securityContext,
+      );
     } else if (proxyHost != null && proxyPort != null) {
       task = await Socket.startConnect(proxyHost, proxyPort);
     } else {
@@ -337,17 +380,67 @@ class TorProxyService {
 
   Future<ConnectionTask<Socket>> _connectThroughSocks(
     Uri uri,
-    TorProxyConfig config,
-  ) async {
+    TorProxyConfig config, {
+    SecurityContext? securityContext,
+  }) async {
     final proxyAddress = await _resolveProxyAddress(config.host);
-    final socketFuture = SocksTCPClient.connect(
-      [ProxySettings(proxyAddress, config.port)],
-      InternetAddress(uri.host, type: InternetAddressType.unix),
-      uri.port,
+    final outerOverrides = IOOverrides.current;
+    final rawTasks = <ConnectionTask<Socket>>[];
+    final rawSockets = <Socket>[];
+    var cancelled = false;
+
+    final socketFuture = IOOverrides.runZoned(
+      () => SocksTCPClient.connect(
+        [ProxySettings(proxyAddress, config.port)],
+        InternetAddress(uri.host, type: InternetAddressType.unix),
+        uri.port,
+      ),
+      socketConnect: (host, port,
+          {sourceAddress, sourcePort = 0, timeout}) async {
+        final task = outerOverrides != null
+            ? await outerOverrides.socketStartConnect(
+                host,
+                port,
+                sourceAddress: sourceAddress,
+                sourcePort: sourcePort,
+              )
+            : await Socket.startConnect(
+                host,
+                port,
+                sourceAddress: sourceAddress,
+                sourcePort: sourcePort,
+              );
+        rawTasks.add(task);
+        if (cancelled) {
+          task.cancel();
+        }
+        final socket = timeout != null
+            ? await task.socket.timeout(timeout, onTimeout: () {
+                task.cancel();
+                throw const SocketException(
+                    'SOCKS5 proxy connection timed out.');
+              })
+            : await task.socket;
+        rawSockets.add(socket);
+        if (cancelled) {
+          socket.destroy();
+          throw const SocketException('SOCKS5 connection cancelled.');
+        }
+        return socket;
+      },
     ).then<Socket>((socket) async {
+      if (cancelled) {
+        socket.destroy();
+        throw const SocketException('SOCKS5 connection cancelled.');
+      }
       if (uri.scheme != 'https') return socket;
       try {
-        return await socket.secure(uri.host);
+        final secure = await socket.secure(uri.host, context: securityContext);
+        if (cancelled) {
+          secure.destroy();
+          throw const SocketException('SOCKS5 TLS connection cancelled.');
+        }
+        return secure;
       } catch (_) {
         socket.destroy();
         rethrow;
@@ -355,6 +448,17 @@ class TorProxyService {
     });
 
     return ConnectionTask.fromSocket(socketFuture, () {
+      cancelled = true;
+      for (final task in rawTasks) {
+        try {
+          task.cancel();
+        } catch (_) {}
+      }
+      for (final raw in rawSockets) {
+        try {
+          raw.destroy();
+        } catch (_) {}
+      }
       socketFuture
           .then((socket) => socket.destroy(), onError: (Object _) {})
           .ignore();
@@ -410,6 +514,15 @@ class TorProxyService {
   }
 }
 
+class _RawHttpOverrides extends HttpOverrides {}
+
+class _RegisteredHttpClient {
+  const _RegisteredHttpClient(this.client, this.securityContext);
+
+  final WeakReference<HttpClient> client;
+  final SecurityContext? securityContext;
+}
+
 class _TorProxyHttpOverrides extends HttpOverrides {
   _TorProxyHttpOverrides(this._service);
 
@@ -418,7 +531,7 @@ class _TorProxyHttpOverrides extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) {
     final client = super.createHttpClient(context);
-    _service._registerHttpClient(client);
+    _service._registerHttpClient(client, securityContext: context);
     return client;
   }
 }

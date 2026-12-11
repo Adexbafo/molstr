@@ -109,6 +109,49 @@ the outer Future alone does NOT cancel the operation. This control coordinates
 only one invocation in one isolate; UI lifecycle, freshness, real wallet
 correlation and crash recovery still need design and real-device testing.
 
+The experimental NWC transport now fails closed if it processes an EVENT on
+its response subscription before attempting a `pay_invoice` publication. It
+latches the candidate before authentication or asynchronous parsing, prevents
+relay fallback for that invocation, and reports a sanitized exception. An
+untrusted relay can therefore deny service with a malformed candidate. This is
+not evidence of wallet identity or payment and does not clear a reservation or
+permit retry; unread frames, other clients/devices and relay replay remain out of
+scope. Read-only methods retain their previous handling. Connected-wallet zaps
+remain disabled.
+
+The NWC `pay_invoice` path now enforces mandatory call-site guards and explicit
+relay routing: the unused unguarded `walletPayInvoice` helper has been removed,
+`sendNwcRequest` accepts only `get_info`, `get_balance`, and `pay_invoice`
+(rejecting other spend-capable or unknown methods before signing or socket
+setup), and every `pay_invoice` call requires a single-use
+`NwcPublicationControl`, `beforePublish`, synchronous post-EOSE
+`beforePublicationAttempt`, and an explicit `NwcRelayRoute`. Production
+`NwcRelayRoute(TorProxyService)` requires the supplied `TorProxyService` to be
+actively installed (`isInstalled`), refuses silent direct fallback when Tor is
+enabled on an unsupported platform, accepts only `wss://` domain relays
+(rejecting cleartext `ws://`, IP literals, local names, and `.onion` relays
+when Tor is disabled), aborts half-upgraded or open WebSocket `HttpClient`
+connections immediately on cancellation or routing changes, and rechecks routing
+currency synchronously right before `sink.add`. A route change after a
+publication attempt resolves to `null` (unknown outcome) without trying another
+relay. Loopback `ws://127.0.0.1:<port>` relays are restricted to a
+`@visibleForTesting` route constructor. Connected-wallet zaps remain disabled,
+and wallet-bound journal continuity and real-device validation remain
+outstanding.
+
+A synchronous NWC `pay_invoice` hook runs a caller
+check after relay subscription and immediately before the publication attempt.
+A false result or exception stops this invocation without relay fallback and
+without exposing exception text. It is required for `pay_invoice` and is not
+wired to the
+zap UI. The caller must recheck current identity,
+routing, request and invoice freshness, cancellation and clock after any costly
+work, and must not rely on unobserved changes. No await occurs between this
+check and the attempted send in the same isolate. It is not a durable marker,
+recipient authentication, payment authorization, exactly-once protection, or a
+replacement for recovery, a whole-operation deadline and independent review.
+After publication the result may still be unknown; never retry automatically.
+
 An isolated in-memory reservation experiment rejects duplicate network/payment
 hash keys within one instance and fails closed when full. It performs no
 payment and is not production protection: a new instance, restart, another
@@ -135,6 +178,82 @@ or prove publication, payment, or that a retry is safe; ephemeral replies may
 be unavailable after restart. Safe ownership, recovery, wallet/request
 authentication, privacy/retention, replay and real Android/SQLite testing remain
 necessary. No outcome of this experiment is permission to pay.
+
+A Linux-only test now kills a standalone Dart worker at selected reservation
+and toy loopback-WebSocket checkpoints, then reopens the database using the
+experimental journal. The worker writes rows into the v2 schema with direct SQLite calls;
+it does NOT exercise `ZapNwcAttemptJournal.reserve`, real NWC publication, an
+app restart, or a wallet in the killed process. A test-only observer treats
+found, uncorrelated and missing rows as unknown, not retry authorization. An
+older valid backup can hide a reservation. These process-kill tests do not prove
+physical power-loss durability or detect deletion, rollback or other devices.
+
+A separate Linux subprocess experiment now calls the real experimental NWC
+preparation callback and journal reservation, kills the Flutter test worker
+after reservation succeeds and before that callback returns, then uses a fresh
+worker to reopen the journal and perform an explicit duplicate probe. A
+loopback TCP trap records unexpected connection attempts; it is not a working
+relay or wallet. This test does not exercise send/response crash boundaries,
+production app restart or recovery, real wallet payment, rollback detection,
+other devices, or power loss.
+
+A further test releases real NWC preparation, lets a loopback WebSocket fixture
+observe the response subscription while withholding EOSE, kills that test
+worker, and reopens the reservation in a fresh worker. It checks for no payment
+event and no additional connection during its bounded observation. The fixture
+is not a wallet; the test does not cover post-send crashes, actual app recovery,
+other clients or physical power loss.
+
+Another Linux test releases EOSE, observes one NWC request EVENT at the loopback
+fixture, withholds the wallet response, kills the test worker and reopens the
+reservation. A fresh worker checks the captured event signature, request ID and
+synthetic encrypted payload, then tests duplicate refusal. The relay fixture is
+not a wallet; the test shows no settlement and no production recovery or app
+restart. Relay replay, other callers/devices, rollback and power loss remain
+outside this result. The outcome without a wallet response stays unknown.
+
+A separate Linux test pre-signs fake-wallet responses inside the test worker,
+sends wrong-signer and wrong-request replies and observes no completion during
+bounded waits, then delivers a correlated signed/encrypted synthetic response. It
+kills the worker only after transport return and matching-preimage inspection.
+A fresh test worker still treats the reservation as unknown: the journal does
+not persist the response. The fixture is not an independent wallet or proof of
+settlement, and this does not exercise production app restart, power loss or
+an integrated recovery coordinator.
+
+A test-only guarded coordinator candidate in `test/support/` now owns one
+kind-1 note zap sequence over signed fixtures without relying on the older
+synthetic mark bridge. A bounded in-memory owner issues single-use action tokens
+and retains its active slot until cancelled discovery, callback, or reservation
+operations settle. Outgoing discovery in `ZapProviderResolver` now binds the
+vetted HTTPS callback URL, integer millisatoshi limits, provider key, observed
+profile ID, recipient pubkey, discovery URI and routing generation to the same
+coalesced lookup pool and non-sliding cache lifetime; vetted cross-host HTTPS
+callbacks are permitted when delegated by the discovery response, subject to
+`ZapProviderHttpsLookup` public IPv4 pinning, TLS hostname verification, no
+redirects, bounded uncompressed bodies and active Tor SOCKS5 `RESOLVE`/`CONNECT`
+without direct fallback. An isolated `acquireOutgoingZapInvoice` stage joins
+outgoing request inspection, profile/route-bound discovery, pinned callback
+execution and BOLT11 invoice inspection, and exposes a synchronous
+`isStillValid` check that revalidates caller state, routing generation, resolver
+cache freshness and both inspectors at reservation and inside the post-EOSE NWC
+gate. The test candidate still requires a non-null signed request ID in the v2
+journal before opening a relay socket and calls `sendNwcRequest` through an
+explicit `NwcRelayRoute` (`loopbackForTesting` for local fixtures or an
+installed `TorProxyService` for `wss://` fixtures) with disposable fixture keys.
+Any post-reservation
+refusal, early relay event, timeout, error, cancellation, `notFound` lookup, or
+pre-existing null-ID row remains unknown rather than retry authorization, and a
+matching preimage is only a correlated wallet observation, not independent
+settlement proof. Local TLS, cross-host TLS, fake Tor SOCKS5 (including 3-hop
+discovery, callback, and `wss://` NWC routing) and Linux
+subprocess `SIGKILL` tests (at pre-send and post-send across a surviving
+loopback relay) exercise this composition. Keep-out boundaries remain unchanged:
+no UI or app storage wiring, no changes to the existing external-wallet HTTP
+path, no live provider/Tor/Android device validation, no real wallet, no durable
+action identity or cross-process/device lock, no wallet-bound journal
+continuity, no global-latest profile guarantee, and no
+power-loss or rollback certification. Connected-wallet zaps remain disabled.
 
 An experimental combined receipt-checking path now joins these stages for a
 single kind-1 note: signed target, signed request and receipt envelope, a
