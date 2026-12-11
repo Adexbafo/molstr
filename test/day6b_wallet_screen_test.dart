@@ -55,6 +55,15 @@ void main() {
                 getInfo: (_, __) async => throw const NwcRequestUnavailable(
                     NwcRequestProblem.connection)))));
     await tester.pumpAndSettle();
+    expect(
+      find.textContaining('connected-wallet zap payments remain disabled'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('read-only connection status and balance checks'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('confirm a zap'), findsNothing);
     await tester.enterText(find.byType(TextField).first, disposableUri);
     await tester.tap(find.text('Connect wallet'));
     await tester.pump();
@@ -77,5 +86,14 @@ void main() {
     expect(find.text('Wallet configured'), findsOneWidget);
     expect(find.text('Wallet connected'), findsNothing);
     expect(find.text('Not confirmed yet'), findsOneWidget);
+    expect(
+      find.textContaining('Connected-wallet zap payments remain disabled'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('check wallet history before retrying'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('confirm a zap'), findsNothing);
   });
 }

@@ -53,24 +53,32 @@ Dev: `flutter_lints` 5.0.0 (6.0.0 available), `flutter_launcher_icons` 0.14.4, `
 
 | Dependency | Current declaration | Purpose and limitations |
 |---|---|---|
-| `sqlite3` | Exact `2.9.4` | Dart FFI binding for the isolated experimental replay store. Linux needs a compatible native SQLite library; Android and release packaging are not established. |
-| `molstr_bolt11` | Local path `packages/molstr_bolt11` | Experimental signed-invoice validation; Rust `lightning-invoice` is pinned to `0.34.2` and its Cargo dependencies are recorded in the package's `rust/Cargo.lock`. |
-| `flutter_local_notifications` | `^22.3.3` | Notification integration; review current transitive dependencies and platform requirements. |
+| `sqlite3` | Exact `2.9.4` | Dart FFI binding for the isolated experimental replay store (`zap_sqlite_library.dart`). Linux loads `sqlite3_flutter_libs` if linked or `libsqlite3.so.0` (`>= 3.37.0`); Android uses `openAndroidSqliteBundled` (`libsqlite3.so` from APK `jniLibs` only, without `/proc/self/cmdline` path fallbacks) and fails closed via `probeZapSqliteRuntime()` until `libsqlite3.so` (e.g. `sqlite3_flutter_libs`) is bundled in a separately reviewed lockfile update. |
+| `molstr_bolt11` | Local path `packages/molstr_bolt11` | Native Rust BOLT11 structural and secp256k1 signature verifier used by `inspectOutgoingZapInvoice` for external-wallet zaps (and tested via `probeBolt11NativeRuntime()`). Rust `lightning-invoice` is pinned to `=0.34.2`, toolchain `1.98.1` is pinned in `rust/rust-toolchain.toml`, and `hook/build.dart` enforces `Cargo.lock` (`--locked`, plus `--offline` when `MOLSTR_CARGO_OFFLINE=1` or `CARGO_NET_OFFLINE=true`). |
+| `flutter_local_notifications` | `^22.3.3` | Notification integration; review current transitive dependencies and platform requirements. Zap notifications remain disabled. |
 
-These additions were not covered by the historical audit above. Review their
-licenses, advisories, update policies, native builds and platform support before
-release. A dependency tree alone does not establish security or reproducibility.
+These additions were not covered by the historical audit above. Notice also that
+while `pubspec.yaml` retains `sdk: ^3.5.0` to avoid unreviewed lockfile churn,
+`pubspec.lock` and native-assets hooks (`hooks`, `code_assets`,
+`package_info_plus`, `molstr_bolt11`) effectively require Dart `>= 3.13.0 < 4.0.0`
+and Flutter `>= 3.47.0`. Review their licenses, advisories, update policies,
+native builds and platform support before release. A dependency tree alone does
+not establish security or reproducibility.
 
 ## Supply-chain notes
 
 - `ndk` and the local BOLT11 package use Rust/native build tooling. The local
-  package's Cargo lockfile and `--locked` build pin its Rust dependency graph;
-  platform toolchains and native libraries are separate build inputs.
+  package's `rust-toolchain.toml`, `Cargo.lock`, and `--locked` build hook pin
+  its Rust dependency graph (`MOLSTR_CARGO_OFFLINE=1` enforces `--offline` in
+  sandboxed builds); platform toolchains and native libraries are separate build
+  inputs.
 - `molstr_bolt11` is a local path dependency, so its tracked source and Cargo
   lockfile must be included with the app. Other dependencies and their sources
   should be reviewed from the actual resolved lockfiles rather than assumed.
 - `pubspec.lock` records the app's resolved Dart packages. Reproducible builds
   also require matching SDKs, native toolchains, dependencies and platform
   inputs; the lockfile alone does not guarantee identical builds.
-- Flathub, Android native assets and production replay-store packaging remain
-  unverified. See [zap security status](zap-security-status.md).
+- Flathub manifests, Android `libsqlite3.so` APK bundling, and on-device native
+  asset smoke verification (`probeBolt11NativeRuntime()` and
+  `probeZapSqliteRuntime()`) remain release-gate prerequisites before enabling
+  production SQLite NWC journals. See [zap security status](zap-security-status.md).

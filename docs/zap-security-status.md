@@ -92,6 +92,23 @@ profile authentication, and a valid TLS certificate or BOLT11 signature still
 does not authenticate the human recipient. Real Android and live Tor testing
 remain outstanding, and connected-wallet NWC payments remain disabled.
 
+**Release hygiene & native packaging boundaries:** welcome, wallet, settings,
+and release documentation copy have been aligned so connected-wallet NWC zaps,
+zap receipt totals, and zap notifications are explicitly described as disabled
+(with Wallet NWC connections limited to read-only status/balance checks and
+unknown-payment recovery guidance pointing users to wallet history before any
+retry). `molstr_bolt11` enforces `rust/Cargo.lock` + `rust/rust-toolchain.toml`
+in `hook/build.dart` (`--locked`, plus `--offline` under
+`MOLSTR_CARGO_OFFLINE=1` or `CARGO_NET_OFFLINE=true`) and exposes a non-throwing
+known-answer runtime self-check (`probeBolt11NativeRuntime()`). `zapSqlite`
+overrides `OperatingSystem.android` with `openAndroidSqliteBundled` (loading
+`libsqlite3.so` only from the APK's verified linker namespace without
+`/proc/self/cmdline` path fallbacks) and exposes `probeZapSqliteRuntime()`
+requiring SQLite `>= 3.37.0` plus transactional/constraint/integrity checks;
+because `sqlite3_flutter_libs` is not yet bundled in `pubspec.yaml`, Android
+SQLite remains fail-closed (`unavailable`) until a reviewed native-library
+packaging update lands.
+
 The pinned HTTPS transport (`ZapProviderHttpsLookup`) has an isolated invoice
 callback mode used by the external-wallet sheet and outgoing acquisition tests.
 It bounds callback/request size, requires a conservative HTTPS

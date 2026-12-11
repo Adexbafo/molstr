@@ -371,8 +371,10 @@ class _WalletPageState extends State<WalletPage> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Paste the connection string from your Lightning wallet. '
-                  'MolStr stores the secret only in secure storage.',
+                  'Paste the connection string from your Lightning wallet for '
+                  'read-only connection status and balance checks. MolStr '
+                  'stores the secret only in secure storage; connected-wallet '
+                  'zap payments remain disabled.',
                   style: theme.textTheme.bodyMedium
                       ?.copyWith(color: tokens.textMuted),
                   textAlign: TextAlign.center,
@@ -409,6 +411,15 @@ class _WalletPageState extends State<WalletPage> {
                         )
                       : const Icon(Icons.link),
                   label: Text(_busy ? 'Connecting…' : 'Connect wallet'),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Prefer a read-only or budget-limited NWC credential if your '
+                  'wallet supports one. Lightning zaps currently open '
+                  'invoices in an external wallet.',
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: tokens.textMuted),
+                  textAlign: TextAlign.center,
                 ),
               ],
             ),
@@ -543,8 +554,12 @@ class _WalletPageState extends State<WalletPage> {
               ),
               const SizedBox(height: 12),
               Text(
-                'MolStr contacts your wallet only when you press a button here '
-                'or confirm a zap. It never pays without your confirmation.',
+                'Connected-wallet zap payments remain disabled while safety '
+                'checks are under review. MolStr contacts your wallet only for '
+                'read-only status and balance checks when you press Check '
+                'wallet status. For external-wallet zaps, verify the amount '
+                'and recipient in your wallet and check wallet history before '
+                'retrying an uncertain payment.',
                 style: theme.textTheme.bodySmall,
               ),
             ],

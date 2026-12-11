@@ -23,15 +23,24 @@ A lightweight, privacy-focused, decentralized Nostr client built with Flutter fo
 
 Zap receipt verification and connected-wallet zap payments are temporarily
 disabled. Zap totals, senders and notifications are hidden rather than shown as
-zero. Experimental verification, replay and relay components are not connected
-to production displays or payments.
+zero, and NWC wallet connections on the Wallet screen perform read-only status
+and balance checks only. Experimental receipt-verification and NWC payment
+coordinators are not connected to production displays or automatic payments.
 
-For external-wallet invoices, MolStr performs preliminary amount, expiry,
-checksum and request-commitment checks. These do **not** authenticate the payee
-or verify the invoice signature on that path. Check the wallet's displayed amount
-and available recipient information before paying, and check wallet history
-before retrying an uncertain payment. See [zap security status](docs/zap-security-status.md)
-for the limitations and remaining release requirements.
+For external-wallet invoices, MolStr uses `ZapProviderHttpsLookup` (pinned
+public IPv4 and TLS hostname checks, no HTTP redirects, bounded uncompressed
+responses, cooperative socket cancellation, and fail-closed active
+`TorProxyService` SOCKS5 `RESOLVE`/`CONNECT` with signer and route continuity
+rechecks across external signing) and `inspectOutgoingZapInvoice` (Bech32
+checksum, Bitcoin mainnet `lnbc`, exact millisatoshi amount, expiry, SHA-256
+`description_hash` commitment to the signed zap request bytes, and native
+`molstr_bolt11` secp256k1 signature/parser validation). Neither TLS nor BOLT11
+signature validity authenticates the human payee or proves settlement, and
+profile/game Lightning addresses can still reflect unverified relay metadata.
+Check the wallet's displayed amount and available recipient information before
+paying, and check wallet history before retrying an uncertain payment. See
+[zap security status](docs/zap-security-status.md) for the limitations and
+remaining release requirements.
 
 ## Support MolStr
 
@@ -42,6 +51,16 @@ MolStr is free and open source (MIT License). You can donate directly:
 - **Identity / NIP-05:** `MolStr@rizful.com`
 
 ## Development
+
+Build prerequisites for the current `pubspec.lock` and native assets:
+
+- Flutter `>= 3.47.0` and Dart `>= 3.13.0 < 4.0.0`
+- Rust `1.98.1` via `rustup` (`packages/molstr_bolt11/rust/rust-toolchain.toml`,
+  compiled with `--locked` against `Cargo.lock`; set `MOLSTR_CARGO_OFFLINE=1`
+  for offline/sandboxed builds with pre-vendored crates)
+- Runtime `libsqlite3.so.0` on Linux for SQLite tests (Android APK bundling of
+  `libsqlite3.so` via `sqlite3_flutter_libs` remains a separate prerequisite
+  before SQLite-backed NWC journals can be enabled on Android)
 
 ```bash
 flutter pub get

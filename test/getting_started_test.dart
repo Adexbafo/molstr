@@ -13,6 +13,21 @@ void main() {
     expect(find.text('Private by default'), findsOneWidget);
     expect(find.text('Your identity, your keys'), findsOneWidget);
     expect(find.text('You choose the relays'), findsOneWidget);
+    expect(
+        find.textContaining('private messages, zaps, and games'), findsNothing);
+    expect(find.textContaining('zap creators over Lightning'), findsNothing);
+    expect(
+      find.textContaining(
+        'request Lightning zap invoices for your external wallet',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(
+        'Connected-wallet zaps and receipt totals remain disabled.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Get started pushes onboarding; intro flag waits for it',

@@ -72,16 +72,18 @@ class GettingStartedPage extends StatelessWidget {
                   title: 'You choose the relays',
                   text:
                       'MolStr contacts only the relays you configure. Notes, '
-                      'private messages, zaps, and games are fetched on '
-                      'demand — nothing loads behind your back.',
+                      'private messages, and games are fetched on demand — '
+                      'nothing loads behind your back.',
                 ),
                 _Feature(
                   icon: Icons.sports_esports_outlined,
                   color: tokens.accentPrimary,
                   title: 'Games, zaps and tips',
                   text:
-                      'Discover Nostr games through NIP-89 handlers, zap '
-                      'creators over Lightning, or tip in Monero.',
+                      'Discover Nostr games through NIP-89 handlers, request '
+                      'Lightning zap invoices for your external wallet, or tip '
+                      'in Monero. Connected-wallet zaps and receipt totals '
+                      'remain disabled.',
                 ),
                 const SizedBox(height: 32),
                 FilledButton.icon(

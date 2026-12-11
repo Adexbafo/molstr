@@ -876,8 +876,9 @@ class _SettingsPageState extends State<SettingsPage> {
               : null,
           title: 'System notifications',
           subtitle: SystemNotifier.isSupported
-              ? 'Shows a system notification when new notifications or '
-                  'messages arrive while MolStr is running.'
+              ? 'Shows a system notification when new mentions, reactions, '
+                  'reposts, or messages arrive while MolStr is running. Zap '
+                  'notifications remain disabled.'
               : 'Not supported on this platform.',
         ),
         const SizedBox(height: 24),

@@ -39,4 +39,41 @@ void main() {
         throwsArgumentError);
     expect(calls, ['libsqlite3.so.0', 'libsqlite3.so']);
   });
+
+  test('Android bundled loader requests only libsqlite3.so and fails closed',
+      () {
+    final calls = <String>[];
+    final expected = DynamicLibrary.process();
+    expect(
+      openAndroidSqliteBundled((name) {
+        calls.add(name);
+        return expected;
+      }),
+      same(expected),
+    );
+    expect(calls, ['libsqlite3.so']);
+
+    final failedCalls = <String>[];
+    expect(
+      () => openAndroidSqliteBundled((name) {
+        failedCalls.add(name);
+        throw ArgumentError('unbundled');
+      }),
+      throwsArgumentError,
+    );
+    expect(failedCalls, ['libsqlite3.so']);
+  });
+
+  test('probeZapSqliteRuntime validates live runtime and fails closed on error',
+      () {
+    expect(probeZapSqliteRuntime(), ZapSqliteRuntimeStatus.ready);
+    expect(
+      probeZapSqliteRuntime(minVersionNumber: 999999999),
+      ZapSqliteRuntimeStatus.unavailable,
+    );
+    expect(
+      probeZapSqliteRuntime(openSqlite: () => throw ArgumentError('missing')),
+      ZapSqliteRuntimeStatus.unavailable,
+    );
+  });
 }

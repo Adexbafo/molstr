@@ -112,4 +112,31 @@ void main() {
           isFalse);
     }
   });
+
+  test(
+      'probeBolt11NativeRuntime passes live native self-check and fails closed',
+      () {
+    expect(probeBolt11NativeRuntime(), Bolt11NativeRuntimeStatus.ready);
+    expect(
+      probeBolt11NativeRuntime(verify: (_) => false),
+      Bolt11NativeRuntimeStatus.unavailable,
+    );
+    expect(
+      probeBolt11NativeRuntime(verify: (_) => true),
+      Bolt11NativeRuntimeStatus.unavailable,
+    );
+    expect(
+      probeBolt11NativeRuntime(verify: (_) => throw StateError('missing ffi')),
+      Bolt11NativeRuntimeStatus.unavailable,
+    );
+    var call = 0;
+    expect(
+      probeBolt11NativeRuntime(verify: (_) {
+        call++;
+        // Accept valid vector, reject tampered checksum, wrongly accept high-S.
+        return call == 1 || call == 3;
+      }),
+      Bolt11NativeRuntimeStatus.unavailable,
+    );
+  });
 }
