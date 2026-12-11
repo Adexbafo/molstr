@@ -9,7 +9,10 @@ Future<void> main(List<String> args) async {
   final db = zapSqlite.open(args.single, mode: OpenMode.readWrite);
   db.execute('PRAGMA synchronous = EXTRA');
   db.execute('BEGIN IMMEDIATE');
-  db.execute('INSERT INTO attempts (key) VALUES (?)', ['bitcoin:${'bb' * 32}']);
+  db.execute(
+    'INSERT INTO attempts (key, wallet_pubkey, request_id) VALUES (?, ?, ?)',
+    ['bitcoin:${'bb' * 32}', '77' * 32, '88' * 32],
+  );
   stdout.writeln('uncommitted');
   await stdout.flush();
   await stdin.transform(utf8.decoder).first;

@@ -10,6 +10,8 @@ import 'package:sqlite3/sqlite3.dart';
 // It binds its own IPv4 loopback server; it has no real invoice or wallet.
 const _hash =
     '84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c';
+const _walletPubkey =
+    '9999999999999999999999999999999999999999999999999999999999999999';
 const _requestId =
     '1212121212121212121212121212121212121212121212121212121212121212';
 const _modes = {
@@ -42,8 +44,10 @@ Future<void> main(List<String> args) async {
   db.execute('PRAGMA synchronous = EXTRA');
   if (mode == 'before-reservation') await pause(mode);
   db.execute('BEGIN IMMEDIATE');
-  db.execute('INSERT INTO attempts (key, request_id) VALUES (?, ?)',
-      ['bitcoin:$_hash', _requestId]);
+  db.execute(
+    'INSERT INTO attempts (key, wallet_pubkey, request_id) VALUES (?, ?, ?)',
+    ['bitcoin:$_hash', _walletPubkey, _requestId],
+  );
   if (mode == 'during-reservation') await pause(mode);
   db.execute('COMMIT');
   db.dispose();

@@ -119,7 +119,12 @@ void main() {
   test('signed early reply blocks publication and fallback, keeps reservation',
       () async {
     final temp = Directory.systemTemp.createTempSync('nwc-early-');
-    final journal = ZapNwcAttemptJournal('${temp.path}/journal.sqlite');
+    const continuityId =
+        '0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20';
+    final journal = ZapNwcAttemptJournal(
+      '${temp.path}/journal.sqlite',
+      continuityId: continuityId,
+    );
     expect(await journal.initializeNew(), ZapNwcJournalResult.created);
     String? reservedId;
     var gateCalls = 0;
@@ -140,9 +145,10 @@ void main() {
       onRequest: _ignoreRequest,
     );
     try {
+      final conn = _connection([first, second]);
       await expectLater(
         sendNwcRequest(
-          connection: _connection([first, second]),
+          connection: conn,
           relayService: RelayService(),
           method: 'pay_invoice',
           params: {'invoice': 'not-a-real-invoice'},
@@ -153,6 +159,7 @@ void main() {
             return await journal.reserve(
                   network: ZapInvoiceNetwork.bitcoin,
                   paymentHash: _hash,
+                  walletPubkey: conn.walletPubkey,
                   requestId: id,
                 ) ==
                 ZapNwcJournalResult.reserved;
@@ -169,14 +176,21 @@ void main() {
       expect(second.sockets, isEmpty);
       expect(control.publicationAttempted, isFalse);
       expect(gateCalls, 0);
-      final found = await ZapNwcAttemptJournal(journal.path)
-          .lookup(network: ZapInvoiceNetwork.bitcoin, paymentHash: _hash);
+      final found = await ZapNwcAttemptJournal(
+        journal.path,
+        continuityId: continuityId,
+      ).lookup(network: ZapInvoiceNetwork.bitcoin, paymentHash: _hash);
       expect(found.status, ZapNwcJournalLookupStatus.found);
+      expect(found.walletPubkey, conn.walletPubkey);
       expect(found.requestId, reservedId);
       expect(
-          await ZapNwcAttemptJournal(journal.path).reserve(
+          await ZapNwcAttemptJournal(
+            journal.path,
+            continuityId: continuityId,
+          ).reserve(
               network: ZapInvoiceNetwork.bitcoin,
               paymentHash: _hash,
+              walletPubkey: 'ee' * 32,
               requestId: '34' * 32),
           ZapNwcJournalResult.duplicate);
     } finally {

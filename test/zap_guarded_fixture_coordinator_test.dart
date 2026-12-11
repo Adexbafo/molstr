@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:bip340/bip340.dart' as bip340;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:molstr/core/nostr/nostr_event.dart';
 import 'package:molstr/core/payments/nwc.dart';
@@ -90,6 +91,8 @@ void main() {
     content: jsonEncode({'lud16': 'alice@zaptest.example.org'}),
   );
 
+  const continuityId =
+      'd1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0';
   late Directory temp;
   late ZapNwcAttemptJournal journal;
   late GuardedFixtureContext context;
@@ -97,7 +100,10 @@ void main() {
 
   setUp(() async {
     temp = Directory.systemTemp.createTempSync('zap-guarded-fixture-');
-    journal = ZapNwcAttemptJournal('${temp.path}/journal.sqlite');
+    journal = ZapNwcAttemptJournal(
+      '${temp.path}/journal.sqlite',
+      continuityId: continuityId,
+    );
     expect(await journal.initializeNew(), ZapNwcJournalResult.created);
     context = GuardedFixtureContext(
       sender: _sender,
@@ -289,7 +295,10 @@ void main() {
       await attempt.reservationSettled.future
           .timeout(const Duration(seconds: 3));
       await _waitReleased(owner);
-      final row = await ZapNwcAttemptJournal(journal.path).lookup(
+      final row = await ZapNwcAttemptJournal(
+        journal.path,
+        continuityId: continuityId,
+      ).lookup(
         network: ZapInvoiceNetwork.bitcoin,
         paymentHash: _hash,
       );
@@ -335,12 +344,16 @@ void main() {
     final attempt = input(wallet, holdBeforeReserve: hold.future);
     final run = owner.start(owner.issue(), attempt);
     await attempt.reservationStarted.future.timeout(const Duration(seconds: 3));
-    final other = ZapNwcAttemptJournal(journal.path);
+    final other = ZapNwcAttemptJournal(
+      journal.path,
+      continuityId: continuityId,
+    );
     expect(
       await other.reserve(
         network: ZapInvoiceNetwork.bitcoin,
         paymentHash: '12' * 32,
-        requestId: attempt.signedRequestId,
+        walletPubkey: '77' * 32,
+        requestId: attempt.signedRequestId!,
       ),
       ZapNwcJournalResult.reserved,
     );
@@ -388,11 +401,66 @@ void main() {
       expect(wallet.sockets.length, oldSockets);
       expect(wallet.requests, hasLength(1));
       await _waitReleased(owner);
+
+      // Switching to a second connected wallet for the same invoice still
+      // blocks locally before opening a socket and preserves walletPubkey.
+      final switchedWallet = GuardedFixtureInput(
+        target: note,
+        profile: profile,
+        request: request,
+        expectedSender: _sender,
+        amountMsats: 21000,
+        network: ZapInvoiceNetwork.bitcoin,
+        context: context,
+        provider: fakeProvider(),
+        journal: journal,
+        nwcConnection: NwcConnection(
+          walletPubkey: bip340.getPublicKey(testSecondWalletSecret),
+          relays: ['ws://127.0.0.1:${wallet.server.port}'],
+          secret: testClientSecret,
+        ),
+        relayRoute: NwcRelayRoute.loopbackForTesting(),
+      );
+      expect(
+        await owner.start(owner.issue(), switchedWallet),
+        GuardedFixtureResult.unknown,
+      );
+      expect(switchedWallet.reservationResult, ZapNwcJournalResult.duplicate);
+      expect(switchedWallet.finalGateCalls, 0);
+      expect(wallet.sockets.length, oldSockets);
+      await _waitReleased(owner);
+      final row = await journal.lookup(
+        network: ZapInvoiceNetwork.bitcoin,
+        paymentHash: _hash,
+      );
+      expect(row.walletPubkey, bip340.getPublicKey(testWalletSecret));
+      expect(
+        row.matchesWallet(bip340.getPublicKey(testSecondWalletSecret)),
+        isFalse,
+      );
+
+      // Continuity mismatch on journal fails closed before opening a socket.
+      final wrongContinuity = input(
+        wallet,
+        journalOverride:
+            ZapNwcAttemptJournal(journal.path, continuityId: 'ff' * 32),
+      );
+      expect(
+        await owner.start(owner.issue(), wrongContinuity),
+        GuardedFixtureResult.unknown,
+      );
+      expect(
+        wrongContinuity.reservationResult,
+        ZapNwcJournalResult.unavailable,
+      );
+      expect(wrongContinuity.finalGateCalls, 0);
+      expect(wallet.sockets.length, oldSockets);
+      await _waitReleased(owner);
     },
   );
 
   test(
-    'notFound and existing uncorrelated null-ID rows remain unknown and never authorize retry',
+    'notFound and existing foreign-wallet rows remain unknown and never authorize retry',
     () async {
       final missingLookup = await journal.lookup(
         network: ZapInvoiceNetwork.bitcoin,
@@ -405,16 +473,19 @@ void main() {
         await journal.reserve(
           network: ZapInvoiceNetwork.bitcoin,
           paymentHash: _hash,
+          walletPubkey: '99' * 32,
+          requestId: '56' * 32,
         ),
         ZapNwcJournalResult.reserved,
       );
-      final uncorrelated = await journal.lookup(
+      final foreignRow = await journal.lookup(
         network: ZapInvoiceNetwork.bitcoin,
         paymentHash: _hash,
       );
-      expect(uncorrelated.status, ZapNwcJournalLookupStatus.uncorrelated);
-      expect(uncorrelated.requestId, isNull);
-      expect(observeRecovery(uncorrelated), TestRecoveryObservation.unknown);
+      expect(foreignRow.status, ZapNwcJournalLookupStatus.found);
+      expect(foreignRow.walletPubkey, '99' * 32);
+      expect(foreignRow.requestId, '56' * 32);
+      expect(observeRecovery(foreignRow), TestRecoveryObservation.unknown);
 
       final wallet = await relay();
       addTearDown(wallet.close);
@@ -429,8 +500,9 @@ void main() {
         network: ZapInvoiceNetwork.bitcoin,
         paymentHash: _hash,
       );
-      expect(after.status, ZapNwcJournalLookupStatus.uncorrelated);
-      expect(after.requestId, isNull);
+      expect(after.status, ZapNwcJournalLookupStatus.found);
+      expect(after.walletPubkey, '99' * 32);
+      expect(after.requestId, '56' * 32);
       await _waitReleased(owner);
     },
   );
@@ -459,7 +531,10 @@ void main() {
     final wallet = await relay();
     addTearDown(wallet.close);
     final path = '${temp.path}/missing.sqlite';
-    final attempt = input(wallet, journalOverride: ZapNwcAttemptJournal(path));
+    final attempt = input(
+      wallet,
+      journalOverride: ZapNwcAttemptJournal(path, continuityId: continuityId),
+    );
     expect(
       await owner.start(owner.issue(), attempt),
       GuardedFixtureResult.unknown,
@@ -478,7 +553,10 @@ void main() {
     File(corruptPath).writeAsBytesSync(corruptBytes, flush: true);
     final attempt = input(
       wallet,
-      journalOverride: ZapNwcAttemptJournal(corruptPath),
+      journalOverride: ZapNwcAttemptJournal(
+        corruptPath,
+        continuityId: continuityId,
+      ),
     );
     expect(
       await owner.start(owner.issue(), attempt),
@@ -808,20 +886,25 @@ void main() {
   test('wrong-version journal is not migrated or reset', () async {
     final wallet = await relay();
     addTearDown(wallet.close);
-    final db = zapSqlite.open(journal.path, mode: OpenMode.readWrite);
-    db.execute('PRAGMA user_version = 1');
-    db.dispose();
-    final attempt = input(wallet);
-    expect(
-      await owner.start(owner.issue(), attempt),
-      GuardedFixtureResult.unknown,
-    );
-    expect(attempt.reservationResult, ZapNwcJournalResult.unavailable);
-    expect(wallet.sockets, isEmpty);
-    final check = zapSqlite.open(journal.path, mode: OpenMode.readOnly);
-    expect(check.select('PRAGMA user_version').single.values.single, 1);
-    check.dispose();
-    await _waitReleased(owner);
+    for (final legacyVersion in [1, 2]) {
+      final db = zapSqlite.open(journal.path, mode: OpenMode.readWrite);
+      db.execute('PRAGMA user_version = $legacyVersion');
+      db.dispose();
+      final attempt = input(wallet);
+      expect(
+        await owner.start(owner.issue(), attempt),
+        GuardedFixtureResult.unknown,
+      );
+      expect(attempt.reservationResult, ZapNwcJournalResult.unavailable);
+      expect(wallet.sockets, isEmpty);
+      final check = zapSqlite.open(journal.path, mode: OpenMode.readOnly);
+      expect(
+        check.select('PRAGMA user_version').single.values.single,
+        legacyVersion,
+      );
+      check.dispose();
+      await _waitReleased(owner);
+    }
   });
 
   test('full journal stops without eviction or socket', () async {
@@ -830,10 +913,11 @@ void main() {
     final db = zapSqlite.open(journal.path, mode: OpenMode.readWrite);
     db.execute('BEGIN IMMEDIATE');
     final statement = db.prepare(
-      'INSERT INTO attempts (key, request_id) VALUES (?, NULL)',
+      'INSERT INTO attempts (key, wallet_pubkey, request_id) VALUES (?, ?, ?)',
     );
     for (var n = 0; n < ZapNwcAttemptJournal.maxEntries; n++) {
-      statement.execute(['bitcoin:${n.toRadixString(16).padLeft(64, '0')}']);
+      final hex = n.toRadixString(16).padLeft(64, '0');
+      statement.execute(['bitcoin:$hex', '77' * 32, hex]);
     }
     statement.dispose();
     db.execute('COMMIT');

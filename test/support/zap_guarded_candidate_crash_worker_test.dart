@@ -10,6 +10,7 @@ import 'package:molstr/core/nostr/nostr_event.dart';
 import 'package:molstr/core/payments/nwc.dart';
 import 'package:molstr/core/payments/zap_invoice_preflight.dart';
 import 'package:molstr/core/payments/zap_nwc_attempt_journal.dart';
+import 'package:molstr/core/payments/zap_nwc_journal_continuity.dart';
 import 'package:molstr/core/payments/zap_provider_https.dart';
 import 'package:molstr/core/payments/zap_provider_resolver.dart';
 import 'package:ndk/shared/nips/nip44/nip44.dart' as nip44;
@@ -18,6 +19,26 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'zap_guarded_fixture_coordinator.dart';
 import 'zap_loopback_nwc_bridge.dart';
 import 'zap_recovery_observation.dart';
+
+class _FileContinuityStorage implements ZapJournalContinuityStorage {
+  _FileContinuityStorage(this.filePath);
+
+  final String filePath;
+
+  @override
+  Future<String?> readContinuityId() async {
+    final file = File(filePath);
+    if (!file.existsSync()) return null;
+    return file.readAsStringSync();
+  }
+
+  @override
+  Future<void> writeContinuityId(String continuityId) async {
+    File(filePath)
+      ..createSync(exclusive: true)
+      ..writeAsStringSync(continuityId, flush: true);
+  }
+}
 
 const _sender =
     '2c0b7cf95324a07d05398b240174dc0c2be444d96b159aa6c7f7b1e668680991';
@@ -117,7 +138,8 @@ void main() {
         routing: torService,
         resolveHost: (host) async => [
           InternetAddress(
-              host == 'zaptest.example.org' ? '8.8.8.8' : '9.9.9.9'),
+            host == 'zaptest.example.org' ? '8.8.8.8' : '9.9.9.9',
+          ),
         ],
         connect: (address, _) => Socket.startConnect(
           InternetAddress.loopbackIPv4,
@@ -134,9 +156,17 @@ void main() {
         clock: () => wallNow,
       );
 
-      final journal = ZapNwcAttemptJournal('$directory/attempts.sqlite');
+      final continuity = ZapNwcJournalContinuity(
+        appPrivateDirectoryPath: directory!,
+        continuityStorage:
+            _FileContinuityStorage('$directory/continuity-anchor'),
+      );
       final hold = Completer<void>();
-      GuardedFixtureInput buildAttempt({Future<void>? holdAfterReserve}) =>
+      GuardedFixtureInput buildAttempt(
+        ZapNwcAttemptJournal activeJournal, {
+        Future<void>? holdAfterReserve,
+        NwcConnection? nwcConnectionOverride,
+      }) =>
           GuardedFixtureInput(
             target: event('target.json'),
             profile: profile,
@@ -152,8 +182,12 @@ void main() {
             resolver: resolver,
             callbackLookup: lookup,
             routingGeneration: () => torService.routingGeneration,
-            journal: journal,
-            loopbackPort: port,
+            journal: activeJournal,
+            loopbackPort: nwcConnectionOverride == null ? port : null,
+            nwcConnection: nwcConnectionOverride,
+            relayRoute: nwcConnectionOverride == null
+                ? null
+                : NwcRelayRoute.loopbackForTesting(),
             holdAfterReserve: holdAfterReserve,
             timeout: const Duration(seconds: 60),
             responseTimeout: const Duration(seconds: 50),
@@ -161,6 +195,7 @@ void main() {
 
       final owner = GuardedFixtureOwner();
       final idFile = File('$directory/expected-id');
+      final expectedWalletPubkey = bip340.getPublicKey(testWalletSecret);
 
       Future<Socket> checkpoint() async {
         final socket = await Socket.connect(
@@ -175,8 +210,14 @@ void main() {
       }
 
       if (phase == 'sender') {
-        expect(await journal.initializeNew(), ZapNwcJournalResult.created);
-        final attempt = buildAttempt(holdAfterReserve: hold.future);
+        expect(
+          (await continuity.openExisting()).status,
+          ZapNwcJournalContinuityStatus.uninitialized,
+        );
+        final provisioned = await continuity.provisionFirstTime();
+        expect(provisioned.status, ZapNwcJournalContinuityStatus.ready);
+        final journal = provisioned.journal!;
+        final attempt = buildAttempt(journal, holdAfterReserve: hold.future);
         unawaited(owner.start(owner.issue(), attempt));
         await attempt.reservationReturned.future
             .timeout(const Duration(seconds: 10));
@@ -197,6 +238,14 @@ void main() {
         fail('sender must be killed by supervisor');
       }
 
+      final reopened = await continuity.openExisting();
+      expect(reopened.status, ZapNwcJournalContinuityStatus.ready);
+      expect(
+        (await continuity.provisionFirstTime()).status,
+        ZapNwcJournalContinuityStatus.continuityBroken,
+      );
+      final journal = reopened.journal!;
+
       final expectedId = idFile.readAsStringSync();
       expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(expectedId), isTrue);
       final row = await journal.lookup(
@@ -204,6 +253,9 @@ void main() {
         paymentHash: _hash,
       );
       expect(row.status, ZapNwcJournalLookupStatus.found);
+      expect(row.walletPubkey, expectedWalletPubkey);
+      expect(row.matchesWallet(expectedWalletPubkey), isTrue);
+      expect(row.matchesWallet('ef' * 32), isFalse);
       expect(row.requestId, expectedId);
       expect(observeRecovery(row), TestRecoveryObservation.unknown);
 
@@ -216,10 +268,12 @@ void main() {
         expect(observed!.id, expectedId);
         expect(observed.kind, kNwcRequestKind);
         expect(observed.pubkey, bip340.getPublicKey(testClientSecret));
-        final walletPubkey = bip340.getPublicKey(testWalletSecret);
         expect(
           observed.tags.any(
-            (tag) => tag.length == 2 && tag[0] == 'p' && tag[1] == walletPubkey,
+            (tag) =>
+                tag.length == 2 &&
+                tag[0] == 'p' &&
+                tag[1] == expectedWalletPubkey,
           ),
           isTrue,
         );
@@ -246,20 +300,34 @@ void main() {
         expect(payload['params'], {'invoice': invoice});
       }
 
-      // Explicit duplicate probe through the guarded candidate (including real
-      // pinned cross-host TLS discovery/callback), not automatic recovery.
-      final duplicateAttempt = buildAttempt();
-      expect(
-        await owner.start(owner.issue(), duplicateAttempt),
-        GuardedFixtureResult.unknown,
-      );
-      expect(duplicateAttempt.reservationResult, ZapNwcJournalResult.duplicate);
-      expect(duplicateAttempt.finalGateCalls, 0);
+      // Explicit duplicate probes through the guarded candidate (same wallet
+      // AND a switched wallet), not automatic recovery.
+      for (final walletSecret in [testWalletSecret, testSecondWalletSecret]) {
+        final probeOwner = GuardedFixtureOwner();
+        final duplicateAttempt = buildAttempt(
+          journal,
+          nwcConnectionOverride: NwcConnection(
+            walletPubkey: bip340.getPublicKey(walletSecret),
+            relays: ['ws://127.0.0.1:$port'],
+            secret: testClientSecret,
+          ),
+        );
+        expect(
+          await probeOwner.start(probeOwner.issue(), duplicateAttempt),
+          GuardedFixtureResult.unknown,
+        );
+        expect(
+          duplicateAttempt.reservationResult,
+          ZapNwcJournalResult.duplicate,
+        );
+        expect(duplicateAttempt.finalGateCalls, 0);
+      }
       final stillFound = await journal.lookup(
         network: ZapInvoiceNetwork.bitcoin,
         paymentHash: _hash,
       );
       expect(stillFound.status, ZapNwcJournalLookupStatus.found);
+      expect(stillFound.walletPubkey, expectedWalletPubkey);
       expect(stillFound.requestId, expectedId);
 
       final socket = await checkpoint();

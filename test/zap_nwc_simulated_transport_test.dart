@@ -221,26 +221,41 @@ void main() {
     addTearDown(relay.close);
     const hash =
         '84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c';
-    final store = ZapNwcAttemptJournal(path);
+    const continuityId =
+        'a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0';
+    final walletPubkey = bip340.getPublicKey(walletSecret);
+    final store = ZapNwcAttemptJournal(path, continuityId: continuityId);
     expect(await store.initializeNew(), ZapNwcJournalResult.created);
     // Test-only wiring: a journal reservation is NOT payment authorization.
-    Future<NwcResponse?> simulate() async {
+    Future<NwcResponse?> simulate(String reqId) async {
       final status = await store.reserve(
-          network: ZapInvoiceNetwork.bitcoin, paymentHash: hash);
+        network: ZapInvoiceNetwork.bitcoin,
+        paymentHash: hash,
+        walletPubkey: walletPubkey,
+        requestId: reqId,
+      );
       if (status != ZapNwcJournalResult.reserved) return null;
       return sendFake([relay], timeout: const Duration(milliseconds: 500));
     }
 
-    final pending = simulate();
+    final pending = simulate('11' * 32);
     await relay.published.future.timeout(const Duration(seconds: 3));
     expect(
-        await ZapNwcAttemptJournal(path)
-            .reserve(network: ZapInvoiceNetwork.bitcoin, paymentHash: hash),
+        await ZapNwcAttemptJournal(path, continuityId: continuityId).reserve(
+          network: ZapInvoiceNetwork.bitcoin,
+          paymentHash: hash,
+          walletPubkey: walletPubkey,
+          requestId: '22' * 32,
+        ),
         ZapNwcJournalResult.duplicate);
     expect(await pending, isNull);
     expect(
-        await ZapNwcAttemptJournal(path)
-            .reserve(network: ZapInvoiceNetwork.bitcoin, paymentHash: hash),
+        await ZapNwcAttemptJournal(path, continuityId: continuityId).reserve(
+          network: ZapInvoiceNetwork.bitcoin,
+          paymentHash: hash,
+          walletPubkey: 'ee' * 32,
+          requestId: '33' * 32,
+        ),
         ZapNwcJournalResult.duplicate);
     expect(relay.requests, hasLength(1));
     // This does not test a crash during publication, backup rollback,
@@ -280,11 +295,13 @@ void main() {
     final path = '${dir.path}/attempts.sqlite';
     const hash =
         '84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c';
-    final journal = ZapNwcAttemptJournal(path);
+    const continuityId =
+        'a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc1';
+    final journal = ZapNwcAttemptJournal(path, continuityId: continuityId);
     expect(await journal.initializeNew(), ZapNwcJournalResult.created);
     String? persistedBeforeEvent;
     final relay = await FakeRelay.start((socket, sub, request) async {
-      final found = await ZapNwcAttemptJournal(path)
+      final found = await ZapNwcAttemptJournal(path, continuityId: continuityId)
           .lookup(network: ZapInvoiceNetwork.bitcoin, paymentHash: hash);
       expect(found.status, ZapNwcJournalLookupStatus.found);
       persistedBeforeEvent = found.requestId;
@@ -292,8 +309,9 @@ void main() {
           await makeResponse(request, result: {'preimage': '55' * 32}));
     });
     addTearDown(relay.close);
+    final conn = connection([relay]);
     final response = await sendNwcRequest(
-      connection: connection([relay]),
+      connection: conn,
       relayService: RelayService(),
       method: 'pay_invoice',
       params: const {'invoice': fakeInvoice},
@@ -304,6 +322,7 @@ void main() {
           await journal.reserve(
               network: ZapInvoiceNetwork.bitcoin,
               paymentHash: hash,
+              walletPubkey: conn.walletPubkey,
               requestId: id) ==
           ZapNwcJournalResult.reserved,
     );
@@ -315,8 +334,10 @@ void main() {
             expectedRequestId: persistedBeforeEvent!,
             expectedPaymentHash: hash),
         ZapNwcResponseObservation.matchingPreimage);
-    final reopened = await ZapNwcAttemptJournal(path)
-        .lookup(network: ZapInvoiceNetwork.bitcoin, paymentHash: hash);
+    final reopened =
+        await ZapNwcAttemptJournal(path, continuityId: continuityId)
+            .lookup(network: ZapInvoiceNetwork.bitcoin, paymentHash: hash);
+    expect(reopened.walletPubkey, conn.walletPubkey);
     expect(reopened.requestId, persistedBeforeEvent);
     // Fake event only: none of this establishes that a real payment occurred.
   });
@@ -404,10 +425,13 @@ void main() {
     final dir = Directory.systemTemp.createTempSync('nwc-cancel-test-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final path = '${dir.path}/attempts.sqlite';
-    final journal = ZapNwcAttemptJournal(path);
+    const continuityId =
+        'a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc2';
+    final journal = ZapNwcAttemptJournal(path, continuityId: continuityId);
     expect(await journal.initializeNew(), ZapNwcJournalResult.created);
     final relay = await FakeRelay.start((_, __, ___) async {});
     addTearDown(relay.close);
+    final conn = connection([relay]);
     final control = NwcPublicationControl();
     final started = Completer<void>();
     final release = Completer<void>();
@@ -415,7 +439,7 @@ void main() {
     const hash =
         '84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c';
     final pending = sendNwcRequest(
-      connection: connection([relay]),
+      connection: conn,
       relayService: RelayService(),
       method: 'pay_invoice',
       params: const {'invoice': fakeInvoice},
@@ -430,6 +454,7 @@ void main() {
               await journal.reserve(
                   network: ZapInvoiceNetwork.bitcoin,
                   paymentHash: hash,
+                  walletPubkey: conn.walletPubkey,
                   requestId: id),
               ZapNwcJournalResult.reserved);
           return true;
@@ -449,7 +474,7 @@ void main() {
     expect(relay.sockets, isEmpty);
     expect(relay.requests, isEmpty);
     expect(
-        (await ZapNwcAttemptJournal(path)
+        (await ZapNwcAttemptJournal(path, continuityId: continuityId)
                 .lookup(network: ZapInvoiceNetwork.bitcoin, paymentHash: hash))
             .status,
         ZapNwcJournalLookupStatus.found);
@@ -680,11 +705,14 @@ void main() {
     addTearDown(relay.close);
     const hash =
         '84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c';
-    final journal = ZapNwcAttemptJournal(path);
+    const continuityId =
+        'a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc3';
+    final journal = ZapNwcAttemptJournal(path, continuityId: continuityId);
     expect(await journal.initializeNew(), ZapNwcJournalResult.created);
+    final conn = connection([relay]);
     await expectLater(
       sendNwcRequest(
-        connection: connection([relay]),
+        connection: conn,
         relayService: RelayService(),
         method: 'pay_invoice',
         params: const {'invoice': fakeInvoice},
@@ -696,6 +724,7 @@ void main() {
               await journal.reserve(
                   network: ZapInvoiceNetwork.bitcoin,
                   paymentHash: hash,
+                  walletPubkey: conn.walletPubkey,
                   requestId: id),
               ZapNwcJournalResult.reserved);
           throw StateError('simulate failure after commit');
@@ -704,7 +733,7 @@ void main() {
       throwsA(isA<NwcRequestPreparationFailed>()),
     );
     expect(relay.sockets, isEmpty);
-    final reopened = ZapNwcAttemptJournal(path);
+    final reopened = ZapNwcAttemptJournal(path, continuityId: continuityId);
     expect(
         (await reopened.lookup(
                 network: ZapInvoiceNetwork.bitcoin, paymentHash: hash))
@@ -714,6 +743,7 @@ void main() {
         await reopened.reserve(
             network: ZapInvoiceNetwork.bitcoin,
             paymentHash: hash,
+            walletPubkey: conn.walletPubkey,
             requestId: '12' * 32),
         ZapNwcJournalResult.duplicate);
     // Even though this controlled test sent nothing, general crash recovery

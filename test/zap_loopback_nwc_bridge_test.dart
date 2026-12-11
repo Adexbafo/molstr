@@ -36,11 +36,16 @@ void main() {
     createdAt: 1700000001,
     content: jsonEncode({'lud16': 'alice@zaptest.example.org'}),
   );
+  const continuityId =
+      'c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0';
   late Directory temp;
   late ZapNwcAttemptJournal journal;
   setUp(() async {
     temp = Directory.systemTemp.createTempSync('zap-loopback-');
-    journal = ZapNwcAttemptJournal('${temp.path}/attempts.sqlite');
+    journal = ZapNwcAttemptJournal(
+      '${temp.path}/attempts.sqlite',
+      continuityId: continuityId,
+    );
     expect(await journal.initializeNew(), ZapNwcJournalResult.created);
   });
   tearDown(() => temp.deleteSync(recursive: true));
@@ -147,8 +152,11 @@ void main() {
     expect(await first.run(), FakeZapResult.unknown);
     expect(relay.requests, hasLength(1));
     final before = relay.sockets.length;
-    final second =
-        bridge(relay, journalOverride: ZapNwcAttemptJournal(journal.path));
+    final second = bridge(
+      relay,
+      journalOverride:
+          ZapNwcAttemptJournal(journal.path, continuityId: continuityId),
+    );
     expect(await second.run(), FakeZapResult.stopped);
     expect(second.reservationResult, ZapNwcJournalResult.duplicate);
     expect(relay.requests, hasLength(1));
@@ -273,8 +281,11 @@ void main() {
     expect(retained.status, ZapNwcJournalLookupStatus.found);
     expect(retained.requestId, first.requestId);
     final socketsBefore = relay.sockets.length;
-    final second =
-        bridge(relay, journalOverride: ZapNwcAttemptJournal(journal.path));
+    final second = bridge(
+      relay,
+      journalOverride:
+          ZapNwcAttemptJournal(journal.path, continuityId: continuityId),
+    );
     expect(await second.run(), FakeZapResult.stopped);
     expect(second.reservationResult, ZapNwcJournalResult.duplicate);
     expect(relay.sockets.length, socketsBefore);

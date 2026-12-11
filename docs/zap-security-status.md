@@ -136,8 +136,8 @@ currency synchronously right before `sink.add`. A route change after a
 publication attempt resolves to `null` (unknown outcome) without trying another
 relay. Loopback `ws://127.0.0.1:<port>` relays are restricted to a
 `@visibleForTesting` route constructor. Connected-wallet zaps remain disabled,
-and wallet-bound journal continuity and real-device validation remain
-outstanding.
+and external-wallet transport hardening, production coordinator promotion, and
+real-device validation remain outstanding.
 
 A synchronous NWC `pay_invoice` hook runs a caller
 check after relay subscription and immediately before the publication attempt.
@@ -160,33 +160,48 @@ reconciliation after uncertain publication, cross-process/device limitations,
 privacy and backup/rollback behavior remain unresolved. Neither experiment is
 wired into NWC or enables real payments.
 
-A separate experimental SQLite NWC attempt journal records a network/payment
-hash and optional request ID transactionally in a private caller-supplied path.
-Request IDs, like payment hashes, reveal activity and must not be logged.
-It never sends a request; duplicate, busy, full, missing, corrupt, or ambiguous
-outcomes do not authorize payment. Only fake-wallet tests join it to the hook;
-it is not wired into the production zap UI. Schema v2 rejects old experimental
-v1 files and has no automatic migration. Explicit initialization is only for a
-genuinely new installation and must not be used as missing-store recovery.
-Prior reservations survive normal reopen in tests, and a Linux test kills an
-uncommitted writer; this is not physical power-loss certification.
-A transaction may commit even if the result becomes unavailable; the journal
-does not say whether publication occurred and offers no automatic release.
-Old backups, deletion/reinitialization, writable-file tampering, other devices
-or other journal paths can bypass it. A lookup does not authenticate the wallet
-or prove publication, payment, or that a retry is safe; ephemeral replies may
-be unavailable after restart. Safe ownership, recovery, wallet/request
-authentication, privacy/retention, replay and real Android/SQLite testing remain
-necessary. No outcome of this experiment is permission to pay.
+A separate experimental SQLite NWC attempt journal (schema v3) records a
+`(network, paymentHash)` primary key together with the mandatory 64-hex
+`walletPubkey` and mandatory signed NWC `requestId` transactionally in a
+canonical private directory (`zap_nwc_journal/attempts_v3.sqlite`), paired with
+an explicit `ZapNwcJournalContinuity` anchor stored via `FlutterSecureStorage`
+(with no delete/reset helper). NWC connection URIs, client secrets, BOLT11
+invoices, and preimages are never stored in the journal; request IDs, wallet
+pubkeys, and payment hashes still reveal payment activity and must not be
+logged. It never sends a request; duplicate (whether from the same wallet or a
+switched wallet), busy, full, missing, corrupt, symlinked, WAL-sidecar, or
+continuity-mismatched outcomes fail closed and never authorize payment. Only
+fake-wallet tests join it to the hook; it is not wired into the production zap
+UI. Schema v3 rejects experimental v1 and v2 files without automatic migration.
+First-time provisioning (`provisionFirstTime()`) is permitted only when neither
+the keystore continuity anchor nor any journal/legacy file exists; if the SQLite
+file is deleted, replaced with a file carrying a different `continuityId`, or
+present when the continuity anchor is wiped, both `openExisting()` and
+`provisionFirstTime()` fail closed with `continuityBroken` instead of recreating
+an empty database. Prior reservations survive normal reopen in tests, and a
+Linux test kills an uncommitted writer; this is not physical power-loss
+certification. A transaction may commit even if the result becomes unavailable;
+the journal does not say whether publication occurred and offers no automatic
+release. Without a hardware monotonic counter, restoring a full-device backup or
+an older valid snapshot of the *same* database that matches the stored
+`continuityId`, an uninstall/reinstall that clears both secure storage and app
+files, root/debug writable-file tampering, or another device/client can still
+bypass local duplicate detection. A lookup exposes `walletPubkey` and
+`requestId` for correlation (`matchesWallet`) but does not authenticate the
+wallet or prove publication, payment, or that a retry is safe; ephemeral replies
+may be unavailable after restart. Real Android/Keystore/SQLite testing, privacy
+and retention review, and production coordinator promotion remain necessary. No
+outcome of this experiment is permission to pay.
 
 A Linux-only test now kills a standalone Dart worker at selected reservation
 and toy loopback-WebSocket checkpoints, then reopens the database using the
-experimental journal. The worker writes rows into the v2 schema with direct SQLite calls;
+experimental journal. The worker writes rows into the v3 schema with direct SQLite calls;
 it does NOT exercise `ZapNwcAttemptJournal.reserve`, real NWC publication, an
 app restart, or a wallet in the killed process. A test-only observer treats
-found, uncorrelated and missing rows as unknown, not retry authorization. An
-older valid backup can hide a reservation. These process-kill tests do not prove
-physical power-loss durability or detect deletion, rollback or other devices.
+found and missing rows as unknown, not retry authorization. An
+older valid backup matching the same continuity anchor can hide a reservation.
+These process-kill tests do not prove physical power-loss durability or detect
+full-device rollback or other devices.
 
 A separate Linux subprocess experiment now calls the real experimental NWC
 preparation callback and journal reservation, kills the Flutter test worker
@@ -237,23 +252,23 @@ outgoing request inspection, profile/route-bound discovery, pinned callback
 execution and BOLT11 invoice inspection, and exposes a synchronous
 `isStillValid` check that revalidates caller state, routing generation, resolver
 cache freshness and both inspectors at reservation and inside the post-EOSE NWC
-gate. The test candidate still requires a non-null signed request ID in the v2
-journal before opening a relay socket and calls `sendNwcRequest` through an
+gate. The test candidate requires a wallet-bound, non-null signed request ID in the
+v3 journal before opening a relay socket and calls `sendNwcRequest` through an
 explicit `NwcRelayRoute` (`loopbackForTesting` for local fixtures or an
 installed `TorProxyService` for `wss://` fixtures) with disposable fixture keys.
 Any post-reservation
 refusal, early relay event, timeout, error, cancellation, `notFound` lookup, or
-pre-existing null-ID row remains unknown rather than retry authorization, and a
+journal/continuity error remains unknown rather than retry authorization, and a
 matching preimage is only a correlated wallet observation, not independent
 settlement proof. Local TLS, cross-host TLS, fake Tor SOCKS5 (including 3-hop
 discovery, callback, and `wss://` NWC routing) and Linux
 subprocess `SIGKILL` tests (at pre-send and post-send across a surviving
-loopback relay) exercise this composition. Keep-out boundaries remain unchanged:
-no UI or app storage wiring, no changes to the existing external-wallet HTTP
+loopback relay, reopening through `ZapNwcJournalContinuity`) exercise this
+composition. Keep-out boundaries remain unchanged:
+no UI or production app storage wiring, no changes to the existing external-wallet HTTP
 path, no live provider/Tor/Android device validation, no real wallet, no durable
-action identity or cross-process/device lock, no wallet-bound journal
-continuity, no global-latest profile guarantee, and no
-power-loss or rollback certification. Connected-wallet zaps remain disabled.
+action identity or cross-process/device lock, no global-latest profile guarantee, and no
+power-loss or full-device rollback certification. Connected-wallet zaps remain disabled.
 
 An experimental combined receipt-checking path now joins these stages for a
 single kind-1 note: signed target, signed request and receipt envelope, a

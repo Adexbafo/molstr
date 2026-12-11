@@ -2,7 +2,7 @@
 """Linux SIGKILL checks of the test-only guarded coordinator candidate.
 
 Uses a surviving IPv4 loopback relay in the supervisor process and verified
-pidfd worker kills at pre-send (after v2 journal reservation, before socket)
+pidfd worker kills at pre-send (after v3 journal reservation, before socket)
 and post-send (after synchronous final gate and single request EVENT, with
 wallet response withheld). No real wallet, live HTTP, app restart, settlement,
 power-loss certification, or exactly-once claim.

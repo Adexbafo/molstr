@@ -20,53 +20,101 @@ enum ZapNwcJournalResult {
 
 enum ZapNwcJournalLookupStatus {
   found,
-  uncorrelated,
   notFound,
   invalid,
   busy,
-  unavailable
+  unavailable,
+}
+
+enum ZapNwcJournalVerifyStatus {
+  ok,
+  continuityMismatch,
+  invalid,
+  busy,
+  unavailable,
 }
 
 /// An observation from the private journal, not proof that anything was sent.
 class ZapNwcJournalLookup {
-  const ZapNwcJournalLookup._(this.status, [this.requestId]);
+  const ZapNwcJournalLookup._(
+    this.status, {
+    this.walletPubkey,
+    this.requestId,
+  });
+
   final ZapNwcJournalLookupStatus status;
+  final String? walletPubkey;
   final String? requestId;
+
+  /// Checks whether a found record was bound to [expectedWalletPubkey].
+  /// A false result on a [ZapNwcJournalLookupStatus.found] row means another
+  /// wallet was recorded for this payment hash; both remain unknown/blocked.
+  bool matchesWallet(String expectedWalletPubkey) =>
+      status == ZapNwcJournalLookupStatus.found &&
+      _hex.hasMatch(expectedWalletPubkey) &&
+      walletPubkey == expectedWalletPubkey.toLowerCase();
 }
 
-/// An experimental, isolated persistent reservation journal.
+/// An isolated persistent NWC payment-attempt reservation journal (schema v3).
 ///
-/// The caller must use a private, app-owned directory. This never publishes an
-/// NWC request, handles no wallet credentials, does not authenticate an invoice
-/// and is not wired to production. Reservations are permanent for the life of
-/// this file: there is no deletion, automatic reset, retry, or status change.
-/// A duplicate or ambiguous outcome must never trigger payment.
+/// Every instance requires the expected 64-hex [continuityId] anchored in the
+/// installation's continuity store, and every reservation requires a 64-hex
+/// [walletPubkey] and non-null 64-hex signed [requestId]. Reservations remain
+/// keyed by `network:paymentHash` so switching wallets cannot pay the same
+/// invoice twice, while preserving which wallet service pubkey and signed NWC
+/// request ID were bound to the original attempt.
 ///
-/// Explicit initialization is only for a genuinely new installation, never a
-/// response to a missing/corrupt store. A restored older, deleted/recreated, or
-/// tampered store cannot be detected; separate paths/devices do not coordinate.
-/// An interrupted call may have committed before returning [unavailable]. A
-/// reservation gives no evidence a request was sent or a payment was made.
-/// The result is NOT authorization to pay. A real integration still needs
-/// crash-safe publication, cross-instance ownership, request correlation,
-/// reconciliation, privacy, recovery, rollback detection and device testing.
-/// Hashes and request IDs reveal activity; store privately and never log them.
-/// Schema v2 rejects the earlier experimental v1 file; there is no migration or
-/// automatic reinitialization. A missing/null record is NOT permission to pay.
+/// Reservations are permanent for the life of the file: there is no deletion,
+/// automatic reset, retry, or migration from experimental v1/v2 files.
+/// Symlinked paths and WAL/SHM sidecars fail closed. While pairing [continuityId]
+/// with [ZapNwcJournalContinuity] detects missing/deleted files, wiped secure
+/// storage, or swapped databases with a different continuity anchor, restoring
+/// an older valid backup of the same file (or rolling back both stores together)
+/// cannot be detected without platform hardware monotonic counters. Never log
+/// payment hashes, request IDs, wallet pubkeys, or continuity anchors.
 class ZapNwcAttemptJournal {
-  ZapNwcAttemptJournal(this.path);
+  ZapNwcAttemptJournal(this.path, {required this.continuityId});
+
   final String path;
+  final String continuityId;
   bool _busy = false;
+
   static const maxEntries = 512;
   static const maxDatabaseBytes = 1048576;
 
   Future<ZapNwcJournalResult> initializeNew() async {
+    if (!_hex.hasMatch(continuityId)) {
+      return ZapNwcJournalResult.invalid;
+    }
     if (_busy) return ZapNwcJournalResult.busy;
     _busy = true;
     try {
-      return await compute(_initialize, path);
+      return await compute(_initialize, (
+        path: path,
+        continuityId: continuityId.toLowerCase(),
+      ));
     } catch (_) {
       return ZapNwcJournalResult.unavailable;
+    } finally {
+      _busy = false;
+    }
+  }
+
+  /// Validates that [path] is an intact schema-v3 journal whose persisted
+  /// `journal_meta.continuity_id` matches [continuityId].
+  Future<ZapNwcJournalVerifyStatus> verify() async {
+    if (!_hex.hasMatch(continuityId)) {
+      return ZapNwcJournalVerifyStatus.invalid;
+    }
+    if (_busy) return ZapNwcJournalVerifyStatus.busy;
+    _busy = true;
+    try {
+      return await compute(_verify, (
+        path: path,
+        continuityId: continuityId.toLowerCase(),
+      ));
+    } catch (_) {
+      return ZapNwcJournalVerifyStatus.unavailable;
     } finally {
       _busy = false;
     }
@@ -75,10 +123,13 @@ class ZapNwcAttemptJournal {
   Future<ZapNwcJournalResult> reserve({
     required ZapInvoiceNetwork network,
     required String paymentHash,
-    String? requestId,
+    required String walletPubkey,
+    required String requestId,
   }) async {
-    if (!_hex.hasMatch(paymentHash) ||
-        (requestId != null && !_hex.hasMatch(requestId))) {
+    if (!_hex.hasMatch(continuityId) ||
+        !_hex.hasMatch(paymentHash) ||
+        !_hex.hasMatch(walletPubkey) ||
+        !_hex.hasMatch(requestId)) {
       return ZapNwcJournalResult.invalid;
     }
     if (_busy) return ZapNwcJournalResult.busy;
@@ -86,8 +137,10 @@ class ZapNwcAttemptJournal {
     try {
       return await compute(_reserve, (
         path: path,
+        continuityId: continuityId.toLowerCase(),
         key: '${network.name}:${paymentHash.toLowerCase()}',
-        requestId: requestId?.toLowerCase(),
+        walletPubkey: walletPubkey.toLowerCase(),
+        requestId: requestId.toLowerCase(),
       ));
     } catch (_) {
       // The worker may have committed even if its response cannot be observed.
@@ -97,13 +150,13 @@ class ZapNwcAttemptJournal {
     }
   }
 
-  /// Read an existing correlation only. Not-found/uncorrelated are NOT safe
-  /// to retry: the store may be incomplete or restored from an older backup.
+  /// Read an existing correlation only. Not-found is NOT safe to retry: the
+  /// store may have been restored from an older backup with the same anchor.
   Future<ZapNwcJournalLookup> lookup({
     required ZapInvoiceNetwork network,
     required String paymentHash,
   }) async {
-    if (!_hex.hasMatch(paymentHash)) {
+    if (!_hex.hasMatch(continuityId) || !_hex.hasMatch(paymentHash)) {
       return const ZapNwcJournalLookup._(ZapNwcJournalLookupStatus.invalid);
     }
     if (_busy) {
@@ -113,9 +166,14 @@ class ZapNwcAttemptJournal {
     try {
       final result = await compute(_lookup, (
         path: path,
+        continuityId: continuityId.toLowerCase(),
         key: '${network.name}:${paymentHash.toLowerCase()}',
       ));
-      return ZapNwcJournalLookup._(result.status, result.requestId);
+      return ZapNwcJournalLookup._(
+        result.status,
+        walletPubkey: result.walletPubkey,
+        requestId: result.requestId,
+      );
     } catch (_) {
       return const ZapNwcJournalLookup._(ZapNwcJournalLookupStatus.unavailable);
     } finally {
@@ -125,11 +183,17 @@ class ZapNwcAttemptJournal {
 }
 
 const _applicationId = 1297758032;
-const _version = 2;
-const _schema =
-    'CREATE TABLE attempts (key TEXT PRIMARY KEY NOT NULL, request_id TEXT) WITHOUT ROWID';
+const _version = 3;
+const _attemptsSchema =
+    'CREATE TABLE attempts (key TEXT PRIMARY KEY NOT NULL, wallet_pubkey TEXT NOT NULL, request_id TEXT NOT NULL UNIQUE) WITHOUT ROWID';
+const _metaSchema =
+    'CREATE TABLE journal_meta (singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1), continuity_id TEXT NOT NULL) WITHOUT ROWID';
 final _hex = RegExp(r'^[a-fA-F0-9]{64}$');
 final _lowerHex = RegExp(r'^[a-f0-9]{64}$');
+
+class _ContinuityMismatchException implements Exception {
+  const _ContinuityMismatchException();
+}
 
 bool _validKey(String key) {
   final parts = key.split(':');
@@ -138,22 +202,66 @@ bool _validKey(String key) {
       _lowerHex.hasMatch(parts[1]);
 }
 
-ZapNwcJournalResult _initialize(String path) {
+bool _hasDisallowedSidecars(String path) =>
+    FileSystemEntity.typeSync('$path-wal', followLinks: false) !=
+        FileSystemEntityType.notFound ||
+    FileSystemEntity.typeSync('$path-shm', followLinks: false) !=
+        FileSystemEntityType.notFound ||
+    FileSystemEntity.typeSync('$path-journal', followLinks: false) ==
+        FileSystemEntityType.link;
+
+bool _checkRegularDatabaseFile(String path) {
+  if (path.isEmpty || _hasDisallowedSidecars(path)) {
+    return false;
+  }
+  if (FileSystemEntity.typeSync(path, followLinks: false) !=
+      FileSystemEntityType.file) {
+    return false;
+  }
+  final parent = File(path).parent.path;
+  if (FileSystemEntity.typeSync(parent, followLinks: false) !=
+      FileSystemEntityType.directory) {
+    return false;
+  }
+  final stat = File(path).statSync();
+  return stat.type == FileSystemEntityType.file &&
+      stat.size > 0 &&
+      stat.size <= ZapNwcAttemptJournal.maxDatabaseBytes;
+}
+
+ZapNwcJournalResult _initialize(({String path, String continuityId}) input) {
   Database? db;
   try {
+    if (!_lowerHex.hasMatch(input.continuityId)) {
+      return ZapNwcJournalResult.invalid;
+    }
+    if (input.path.isEmpty ||
+        _hasDisallowedSidecars(input.path) ||
+        FileSystemEntity.typeSync(input.path, followLinks: false) !=
+            FileSystemEntityType.notFound ||
+        FileSystemEntity.typeSync(
+              File(input.path).parent.path,
+              followLinks: false,
+            ) !=
+            FileSystemEntityType.directory) {
+      return ZapNwcJournalResult.unavailable;
+    }
     // Load the native binding before creating a file. Interrupted initialization
     // can leave a file behind; callers must not erase or silently reset it.
     final binding = zapSqlite;
-    // Access a native symbol before creating anything: the package can load
-    // lazily, so merely obtaining its Dart wrapper is not sufficient.
     if (binding.version.versionNumber <= 0) throw const FormatException();
-    File(path).createSync(exclusive: true);
-    db = binding.open(path, mode: OpenMode.readWrite);
+    File(input.path).createSync(exclusive: true);
+    db = binding.open(input.path, mode: OpenMode.readWrite);
     _configure(db);
     db.execute('BEGIN IMMEDIATE');
     db.execute('PRAGMA application_id = $_applicationId');
     db.execute('PRAGMA user_version = $_version');
-    db.execute(_schema);
+    db.execute(_metaSchema);
+    db.execute(_attemptsSchema);
+    db.execute(
+      'INSERT INTO journal_meta (singleton, continuity_id) VALUES (1, ?)',
+      [input.continuityId],
+    );
     db.execute('COMMIT');
     return ZapNwcJournalResult.created;
   } on SqliteException catch (error) {
@@ -167,33 +275,73 @@ ZapNwcJournalResult _initialize(String path) {
   }
 }
 
-ZapNwcJournalResult _reserve(
-    ({String path, String key, String? requestId}) input) {
+ZapNwcJournalVerifyStatus _verify(({String path, String continuityId}) input) {
   Database? db;
   try {
-    if (!_validKey(input.key) ||
-        (input.requestId != null && !_lowerHex.hasMatch(input.requestId!))) {
+    if (!_lowerHex.hasMatch(input.continuityId)) {
+      return ZapNwcJournalVerifyStatus.invalid;
+    }
+    if (!_checkRegularDatabaseFile(input.path)) {
+      return ZapNwcJournalVerifyStatus.unavailable;
+    }
+    db = zapSqlite.open(input.path, mode: OpenMode.readWrite);
+    _configure(db);
+    db.execute('BEGIN IMMEDIATE');
+    _validate(db, input.continuityId);
+    db.execute('COMMIT');
+    return ZapNwcJournalVerifyStatus.ok;
+  } on _ContinuityMismatchException {
+    _rollback(db);
+    return ZapNwcJournalVerifyStatus.continuityMismatch;
+  } on SqliteException catch (error) {
+    _rollback(db);
+    return error.resultCode == 5 || error.resultCode == 6
+        ? ZapNwcJournalVerifyStatus.busy
+        : ZapNwcJournalVerifyStatus.unavailable;
+  } catch (_) {
+    _rollback(db);
+    return ZapNwcJournalVerifyStatus.unavailable;
+  } finally {
+    db?.dispose();
+  }
+}
+
+ZapNwcJournalResult _reserve(
+  ({
+    String path,
+    String continuityId,
+    String key,
+    String walletPubkey,
+    String requestId,
+  }) input,
+) {
+  Database? db;
+  try {
+    if (!_lowerHex.hasMatch(input.continuityId) ||
+        !_validKey(input.key) ||
+        !_lowerHex.hasMatch(input.walletPubkey) ||
+        !_lowerHex.hasMatch(input.requestId)) {
       return ZapNwcJournalResult.invalid;
     }
-    final stat = File(input.path).statSync();
-    if (stat.type != FileSystemEntityType.file ||
-        stat.size <= 0 ||
-        stat.size > ZapNwcAttemptJournal.maxDatabaseBytes) {
+    if (!_checkRegularDatabaseFile(input.path)) {
       return ZapNwcJournalResult.unavailable;
     }
     db = zapSqlite.open(input.path, mode: OpenMode.readWrite);
     _configure(db);
     db.execute('BEGIN IMMEDIATE');
-    _validate(db);
-    final existing =
-        db.select('SELECT key FROM attempts WHERE key = ?', [input.key]);
+    _validate(db, input.continuityId);
+    final existing = db.select(
+      'SELECT key FROM attempts WHERE key = ?',
+      [input.key],
+    );
     if (existing.isNotEmpty) {
       db.execute('COMMIT');
       return ZapNwcJournalResult.duplicate;
     }
-    if (input.requestId != null &&
-        db.select('SELECT key FROM attempts WHERE request_id = ?',
-            [input.requestId]).isNotEmpty) {
+    if (db.select(
+      'SELECT key FROM attempts WHERE request_id = ?',
+      [input.requestId],
+    ).isNotEmpty) {
       db.execute('COMMIT');
       return ZapNwcJournalResult.requestConflict;
     }
@@ -202,8 +350,10 @@ ZapNwcJournalResult _reserve(
       db.execute('ROLLBACK');
       return ZapNwcJournalResult.full;
     }
-    db.execute('INSERT INTO attempts (key, request_id) VALUES (?, ?)',
-        [input.key, input.requestId]);
+    db.execute(
+      'INSERT INTO attempts (key, wallet_pubkey, request_id) VALUES (?, ?, ?)',
+      [input.key, input.walletPubkey, input.requestId],
+    );
     db.execute('COMMIT');
     return ZapNwcJournalResult.reserved;
   } on SqliteException catch (error) {
@@ -217,37 +367,54 @@ ZapNwcJournalResult _reserve(
   }
 }
 
-typedef _LookupResult = ({ZapNwcJournalLookupStatus status, String? requestId});
+typedef _LookupResult = ({
+  ZapNwcJournalLookupStatus status,
+  String? walletPubkey,
+  String? requestId,
+});
 
-_LookupResult _lookup(({String path, String key}) input) {
-  _LookupResult result(ZapNwcJournalLookupStatus status, [String? id]) =>
-      (status: status, requestId: id);
+_LookupResult _lookup(
+  ({String path, String continuityId, String key}) input,
+) {
+  _LookupResult result(
+    ZapNwcJournalLookupStatus status, {
+    String? walletPubkey,
+    String? requestId,
+  }) =>
+      (status: status, walletPubkey: walletPubkey, requestId: requestId);
   Database? db;
   try {
-    if (!_validKey(input.key)) return result(ZapNwcJournalLookupStatus.invalid);
-    final stat = File(input.path).statSync();
-    if (stat.type != FileSystemEntityType.file ||
-        stat.size <= 0 ||
-        stat.size > ZapNwcAttemptJournal.maxDatabaseBytes) {
+    if (!_lowerHex.hasMatch(input.continuityId) || !_validKey(input.key)) {
+      return result(ZapNwcJournalLookupStatus.invalid);
+    }
+    if (!_checkRegularDatabaseFile(input.path)) {
       return result(ZapNwcJournalLookupStatus.unavailable);
     }
     db = zapSqlite.open(input.path, mode: OpenMode.readWrite);
     _configure(db);
     db.execute('BEGIN IMMEDIATE');
-    _validate(db);
-    final rows =
-        db.select('SELECT request_id FROM attempts WHERE key = ?', [input.key]);
+    _validate(db, input.continuityId);
+    final rows = db.select(
+      'SELECT wallet_pubkey, request_id FROM attempts WHERE key = ?',
+      [input.key],
+    );
     db.execute('COMMIT');
     if (rows.isEmpty) return result(ZapNwcJournalLookupStatus.notFound);
-    final id = rows.single['request_id'];
-    return id == null
-        ? result(ZapNwcJournalLookupStatus.uncorrelated)
-        : result(ZapNwcJournalLookupStatus.found, id as String);
+    final row = rows.single;
+    final wallet = row['wallet_pubkey'] as String;
+    final id = row['request_id'] as String;
+    return result(
+      ZapNwcJournalLookupStatus.found,
+      walletPubkey: wallet,
+      requestId: id,
+    );
   } on SqliteException catch (error) {
     _rollback(db);
-    return result(error.resultCode == 5 || error.resultCode == 6
-        ? ZapNwcJournalLookupStatus.busy
-        : ZapNwcJournalLookupStatus.unavailable);
+    return result(
+      error.resultCode == 5 || error.resultCode == 6
+          ? ZapNwcJournalLookupStatus.busy
+          : ZapNwcJournalLookupStatus.unavailable,
+    );
   } catch (_) {
     _rollback(db);
     return result(ZapNwcJournalLookupStatus.unavailable);
@@ -275,7 +442,7 @@ void _configure(Database db) {
   }
 }
 
-void _validate(Database db) {
+void _validate(Database db, String expectedContinuityId) {
   if (db.select('PRAGMA application_id').single.values.single !=
           _applicationId ||
       db.select('PRAGMA user_version').single.values.single != _version ||
@@ -283,25 +450,51 @@ void _validate(Database db) {
     throw const FormatException();
   }
   final schema = db.select(
-      "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'");
-  if (schema.length != 1 ||
-      schema.single['type'] != 'table' ||
-      schema.single['name'] != 'attempts' ||
-      schema.single['sql'] != _schema) {
+    "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name ASC",
+  );
+  if (schema.length != 2 ||
+      schema[0]['type'] != 'table' ||
+      schema[0]['name'] != 'attempts' ||
+      schema[0]['sql'] != _attemptsSchema ||
+      schema[1]['type'] != 'table' ||
+      schema[1]['name'] != 'journal_meta' ||
+      schema[1]['sql'] != _metaSchema) {
     throw const FormatException();
   }
-  final rows = db.select('SELECT key, request_id FROM attempts LIMIT 513');
+  final metaRows = db.select(
+    'SELECT singleton, continuity_id FROM journal_meta LIMIT 2',
+  );
+  if (metaRows.length != 1) {
+    throw const FormatException();
+  }
+  final singleton = metaRows.single['singleton'];
+  final storedContinuityId = metaRows.single['continuity_id'];
+  if (singleton != 1 ||
+      storedContinuityId is! String ||
+      !_lowerHex.hasMatch(storedContinuityId)) {
+    throw const FormatException();
+  }
+  if (storedContinuityId != expectedContinuityId) {
+    throw const _ContinuityMismatchException();
+  }
+  final rows = db.select(
+    'SELECT key, wallet_pubkey, request_id FROM attempts LIMIT 513',
+  );
   if (rows.length > ZapNwcAttemptJournal.maxEntries) {
     throw const FormatException();
   }
   final ids = <String>{};
   for (final row in rows) {
     final key = row['key'];
+    final wallet = row['wallet_pubkey'];
     final id = row['request_id'];
     if (key is! String ||
         !_validKey(key) ||
-        (id != null &&
-            (id is! String || !_lowerHex.hasMatch(id) || !ids.add(id)))) {
+        wallet is! String ||
+        !_lowerHex.hasMatch(wallet) ||
+        id is! String ||
+        !_lowerHex.hasMatch(id) ||
+        !ids.add(id)) {
       throw const FormatException();
     }
   }

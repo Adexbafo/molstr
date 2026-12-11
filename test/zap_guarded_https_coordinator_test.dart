@@ -223,6 +223,8 @@ void main() {
     content: jsonEncode({'lud16': 'alice@zaptest.example.org'}),
   );
 
+  const continuityId =
+      'f1f2f3f4f5f6f7f8f9fafbfcfdfeff00112233445566778899aabbccddeeff01';
   late Directory temp;
   late ZapNwcAttemptJournal journal;
   late GuardedFixtureContext context;
@@ -231,7 +233,10 @@ void main() {
 
   setUp(() async {
     temp = Directory.systemTemp.createTempSync('zap-guarded-https-');
-    journal = ZapNwcAttemptJournal('${temp.path}/journal.sqlite');
+    journal = ZapNwcAttemptJournal(
+      '${temp.path}/journal.sqlite',
+      continuityId: continuityId,
+    );
     expect(await journal.initializeNew(), ZapNwcJournalResult.created);
     context = GuardedFixtureContext(
       sender: request.pubkey,

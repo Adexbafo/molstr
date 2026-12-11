@@ -289,8 +289,11 @@ class GuardedFixtureInput {
       if (relay != null || loopbackPort != null || relayRoute == null) {
         return null;
       }
-      final expectedWalletPubkey = bip340.getPublicKey(testWalletSecret);
-      if (nwcConnection!.walletPubkey != expectedWalletPubkey ||
+      final allowedWalletPubkeys = <String>{
+        bip340.getPublicKey(testWalletSecret),
+        bip340.getPublicKey(testSecondWalletSecret),
+      };
+      if (!allowedWalletPubkeys.contains(nwcConnection!.walletPubkey) ||
           nwcConnection!.secret != testClientSecret ||
           nwcConnection!.relays.isEmpty) {
         return null;
@@ -529,6 +532,7 @@ class _FixtureRun {
               final result = await input.journal.reserve(
                 network: invoiceEvidence.network,
                 paymentHash: invoiceEvidence.paymentHash,
+                walletPubkey: connection.walletPubkey,
                 requestId: id,
               );
               localReservationResult = result;

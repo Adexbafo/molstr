@@ -17,6 +17,8 @@ import 'zap_fake_fixture_pipeline.dart';
 // Public disposable keys only. Never use them for real funds or accounts.
 const testWalletSecret =
     'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const testSecondWalletSecret =
+    'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd';
 const testClientSecret =
     'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 
@@ -187,6 +189,7 @@ class LocalNwcBridge {
             reservationResult = await journal.reserve(
               network: evidence.network,
               paymentHash: evidence.paymentHash,
+              walletPubkey: connection.walletPubkey,
               requestId: id,
             );
             final reserved = reservationResult == ZapNwcJournalResult.reserved;
