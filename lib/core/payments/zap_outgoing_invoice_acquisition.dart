@@ -16,9 +16,12 @@ class ZapOutgoingAcquisitionControl {
   final Completer<void> _cancelled = Completer<void>();
   final List<void Function()> _cancelCallbacks = [];
   final List<Future<void>> _pending = [];
+  int _unfinished = 0;
   bool _claimed = false;
 
   bool get isCancelled => _cancelled.isCompleted;
+
+  bool get isSettled => _unfinished == 0;
 
   Future<void> get settled => Future.wait(_pending);
 
@@ -52,10 +55,15 @@ class ZapOutgoingAcquisitionControl {
   }
 
   Future<T?> _wait<T>(Future<T> future) {
-    final safe = future.then<T?>(
+    _unfinished++;
+    final safe = future
+        .then<T?>(
       (value) => value,
       onError: (Object _, StackTrace __) => null,
-    );
+    )
+        .whenComplete(() {
+      _unfinished--;
+    });
     _pending.add(safe.then<void>((_) {}));
     return Future.any<T?>([
       safe,

@@ -109,6 +109,37 @@ because `sqlite3_flutter_libs` is not yet bundled in `pubspec.yaml`, Android
 SQLite remains fail-closed (`unavailable`) until a reviewed native-library
 packaging update lands.
 
+**Dark/unwired outgoing NWC payment coordinator (`OutgoingZapPaymentCoordinator`):**
+`lib/core/payments/zap_outgoing_payment_coordinator.dart` joins the production
+outgoing kind-1 zap pipeline in one single-attempt, fail-closed coordinator
+without wiring it to `ZapSheet`, `WalletPage`, or any UI surface:
+1. Checks `probeBolt11NativeRuntime()` and `probeZapSqliteRuntime()` before
+   opening journals, relays, or signers.
+2. Opens the canonical schema-v3 journal via
+   `ZapNwcJournalContinuity.openExisting()` (never auto-provisioning or
+   resetting `uninitialized` / `continuityBroken` states) and exposes read-only
+   `lookupRecordedAttempt()` reconciliation checks.
+3. Collects signed kind-0 recipient profiles across configured `wss://` relays
+   via `ZapRelayAdapter` + `selectObservedZapProfiles`, retaining latest
+   verified profiles and permanently blocking oversized-profile authors per
+   instance so partial relay responses cannot roll back newer profiles and
+   silent mid-confirmation `lud16` rotations fail closed.
+4. Signs kind-9734 zap requests through `IdentityService` and re-verifies live
+   signer identity, per-account `NwcStore` wallet + encryption config,
+   monotonic revision fences, and `TorProxyService` routing generation across
+   external signing (`Amber` / `NIP-46` bunker) and again immediately before
+   `ZapNwcAttemptJournal.reserve()`.
+5. Acquires and validates Bitcoin mainnet invoices via `ZapProviderHttpsLookup`
+   + `acquireOutgoingZapInvoice`, records `bitcoin:<paymentHash>` with
+   `walletPubkey` and `requestId` in `attempts_v3.sqlite`, executes a single
+   guarded `sendNwcRequest('pay_invoice')` over `NwcRelayRoute`, and classifies
+   post-reservation or post-publication uncertainty as `unknownOutcome` (or
+   `duplicateBlocked` on pre-socket journal hits) with zero automatic retry and
+   active-slot retention until background work settles.
+Connected-wallet zaps remain disabled in the UI until Android `libsqlite3.so`
+bundling, explicit first-time journal provisioning UX, and physical-device /
+live-Tor / real-wallet validation are completed.
+
 The pinned HTTPS transport (`ZapProviderHttpsLookup`) has an isolated invoice
 callback mode used by the external-wallet sheet and outgoing acquisition tests.
 It bounds callback/request size, requires a conservative HTTPS
