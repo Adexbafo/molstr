@@ -290,6 +290,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
       relays: widget.interactions.relays,
       identityService: widget.interactions.identityService,
       relayService: widget.interactions.relayService,
+      torProxyService: widget.interactions.torProxyService,
     );
   }
 

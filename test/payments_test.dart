@@ -15,37 +15,114 @@ void main() {
       );
     });
 
-    test('rejects invalid addresses', () {
+    test('rejects invalid or non-public addresses', () {
       expect(() => LightningAddress.parse('no-at-sign'), throwsFormatException);
       expect(() => LightningAddress.parse('a@b'), throwsFormatException);
       expect(() => LightningAddress.parse('a @b.com'), throwsFormatException);
+      expect(
+        () => LightningAddress.parse('alice@127.0.0.1'),
+        throwsFormatException,
+      );
+      expect(
+        () => LightningAddress.parse('alice@server.local'),
+        throwsFormatException,
+      );
+      expect(
+        () => LightningAddress.parse('alice@hidden.onion'),
+        throwsFormatException,
+      );
+      expect(
+        () => LightningAddress.parse('../etc@rizful.com'),
+        throwsFormatException,
+      );
+      expect(
+        () => LightningAddress.parse('a/b@rizful.com'),
+        throwsFormatException,
+      );
     });
   });
 
   group('LnurlPayParams', () {
-    test('parses a Nostr-capable response', () {
+    test(
+        'parses a Nostr-capable response including vetted cross-host HTTPS callback',
+        () {
       final params = LnurlPayParams.fromJson({
-        'callback': 'https://example.com/cb',
+        'callback': 'https://callback.example.net/lnurlp/alice/cb?tenant=1',
         'minSendable': 1000,
         'maxSendable': 11000000,
         'metadata': '[]',
         'allowsNostr': true,
-        'nostrPubkey': List.filled(32, 'ab').join(),
+        'nostrPubkey': List.filled(32, 'AB').join(),
       });
       expect(params.allowsNostr, isTrue);
+      expect(params.nostrPubkey, List.filled(32, 'ab').join());
       expect(params.minSendable, 1000);
     });
 
-    test('rejects non-https callback', () {
-      expect(
-        () => LnurlPayParams.fromJson({
+    test(
+        'rejects non-https, loopback, unsafe, float-limit, or unkeyed Nostr responses',
+        () {
+      for (final bad in <Map<String, dynamic>>[
+        {
           'callback': 'http://example.com/cb',
           'minSendable': 1000,
           'maxSendable': 2000,
           'metadata': '[]',
-        }),
-        throwsFormatException,
-      );
+        },
+        {
+          'callback': 'http://127.0.0.1:8080/cb',
+          'minSendable': 1000,
+          'maxSendable': 2000,
+          'metadata': '[]',
+        },
+        {
+          'callback': 'http://localhost/cb',
+          'minSendable': 1000,
+          'maxSendable': 2000,
+          'metadata': '[]',
+        },
+        {
+          'callback': 'http://[::1]/cb',
+          'minSendable': 1000,
+          'maxSendable': 2000,
+          'metadata': '[]',
+        },
+        {
+          'callback': 'https://127.0.0.1/cb',
+          'minSendable': 1000,
+          'maxSendable': 2000,
+          'metadata': '[]',
+        },
+        {
+          'callback': 'https://example.com/cb?amount=999',
+          'minSendable': 1000,
+          'maxSendable': 2000,
+          'metadata': '[]',
+        },
+        {
+          'callback': 'https://example.com/cb',
+          'minSendable': 1000.5,
+          'maxSendable': 2000,
+          'metadata': '[]',
+        },
+        {
+          'callback': 'https://example.com/cb',
+          'minSendable': 1000,
+          'maxSendable': 2000,
+          'metadata': '[]',
+          'allowsNostr': true,
+        },
+        {
+          'status': 'ERROR',
+          'reason': 'not found',
+          'callback': 'https://example.com/cb',
+          'minSendable': 1000,
+          'maxSendable': 2000,
+          'metadata': '[]',
+        },
+      ]) {
+        expect(() => LnurlPayParams.fromJson(bad), throwsFormatException);
+      }
     });
   });
 
@@ -75,13 +152,20 @@ void main() {
   });
 
   group('zap tags', () {
-    test('include p, relays, amount and e', () {
+    test(
+        'include p, safe public wss relays, amount and e while filtering unsafe relays',
+        () {
       final pubkey = List.filled(32, '11').join();
       final eventId = List.filled(32, '22').join();
       final tags = buildZapRequestTags(
         recipientPubkeyHex: pubkey,
         amountMsats: 21000,
-        relays: ['wss://nos.lol'],
+        relays: [
+          'wss://nos.lol/',
+          'ws://127.0.0.1:7777',
+          'wss://internal.local',
+          'wss://relay.onion',
+        ],
         eventId: eventId,
       );
       expect(tags, contains(equals(['p', pubkey])));

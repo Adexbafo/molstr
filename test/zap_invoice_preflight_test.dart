@@ -1,13 +1,14 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:molstr/core/nostr/nip19.dart';
 import 'package:molstr/core/nostr/nostr_event.dart';
 import 'package:molstr/core/payments/lnurl.dart';
 import 'package:molstr/core/payments/zap_invoice_preflight.dart';
+import 'package:molstr/core/payments/zap_provider_https.dart';
+import 'package:molstr/core/payments/zap_provider_resolver.dart';
 import 'package:molstr/core/payments/zap_service.dart';
 
 const requestJson = '{"exact":"test request"}';
@@ -134,63 +135,158 @@ void main() {
         throwsFormatException);
   });
 
-  test('LNURL response must commit to the exact request and amount', () async {
-    final request = NostrEvent.sign(
-      privateKeyHex: '11' * 32,
-      kind: 9734,
-      content: 'test',
-      tags: [
-        ['p', '22' * 32],
-        ['amount', '21000'],
-      ],
-    );
-    const params = LnurlPayParams(
+  test(
+    'fetchZapInvoice enforces pinned callback lookup, exact commitment, mainnet, and real BOLT11 signature',
+    () async {
+      const fixtureDir = 'test/fixtures/zap_validation';
+      final rawRequest = File('$fixtureDir/request.json').readAsStringSync();
+      final signedRequest = NostrEvent.fromJsonVerified(
+        jsonDecode(rawRequest) as Map<String, dynamic>,
+      )!;
+      final validInvoice =
+          File('$fixtureDir/invoice.txt').readAsStringSync().trim();
+      final wrongAmountInvoice =
+          File('$fixtureDir/wrong-amount.txt').readAsStringSync().trim();
+      final wrongDescInvoice =
+          File('$fixtureDir/wrong-description.txt').readAsStringSync().trim();
+      final testnetInvoice =
+          File('$fixtureDir/testnet.txt').readAsStringSync().trim();
+      final fixtureNow = DateTime.fromMillisecondsSinceEpoch(
+        1700000100 * 1000,
+        isUtc: true,
+      );
+
+      final params = LnurlPayParams(
         callback: 'https://example.com/callback',
         minSendable: 1000,
         maxSendable: 100000,
         metadata: '[]',
-        allowsNostr: true);
-    var calls = 0;
-    MockClient server({String hrp = 'lnbc210n', bool wrongRequest = false}) =>
-        MockClient((incoming) async {
-          calls++;
-          final exact = incoming.url.queryParameters['nostr']!;
-          expect(exact, jsonEncode(request.toJson()));
-          expect(incoming.url.queryParameters['amount'], '21000');
-          final value = invoice(
-              hrp: hrp,
-              description: wrongRequest ? '$exact ' : exact,
-              created: DateTime.now().millisecondsSinceEpoch ~/ 1000);
-          return http.Response(jsonEncode({'pr': value}), 200);
-        });
-    expect(
+        allowsNostr: true,
+        nostrPubkey: 'ab' * 32,
+      );
+      var calls = 0;
+
+      ZapInvoiceCallbackLookup callbackReturning(String pr) =>
+          _FakeCallbackLookup(({
+            required callback,
+            required amountMsats,
+            required requestJson,
+          }) {
+            calls++;
+            expect(callback.toString(), 'https://example.com/callback');
+            expect(amountMsats, 21000);
+            expect(requestJson, jsonEncode(signedRequest.toJson()));
+            return ZapProviderLookupResponse(
+              statusCode: 200,
+              body: jsonEncode({'pr': pr}),
+            );
+          });
+
+      expect(
         await fetchZapInvoice(
-            params: params,
-            zapRequest: request,
-            amountMsats: 21000,
-            client: server()),
-        startsWith('lnbc'));
-    await expectLater(
+          params: params,
+          zapRequest: signedRequest,
+          amountMsats: 21000,
+          callbackLookup: callbackReturning(validInvoice.toUpperCase()),
+          clock: () => fixtureNow,
+        ),
+        validInvoice,
+      );
+
+      // Synthetic zero-signature invoice passes preflight checksum/commitment
+      // but MUST be rejected by fetchZapInvoice's native BOLT11 signature check.
+      final unsignedSynthetic = invoice(
+        hrp: 'lnbc210n',
+        description: jsonEncode(signedRequest.toJson()),
+        created: 1700000100,
+      );
+      await expectLater(
         fetchZapInvoice(
-            params: params,
-            zapRequest: request,
-            amountMsats: 21000,
-            client: server(hrp: 'lnbc211n')),
-        throwsFormatException);
-    await expectLater(
+          params: params,
+          zapRequest: signedRequest,
+          amountMsats: 21000,
+          callbackLookup: callbackReturning(unsignedSynthetic),
+          clock: () => fixtureNow,
+        ),
+        throwsFormatException,
+      );
+      await expectLater(
         fetchZapInvoice(
-            params: params,
-            zapRequest: request,
-            amountMsats: 21000,
-            client: server(wrongRequest: true)),
-        throwsFormatException);
-    await expectLater(
+          params: params,
+          zapRequest: signedRequest,
+          amountMsats: 21000,
+          callbackLookup: callbackReturning(wrongAmountInvoice),
+          clock: () => fixtureNow,
+        ),
+        throwsFormatException,
+      );
+      await expectLater(
         fetchZapInvoice(
-            params: params,
-            zapRequest: request,
-            amountMsats: 22000,
-            client: server()),
-        throwsFormatException);
-    expect(calls, 3);
-  });
+          params: params,
+          zapRequest: signedRequest,
+          amountMsats: 21000,
+          callbackLookup: callbackReturning(wrongDescInvoice),
+          clock: () => fixtureNow,
+        ),
+        throwsFormatException,
+      );
+      await expectLater(
+        fetchZapInvoice(
+          params: params,
+          zapRequest: signedRequest,
+          amountMsats: 21000,
+          callbackLookup: callbackReturning(testnetInvoice),
+          clock: () => fixtureNow,
+        ),
+        throwsFormatException,
+      );
+      await expectLater(
+        fetchZapInvoice(
+          params: params,
+          zapRequest: signedRequest,
+          amountMsats: 22000,
+          callbackLookup: callbackReturning(validInvoice),
+          clock: () => fixtureNow,
+        ),
+        throwsFormatException,
+      );
+      expect(calls, 5);
+    },
+  );
+}
+
+class _FakeCallbackLookup implements ZapInvoiceCallbackLookup {
+  _FakeCallbackLookup(this._handler);
+
+  final ZapProviderLookupResponse Function({
+    required Uri callback,
+    required int amountMsats,
+    required String requestJson,
+  }) _handler;
+
+  @override
+  ZapProviderLookupOperation startInvoiceCallback({
+    required Uri callback,
+    required int amountMsats,
+    required String requestJson,
+  }) =>
+      _ImmediateOp(
+        Future<ZapProviderLookupResponse>.sync(
+          () => _handler(
+            callback: callback,
+            amountMsats: amountMsats,
+            requestJson: requestJson,
+          ),
+        ),
+      );
+}
+
+class _ImmediateOp implements ZapProviderLookupOperation {
+  _ImmediateOp(this.result);
+
+  @override
+  final Future<ZapProviderLookupResponse> result;
+
+  @override
+  void cancel() {}
 }

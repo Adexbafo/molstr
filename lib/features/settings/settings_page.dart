@@ -389,6 +389,7 @@ class _SettingsPageState extends State<SettingsPage> {
           relays: widget.relays,
           preferences: widget.preferences,
           canSign: me != null,
+          torProxyService: widget.torProxyService,
         );
     await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => UserProfilePage(

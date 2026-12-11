@@ -31,9 +31,10 @@ class OutgoingZapInvoiceInspection {
 /// invoices may pass with a different recovered key. The result must never be
 /// used by itself to authorize an NWC payment, external invoice, or receipt.
 ///
-/// This function is synchronous and is intentionally not connected to any
-/// production path. A future caller must bound concurrency, check current time,
-/// profile and routing at point of use, and enforce payment/retry policy.
+/// This function is synchronous. It is used to gate external-wallet invoice
+/// display, and is intentionally not connected to automatic NWC payments or
+/// receipt displays. Callers must bound concurrency, check current time and
+/// routing at point of use, and never treat a valid result as payee identity.
 OutgoingZapInvoiceInspection? inspectOutgoingZapInvoice({
   required String invoice,
   required int expectedMsats,

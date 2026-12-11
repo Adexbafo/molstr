@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../network/tor_proxy_service.dart';
 import '../text/hashtags.dart';
 import 'identity_service.dart';
 import 'nip19.dart';
@@ -22,6 +23,7 @@ class Interactions {
     required this.relays,
     required this.preferences,
     required this.canSign,
+    this.torProxyService,
     this.onPublished,
   });
 
@@ -30,6 +32,7 @@ class Interactions {
   final List<String> relays;
   final SharedPreferences preferences;
   final bool canSign;
+  final TorProxyService? torProxyService;
   final VoidCallback? onPublished;
 
   static const likedKey = 'interactions.liked';

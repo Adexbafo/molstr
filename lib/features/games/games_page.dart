@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/network/tor_proxy_service.dart';
 import '../../core/nostr/game_listing.dart';
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nip19.dart';
@@ -24,6 +25,7 @@ class GamesPage extends StatefulWidget {
     required this.relays,
     required this.preferences,
     required this.loadImages,
+    this.torProxyService,
   });
 
   final IdentityService identityService;
@@ -31,6 +33,7 @@ class GamesPage extends StatefulWidget {
   final List<String> relays;
   final SharedPreferences preferences;
   final bool loadImages;
+  final TorProxyService? torProxyService;
 
   @override
   State<GamesPage> createState() => _GamesPageState();
@@ -232,6 +235,12 @@ class _GamesPageState extends State<GamesPage> {
   }
 
   Future<void> _zap(GameListing game) async {
+    final me = await widget.identityService.currentIdentity();
+    if (!mounted) return;
+    if (me == null) {
+      _message('Connect a key in Profile to zap.');
+      return;
+    }
     final lud16 = game.lud16;
     if (lud16 == null || lud16.trim().isEmpty) {
       _message('Developer has no Lightning address.');
@@ -247,6 +256,7 @@ class _GamesPageState extends State<GamesPage> {
       relays: widget.relays,
       identityService: widget.identityService,
       relayService: widget.relayService,
+      torProxyService: widget.torProxyService,
     );
   }
 
@@ -663,30 +673,30 @@ class _GameCommunityPageState extends State<GameCommunityPage> {
                   ),
                 )
               : _notes.isEmpty
-              ? const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text(
-                      'No community notes found for this game on your relays.',
-                      textAlign: TextAlign.center,
+                  ? const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'No community notes found for this game on your relays.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: _notes.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final note = _notes[index];
+                        final text = note.content.length > 240
+                            ? '${note.content.substring(0, 240)}…'
+                            : note.content;
+                        return ListTile(
+                          title: Text(text),
+                          subtitle: Text(formatTimestamp(note.createdAt)),
+                        );
+                      },
                     ),
-                  ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: _notes.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1),
-                  itemBuilder: (context, index) {
-                    final note = _notes[index];
-                    final text = note.content.length > 240
-                        ? '${note.content.substring(0, 240)}…'
-                        : note.content;
-                    return ListTile(
-                      title: Text(text),
-                      subtitle: Text(formatTimestamp(note.createdAt)),
-                    );
-                  },
-                ),
     );
   }
 }

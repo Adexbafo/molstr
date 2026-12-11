@@ -664,6 +664,7 @@ class _MolStrShellState extends State<MolStrShell> {
       relays: widget.relays,
       preferences: widget.preferences,
       canSign: _identity != null,
+      torProxyService: widget.torProxyService,
       // Interactions update their own controls; don't replace the feed while
       // the user is reading a thread or returning from a signer.
       onPublished: () => _refreshAfterAction(refreshFeed: false),
@@ -719,6 +720,7 @@ class _MolStrShellState extends State<MolStrShell> {
           relays: widget.relays,
           preferences: widget.preferences,
           loadImages: widget.loadImages,
+          torProxyService: widget.torProxyService,
         ),
         SettingsPage(
           preset: widget.preset,

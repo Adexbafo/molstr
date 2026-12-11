@@ -8,17 +8,25 @@ The UI hides totals and senders, stops receipt watches, and filters zap
 notifications. Missing data must not be read as a zero balance or proof that a
 zap did not happen. Other interactions are unaffected.
 
-Connected-wallet zaps remain disabled because preliminary invoice checks alone
-are not sufficient for automatic payment. Before presenting an external-wallet
-invoice, MolStr now checks the Bech32 checksum, exact millisatoshi amount,
-expiry and the description-hash commitment to the exact signed zap request.
-These checks do not verify the invoice signature or authenticate the payee.
-Providers that omit the description hash or encode an amount differently from
-the requested exact millisatoshi amount will fail closed, even if they might
-otherwise be compatible. Verify the amount and whatever recipient information
-the wallet can actually display. A Lightning invoice may not provide an
-independently verifiable human-readable recipient. Do not pay if uncertain.
-Check the wallet for status before any retry.
+Connected-wallet zaps remain disabled because automatic wallet payments still
+require production coordinator promotion and physical-device validation. Before
+presenting an external-wallet invoice, MolStr now routes Lightning-address
+discovery and vetted HTTPS callbacks through `ZapProviderHttpsLookup` (public
+IPv4 pinning, TLS hostname verification, no redirects, bounded uncompressed
+responses, cooperative socket cancellation on timeout or sheet dismissal, and
+fail-closed active `TorProxyService` SOCKS5 `RESOLVE`/`CONNECT` with route
+continuity checked across external signing) and verifies the returned invoice
+with `inspectOutgoingZapInvoice` (Bech32 checksum, Bitcoin mainnet network,
+exact millisatoshi amount, expiry, SHA-256 `description_hash` commitment to the
+exact signed zap request bytes, and native BOLT11 secp256k1 signature/parser
+validation). Neither TLS nor BOLT11 signature validity authenticates the human
+recipient, and profile/game Lightning addresses can still reflect unverified or
+outdated relay metadata. Providers that omit the description hash, use HTTP
+redirects, IPv6-only endpoints, or non-standard callback parameters will fail
+closed, even if they might otherwise be compatible. Verify the amount and
+whatever recipient information the wallet can actually display. A Lightning
+invoice may not provide an independently verifiable human-readable recipient. Do
+not pay if uncertain. Check the wallet for status before any retry.
 
 An isolated receipt-envelope checker now verifies Nostr signatures, the note
 author/recipient and target tags, and a supplied expected provider key. It is
@@ -26,9 +34,10 @@ not used for displays or payments: the expected key is not yet obtained from
 a securely authenticated provider lookup, and the invoice is not verified.
 It conservatively rejects split, profile, and addressable zaps.
 
-An isolated BOLT11 verifier is also available for tests. It uses the
-`lightning-invoice` Rust crate and libsecp256k1, through a separate Dart native
-asset. It is not yet used by zap displays, external-wallet preflight, or NWC.
+A native BOLT11 verifier (`molstr_bolt11`) uses the `lightning-invoice` Rust
+crate and libsecp256k1 through a separate Dart native asset. It is now used by
+external-wallet invoice verification (`inspectOutgoingZapInvoice`), while zap
+displays and automatic NWC payments remain disabled.
 The signature is checked against a valid explicit `n` payee key; without one,
 the parser recovers a key. Recovery alone does not bind the invoice to the
 intended recipient: even altered contents can recover a different key. Neither
@@ -36,13 +45,12 @@ signature validity nor a provider receipt independently proves payment. The
 parser checks its own structural invariants but does not replace our zap
 amount, network, expiry, request-commitment, provider, or preimage checks.
 
-An isolated outgoing-invoice inspection now combines the local amount, network,
+An outgoing-invoice inspection (`inspectOutgoingZapInvoice`) combines the local amount, network,
 expiry, exact request commitment and BOLT11 parser/signature checks in one
 fail-closed snapshot. It makes no network or wallet calls, does not authenticate
-the payee, and cannot authorize a payment. A recovered invoice key alone does
-not identify the intended recipient. This synchronous inspection is not wired
-to NWC or external-wallet flows; a future caller must bound work, recheck
-freshness and establish the intended recipient and safe transport separately.
+the payee, and cannot authorize an automatic payment. A recovered invoice key alone does
+not identify the intended recipient. It is used before displaying an external-wallet
+invoice, and is not wired to automatic NWC payments or receipt displays.
 Tests use signed fixtures, not actual Rizful or ZEUS payments.
 
 Local-only simulated NWC transport tests now exercise a fake loopback relay and
@@ -71,26 +79,32 @@ sender and routing, recheck freshness at point of use, and manage cancellation.
 Relays can hide a newer profile. The result does not authenticate the payee or
 authorize network access or payment, and is not wired into the production UI.
 
-**Current outgoing LNURL limitation:** the production external-wallet flow uses
-a general HTTP client for Lightning-address discovery and provider-supplied
-callbacks. It does not use the experimental destination-IP pinning or redirect
-restrictions described below. The installed Tor HTTP override may route these
-requests when supported and active, but this is not equivalent to the pinned
-transport's SSRF protection. Avoid using untrusted recipients for external
-wallet zaps while this path is under review. Connected-wallet payments remain
-disabled.
+**External-wallet LNURL hardening & remaining limits:** the external-wallet flow
+(`lnurl.dart`, `zap_service.dart`, and `zap_sheet.dart`) no longer uses a
+general HTTP client; it uses `ZapProviderHttpsLookup` and
+`inspectOutgoingZapInvoice`, requires an installed `TorProxyService` in
+production, aborts in-flight discovery/callback sockets on timeout, sheet
+dismissal, or routing changes, and rechecks active signer identity and routing
+generation after external signing (`Amber`/remote signer) before sending the
+signed zap request to the callback. However, external-wallet zaps still accept a
+caller-supplied `lud16` from feed/profile/game UI without multi-relay latest
+profile authentication, and a valid TLS certificate or BOLT11 signature still
+does not authenticate the human recipient. Real Android and live Tor testing
+remain outstanding, and connected-wallet NWC payments remain disabled.
 
-The experimental pinned HTTPS transport now also has an isolated invoice
-callback mode. It bounds callback/request size, requires a conservative HTTPS
+The pinned HTTPS transport (`ZapProviderHttpsLookup`) has an isolated invoice
+callback mode used by the external-wallet sheet and outgoing acquisition tests.
+It bounds callback/request size, requires a conservative HTTPS
 host shape, rejects conflicting amount/nostr parameters, uses pinned public IPv4
-and TLS, refuses redirects and compressed or oversized bodies, and cancels on
-routing changes. A provider may specify a different callback host; it receives
+and TLS, refuses redirects and compressed or oversized bodies, requires an
+installed `TorProxyService` in production, and cancels on
+routing changes. A provider may specify a different vetted HTTPS callback host; it receives
 the signed request and the user's IP address or Tor exit IP. The caller must
 enforce timeout/concurrency and explicitly cancel operations; Future.timeout
 alone does not cancel I/O. Local fake TLS and Tor tests are not real Android,
 Rizful, live Tor or interoperability validation. This transport authenticates
 neither the profile, callback relationship, invoice, nor payee; it is not
-connected to the production external-wallet or NWC flow.
+connected to NWC automatic payments.
 
 An isolated NWC response inspector can check whether a supplied preimage hashes
 to an independently supplied invoice payment hash, with expected request ID and
@@ -136,8 +150,8 @@ currency synchronously right before `sink.add`. A route change after a
 publication attempt resolves to `null` (unknown outcome) without trying another
 relay. Loopback `ws://127.0.0.1:<port>` relays are restricted to a
 `@visibleForTesting` route constructor. Connected-wallet zaps remain disabled,
-and external-wallet transport hardening, production coordinator promotion, and
-real-device validation remain outstanding.
+and production coordinator promotion and real-device validation remain
+outstanding.
 
 A synchronous NWC `pay_invoice` hook runs a caller
 check after relay subscription and immediately before the publication attempt.
@@ -264,11 +278,11 @@ settlement proof. Local TLS, cross-host TLS, fake Tor SOCKS5 (including 3-hop
 discovery, callback, and `wss://` NWC routing) and Linux
 subprocess `SIGKILL` tests (at pre-send and post-send across a surviving
 loopback relay, reopening through `ZapNwcJournalContinuity`) exercise this
-composition. Keep-out boundaries remain unchanged:
-no UI or production app storage wiring, no changes to the existing external-wallet HTTP
-path, no live provider/Tor/Android device validation, no real wallet, no durable
-action identity or cross-process/device lock, no global-latest profile guarantee, and no
-power-loss or full-device rollback certification. Connected-wallet zaps remain disabled.
+composition. Keep-out boundaries for connected-wallet zaps remain unchanged:
+no NWC UI or production app storage wiring, no live provider/Tor/Android device
+validation, no real wallet, no durable action identity or cross-process/device
+lock, no global-latest profile guarantee, and no power-loss or full-device
+rollback certification. Connected-wallet zaps remain disabled.
 
 An experimental combined receipt-checking path now joins these stages for a
 single kind-1 note: signed target, signed request and receipt envelope, a

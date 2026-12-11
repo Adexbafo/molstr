@@ -4,13 +4,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/network/tor_proxy_service.dart';
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../core/payments/lnurl.dart';
+import '../../core/payments/zap_provider_https.dart';
+import '../../core/payments/zap_provider_resolver.dart';
 import '../../core/payments/zap_service.dart';
 import '../theme/app_design_tokens.dart';
 import '../widgets/molstr_qr_box.dart';
+
+final _strictMainnetBech32 = RegExp(r'^lnbc[0-9a-z]+$');
 
 Future<void> showZapSheet({
   required BuildContext context,
@@ -21,6 +26,7 @@ Future<void> showZapSheet({
   required List<String> relays,
   required IdentityService identityService,
   required RelayService relayService,
+  required TorProxyService? torProxyService,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -34,6 +40,7 @@ Future<void> showZapSheet({
       relays: relays,
       identityService: identityService,
       relayService: relayService,
+      torProxyService: torProxyService,
     ),
   );
 }
@@ -48,6 +55,12 @@ class ZapSheet extends StatefulWidget {
     required this.relays,
     required this.identityService,
     required this.relayService,
+    this.torProxyService,
+    @visibleForTesting this.discoveryLookupOverride,
+    @visibleForTesting this.callbackLookupOverride,
+    @visibleForTesting this.routingGenerationOverride,
+    @visibleForTesting this.isRouteReadyOverride,
+    @visibleForTesting this.clockOverride,
   });
 
   final String recipientName;
@@ -57,6 +70,18 @@ class ZapSheet extends StatefulWidget {
   final List<String> relays;
   final IdentityService identityService;
   final RelayService relayService;
+  final TorProxyService? torProxyService;
+
+  @visibleForTesting
+  final ZapProviderLookup? discoveryLookupOverride;
+  @visibleForTesting
+  final ZapInvoiceCallbackLookup? callbackLookupOverride;
+  @visibleForTesting
+  final int Function()? routingGenerationOverride;
+  @visibleForTesting
+  final bool Function()? isRouteReadyOverride;
+  @visibleForTesting
+  final DateTime Function()? clockOverride;
 
   @override
   State<ZapSheet> createState() => _ZapSheetState();
@@ -73,17 +98,32 @@ class _ZapSheetState extends State<ZapSheet> {
   String _error = '';
   String _invoice = '';
   int _sats = 0;
+  ZapExternalRequestControl? _activeControl;
 
   @override
   void dispose() {
+    _activeControl?.cancel();
+    _activeControl = null;
     _amountController.dispose();
     _commentController.dispose();
     super.dispose();
   }
 
-  Future<void> _startZap() async {
-    final sats = int.tryParse(_amountController.text.trim());
+  void _cancelLoading() {
+    _activeControl?.cancel();
+    _activeControl = null;
+    if (!mounted) return;
+    setState(() {
+      _phase = 'form';
+      _status = '';
+      _error = '';
+    });
+  }
 
+  Future<void> _startZap() async {
+    if (_phase == 'loading') return;
+
+    final sats = int.tryParse(_amountController.text.trim());
     if (sats == null || sats <= 0) {
       setState(() {
         _phase = 'error';
@@ -93,83 +133,104 @@ class _ZapSheetState extends State<ZapSheet> {
     }
 
     final comment = _commentController.text.trim();
+    final control = ZapExternalRequestControl();
+    _activeControl?.cancel();
+    _activeControl = control;
 
     setState(() {
       _phase = 'loading';
       _status = 'Resolving ${widget.recipientLud16}…';
       _error = '';
+      _invoice = '';
     });
 
     try {
-      final amountMsats = satsToMsats(sats);
-      final address = LightningAddress.parse(widget.recipientLud16);
-      final params = await fetchLnurlPayParams(address);
-
-      if (!params.allowsNostr) {
-        throw const FormatException(
-          'This Lightning address does not support Nostr zaps.',
-        );
-      }
-
-      validateAmountMsats(amountMsats, params);
-
-      if (!mounted) return;
-
-      setState(() {
-        _status = 'Signing zap request…';
-      });
-
-      final tags = buildZapRequestTags(
+      final invoice = await acquireExternalWalletZapInvoice(
+        sats: sats,
+        comment: comment,
+        recipientLud16: widget.recipientLud16,
         recipientPubkeyHex: widget.recipientPubkeyHex,
-        amountMsats: amountMsats,
+        noteEvent: widget.noteEvent,
         relays: widget.relays,
-        eventId: widget.noteEvent?.id,
+        readActiveSenderPubkey: () async =>
+            (await widget.identityService.currentIdentity())?.pubkey,
+        signZapRequest: ({required content, required tags}) =>
+            widget.identityService.signEvent(
+          kind: 9734,
+          content: content,
+          tags: tags,
+        ),
+        routing: widget.torProxyService,
+        discoveryLookupOverride: widget.discoveryLookupOverride,
+        callbackLookupOverride: widget.callbackLookupOverride,
+        routingGenerationOverride: widget.routingGenerationOverride,
+        isRouteReadyOverride: widget.isRouteReadyOverride,
+        clock: widget.clockOverride,
+        control: control,
+        onStageChanged: (stage) {
+          if (!mounted || !identical(_activeControl, control)) return;
+          setState(() {
+            _status = switch (stage) {
+              ExternalZapProgressStage.resolvingAddress =>
+                'Resolving ${widget.recipientLud16}…',
+              ExternalZapProgressStage.signingRequest => 'Signing zap request…',
+              ExternalZapProgressStage.requestingInvoice =>
+                'Requesting invoice…',
+            };
+          });
+        },
       );
 
-      final zapRequest = await widget.identityService.signEvent(
-        kind: 9734,
-        content: comment,
-        tags: tags,
-      );
-
-      if (!mounted) return;
-
-      setState(() {
-        _status = 'Requesting invoice…';
-      });
-
-      final invoice = await fetchZapInvoice(
-        params: params,
-        zapRequest: zapRequest,
-        amountMsats: amountMsats,
-      );
-
-      if (!mounted) return;
-
+      if (!mounted || !identical(_activeControl, control)) return;
+      _activeControl = null;
       setState(() {
         _phase = 'invoice';
         _invoice = invoice;
         _sats = sats;
       });
     } on FormatException catch (error) {
-      if (!mounted) return;
-
+      if (!mounted || !identical(_activeControl, control)) return;
+      _activeControl = null;
+      if (control.isCancelled) {
+        setState(() {
+          _phase = 'form';
+          _status = '';
+        });
+        return;
+      }
       setState(() {
         _phase = 'error';
         _error = error.message;
       });
-    } catch (error) {
-      if (!mounted) return;
-
+    } on PlatformException catch (error) {
+      if (!mounted || !identical(_activeControl, control)) return;
+      _activeControl = null;
+      setState(() {
+        _phase = 'error';
+        _error = error.code == 'amber_rejected'
+            ? 'The zap request was rejected in Amber.'
+            : 'Could not sign the zap request on this device.';
+      });
+    } catch (_) {
+      if (!mounted || !identical(_activeControl, control)) return;
+      _activeControl = null;
+      if (control.isCancelled) {
+        setState(() {
+          _phase = 'form';
+          _status = '';
+        });
+        return;
+      }
       setState(() {
         _phase = 'error';
         _error =
-            'Zap failed: ${error.toString().replaceFirst('Exception: ', '')}';
+            'Zap invoice request failed. Check your connection and try again.';
       });
     }
   }
 
   Future<void> _copyInvoice() async {
+    if (_invoice.isEmpty || !_strictMainnetBech32.hasMatch(_invoice)) return;
     await Clipboard.setData(ClipboardData(text: _invoice));
 
     if (!mounted) return;
@@ -180,9 +241,12 @@ class _ZapSheetState extends State<ZapSheet> {
   }
 
   Future<void> _openWallet() async {
+    if (_invoice.isEmpty || !_strictMainnetBech32.hasMatch(_invoice)) {
+      return;
+    }
     try {
       final opened = await launchUrl(
-        Uri.parse('lightning:$_invoice'),
+        Uri(scheme: 'lightning', path: _invoice),
         mode: LaunchMode.externalApplication,
       );
 
@@ -282,8 +346,9 @@ class _ZapSheetState extends State<ZapSheet> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Zaps are public. Resolving the address reveals your IP to '
-                    'the recipient server.',
+                    'Zaps are public. Resolving the address and requesting an '
+                    'invoice reveals your IP address (or Tor exit IP when Tor '
+                    'is enabled) and signed zap request to the recipient server.',
                     style: textTheme.bodySmall,
                   ),
                   const SizedBox(height: 16),
@@ -300,6 +365,13 @@ class _ZapSheetState extends State<ZapSheet> {
                   const Center(child: CircularProgressIndicator()),
                   const SizedBox(height: 16),
                   Center(child: Text(_status)),
+                  const SizedBox(height: 16),
+                  Center(
+                    child: OutlinedButton(
+                      onPressed: _cancelLoading,
+                      child: const Text('Cancel'),
+                    ),
+                  ),
                 ],
                 if (_phase == 'invoice') ...[
                   Text(
@@ -345,12 +417,12 @@ class _ZapSheetState extends State<ZapSheet> {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'Connected-wallet zap payments are temporarily disabled '
-                    'because the complete automatic invoice safety checks are '
-                    'not yet integrated. '
-                    'The preliminary amount and request checks do not authenticate '
-                    'the payee. Check the amount and available recipient details '
-                    'in your external wallet before paying.',
+                    'Connected-wallet zap payments remain disabled while automatic '
+                    'coordinator and device safety checks are under review. '
+                    'MolStr verified the BOLT11 signature, Bitcoin mainnet network, '
+                    'exact amount, expiry, and zap-request commitment, which still '
+                    'do not authenticate the human recipient. Check the amount and '
+                    'recipient details in your external wallet before paying.',
                     style: textTheme.bodySmall,
                   ),
                   const SizedBox(height: 12),

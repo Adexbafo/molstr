@@ -25,16 +25,19 @@ abstract interface class ZapInvoiceCallbackLookup {
   });
 }
 
-/// HTTPS transport for provider discovery and outgoing invoice callbacks. The
-/// app does not yet wire it to UI or connected-wallet payments.
+/// HTTPS transport for provider discovery and outgoing invoice callbacks.
+/// Used by the hardened external-wallet invoice flow; connected-wallet NWC
+/// payments and receipt displays remain disabled.
 ///
 /// For now only globally routable IPv4 destinations are supported. With Tor,
 /// DNS is resolved via Tor's SOCKS RESOLVE extension, then the validated IP is
-/// sent in a separate SOCKS CONNECT. Unsupported proxies fail closed.
+/// sent in a separate SOCKS CONNECT. Unsupported proxies and uninstalled
+/// production routing services fail closed.
 class ZapProviderHttpsLookup
     implements ZapProviderLookup, ZapInvoiceCallbackLookup {
   ZapProviderHttpsLookup({required TorProxyService routing})
       : _routing = routing,
+        _requireInstalled = true,
         _resolveHost = _systemResolve,
         _connect = _systemConnect,
         _securityContext = null,
@@ -53,12 +56,14 @@ class ZapProviderHttpsLookup
     required SecurityContext? securityContext,
     required String Function(Uri url) environmentProxy,
   })  : _routing = routing,
+        _requireInstalled = false,
         _resolveHost = resolveHost,
         _connect = connect,
         _securityContext = securityContext,
         _environmentProxy = environmentProxy;
 
   final TorProxyService _routing;
+  final bool _requireInstalled;
   final _ResolveHost _resolveHost;
   final _Connect _connect;
   final SecurityContext? _securityContext;
@@ -67,14 +72,15 @@ class ZapProviderHttpsLookup
   @override
   ZapProviderLookupOperation start(Uri url) => _HttpsOperation(this, url);
 
-  /// Experimental transport for a user-initiated LNURL invoice callback.
-  /// This validates the destination shape, but does not authenticate the
-  /// profile, the LNURL response, the request, the invoice or the payee.
-  /// It is not connected to the production zap UI or NWC. The caller must
-  /// bound time/concurrency, cancel stalled work and recheck routing/profile
-  /// freshness before use. The full URI contains the signed request; never log
-  /// it. The callback host may differ from the Lightning-address host and will
-  /// receive the signed request and the user's IP address (or Tor exit IP).
+  /// Pinned HTTPS transport for a user-initiated LNURL invoice callback.
+  /// This validates the destination shape, public IPv4 address, TLS certificate,
+  /// redirect prohibition, response bounds, and active Tor routing, but does
+  /// not authenticate the profile, the LNURL response, the request, the invoice,
+  /// or the human payee. It is not connected to NWC automatic payments. The
+  /// caller must bound time/concurrency, cancel stalled work, and recheck
+  /// routing/freshness before use. The full URI contains the signed request;
+  /// never log it. The callback host may differ from the Lightning-address host
+  /// and will receive the signed request and the user's IP (or Tor exit IP).
   @override
   ZapProviderLookupOperation startInvoiceCallback({
     required Uri callback,
@@ -197,7 +203,9 @@ class _HttpsOperation implements ZapProviderLookupOperation {
   }
 
   void _check() {
-    if (_cancelled || owner._routing.routingGeneration != generation) {
+    if (_cancelled ||
+        owner._routing.routingGeneration != generation ||
+        (owner._requireInstalled && !owner._routing.isInstalled)) {
       throw const SocketException('Provider lookup cancelled.');
     }
   }
