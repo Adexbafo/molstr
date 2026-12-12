@@ -202,6 +202,16 @@ class NostrEvent {
       };
 }
 
+/// Deterministic NIP-01 replaceable / addressable event tie-breaker:
+/// newer `created_at` wins; on equal `created_at`, lexicographically lowest
+/// `id` wins regardless of relay arrival order.
+bool isPreferredReplaceableEvent(NostrEvent candidate, NostrEvent existing) {
+  if (candidate.createdAt != existing.createdAt) {
+    return candidate.createdAt > existing.createdAt;
+  }
+  return candidate.id.toLowerCase().compareTo(existing.id.toLowerCase()) < 0;
+}
+
 class ProfileMetadata {
   const ProfileMetadata({
     required this.pubkey,

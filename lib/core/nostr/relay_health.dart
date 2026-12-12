@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
-import 'package:web_socket_channel/web_socket_channel.dart';
+import 'package:flutter/foundation.dart';
 
 import '../network/tor_proxy_service.dart';
+import 'relay_url_policy.dart';
 
 /// On-demand relay health measurement (Milestone 3 leftover: relay health
 /// checks). Probing is always user-initiated — MolStr never connects in the
@@ -46,11 +48,47 @@ class RelayHealthService {
   /// Measures one relay: TCP+TLS+WebSocket handshake time through the
   /// installed proxy route (Tor-aware, like every other connection).
   Future<RelayHealth> measure(String relay) async {
+    final targetUrl = tryNormalizeConnectableRelayUrl(
+      relay,
+      torEnabled: TorProxyService.isTorRoutingActive,
+    );
+    if (targetUrl == null) {
+      final isBlockedOnion =
+          isOnionRelayHost(Uri.tryParse(relay.trim())?.host ?? '') &&
+              !TorProxyService.isTorRoutingActive;
+      return RelayHealth(
+        relay: relay,
+        ok: false,
+        error: isBlockedOnion ? 'Requires Tor' : 'Invalid URL',
+      );
+    }
+
     final stopwatch = Stopwatch()..start();
-    WebSocketChannel? channel;
+    final torService = TorProxyService.activeInstalledService;
+    final initialGen = torService?.routingGeneration;
+    var routingChanged = false;
+    RoutedWebSocket? routed;
+    VoidCallback? routingListener;
+
+    if (torService != null) {
+      routingListener = () {
+        if (torService.routingGeneration != initialGen) {
+          routingChanged = true;
+          routed?.abort();
+        }
+      };
+      torService.addRoutingListener(routingListener);
+    }
+
     try {
-      channel = TorProxyService.connectInstalledWebSocket(Uri.parse(relay));
-      await channel.ready.timeout(connectTimeout);
+      routed = TorProxyService.connectInstalledCancellableWebSocket(
+        Uri.parse(targetUrl),
+      );
+      await routed.channel.ready.timeout(connectTimeout);
+      if (routingChanged ||
+          (torService != null && torService.routingGeneration != initialGen)) {
+        throw const SocketException('Routing policy changed.');
+      }
       stopwatch.stop();
       return RelayHealth(
         relay: relay,
@@ -71,13 +109,13 @@ class RelayHealthService {
         relay: relay,
         ok: false,
         latencyMs: stopwatch.elapsedMilliseconds,
-        error: _shortError(error),
+        error: routingChanged ? 'Routing changed' : _shortError(error),
       );
     } finally {
-      final sink = channel?.sink;
-      if (sink != null) {
-        unawaited(sink.close().catchError((_) {}));
+      if (torService != null && routingListener != null) {
+        torService.removeRoutingListener(routingListener);
       }
+      routed?.abort();
     }
   }
 
@@ -93,6 +131,7 @@ class RelayHealthService {
 
   static String _shortError(Object error) {
     final text = error.toString();
+    if (text.contains('Onion addresses require')) return 'Requires Tor';
     if (text.contains('SocketException')) return 'Unreachable';
     if (text.contains('HandshakeException')) return 'TLS failed';
     if (text.contains('WebSocketException')) return 'Not a relay';

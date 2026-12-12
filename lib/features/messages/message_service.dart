@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart';
 
+import '../../core/network/tor_proxy_service.dart';
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nip19.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/dm_relays.dart';
 import '../../core/nostr/private_messages.dart';
 import '../../core/nostr/relay_service.dart';
+import '../../core/nostr/relay_url_policy.dart';
 
 class Conversation {
   const Conversation({
@@ -345,15 +347,17 @@ class MessageService {
         {
           'kinds': [kDmRelayListKind],
           'authors': [pubkey.toLowerCase()],
-          'limit': 1,
+          'limit': 5,
         },
         relays,
       );
       if (!query.reachedRelay || query.events.isEmpty) return const [];
 
-      final events = query.events.toList()
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      return parseDmRelayList(events.first);
+      return pickLatestDmRelayList(
+        query.events,
+        expectedAuthorPubkey: pubkey,
+        allowOnion: TorProxyService.isTorRoutingActive,
+      );
     } catch (_) {
       return const [];
     }
@@ -378,15 +382,13 @@ class MessageService {
     for (final raw in dmRelays) {
       final value = raw.trim();
       if (value.isEmpty) continue;
-      final uri = Uri.tryParse(value);
-      if (uri == null ||
-          uri.scheme.toLowerCase() != 'wss' ||
-          !uri.hasAuthority ||
-          uri.host.isEmpty ||
-          uri.userInfo.isNotEmpty) {
+      final String normalized;
+      try {
+        normalized = normalizeRemoteRelayUrl(value, allowOnion: true);
+      } on FormatException {
         throw FormatException('Invalid DM relay (must be wss://...): $value');
       }
-      if (seen.add(value)) cleaned.add(value);
+      if (seen.add(normalized)) cleaned.add(normalized);
     }
     if (cleaned.isEmpty) {
       throw const FormatException('Choose at least one DM relay.');
@@ -519,8 +521,8 @@ class MessageService {
       final query = await relayService.queryEvents(
         {
           'kinds': [kDmRelayListKind],
-          'authors': [pubkey],
-          'limit': 1,
+          'authors': [pubkey.toLowerCase()],
+          'limit': 5,
         },
         fallbackRelays,
       );
@@ -528,9 +530,11 @@ class MessageService {
         return fallbackRelays;
       }
 
-      final events = query.events.toList()
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      final parsed = parseDmRelayList(events.first);
+      final parsed = pickLatestDmRelayList(
+        query.events,
+        expectedAuthorPubkey: pubkey,
+        allowOnion: TorProxyService.isTorRoutingActive,
+      );
       return parsed.isEmpty ? fallbackRelays : parsed;
     } catch (_) {
       return fallbackRelays;

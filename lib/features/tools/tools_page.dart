@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/relay_service.dart';
-import '../../core/network/tor_proxy_service.dart';
+import '../../core/nostr/relay_health.dart';
 import '../../core/payments/nwc.dart';
 import '../../core/payments/nwc_cipher.dart';
 import '../../core/payments/nwc_store.dart';
@@ -55,8 +55,7 @@ class _ToolsPageState extends State<ToolsPage> {
 
     setState(() => _testingNwc = true);
     try {
-      final NwcEncryption encryption =
-          await store.loadEncryption(me.pubkey);
+      final NwcEncryption encryption = await store.loadEncryption(me.pubkey);
       final response = await walletGetInfo(
         connection: connection,
         relayService: widget.relayService,
@@ -129,23 +128,15 @@ class _ToolsPageState extends State<ToolsPage> {
       _relayLatency.clear();
     });
 
+    final healthService = RelayHealthService();
     for (final relay in widget.relays) {
-      final stopwatch = Stopwatch()..start();
-      try {
-        final channel =
-            TorProxyService.connectInstalledWebSocket(Uri.parse(relay));
-        await channel.ready.timeout(const Duration(seconds: 4));
-        stopwatch.stop();
-        unawaited(channel.sink.close());
-        if (mounted) {
-          setState(() =>
-              _relayLatency[relay] = '${stopwatch.elapsedMilliseconds} ms');
-        }
-      } catch (e) {
-        stopwatch.stop();
-        if (mounted) {
-          setState(() => _relayLatency[relay] = 'Failed / Timed out');
-        }
+      final health = await healthService.measure(relay);
+      if (mounted) {
+        setState(() {
+          _relayLatency[relay] = health.ok
+              ? '${health.latencyMs ?? 0} ms'
+              : (health.error ?? 'Failed / Timed out');
+        });
       }
     }
 
@@ -229,7 +220,8 @@ class _ToolsPageState extends State<ToolsPage> {
                   ),
                 ),
                 const SizedBox(height: 24),
-                Text('Relay Latency & Diagnostics', style: textTheme.titleMedium),
+                Text('Relay Latency & Diagnostics',
+                    style: textTheme.titleMedium),
                 const SizedBox(height: 8),
                 Card(
                   child: Padding(
@@ -286,7 +278,8 @@ class _ToolsPageState extends State<ToolsPage> {
                                     style: tabularStyle(
                                       tokens.mono.copyWith(
                                         fontWeight: FontWeight.w600,
-                                        color: _relayLatency[r]?.contains('ms') ==
+                                        color: _relayLatency[r]
+                                                    ?.contains('ms') ==
                                                 true
                                             ? tokens.statusSecure
                                             : (_relayLatency[r]

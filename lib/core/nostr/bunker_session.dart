@@ -3,7 +3,9 @@ import 'dart:convert';
 
 import 'package:ndk/ndk.dart';
 
+import '../network/tor_proxy_service.dart';
 import 'nostr_event.dart';
+import 'relay_url_policy.dart';
 import 'safe_json.dart';
 
 abstract interface class BunkerSession {
@@ -50,6 +52,15 @@ class NdkBunkerSession implements BunkerSession {
     String? sessionState,
   ]) async {
     validateBunkerConnectionString(connectionString);
+    final uri = Uri.parse(connectionString.trim());
+    final allowOnion = TorProxyService.isTorRoutingActive;
+    for (final relay in uri.queryParametersAll['relay'] ?? const <String>[]) {
+      if (tryNormalizeRemoteRelayUrl(relay, allowOnion: allowOnion) == null) {
+        throw const FormatException(
+          'Onion bunker relays require Tor proxy to be enabled.',
+        );
+      }
+    }
 
     final ndk = Ndk.emptyBootstrapRelaysConfig();
     try {
@@ -75,12 +86,30 @@ class NdkBunkerSession implements BunkerSession {
         if (decoded is! Map<String, dynamic>) {
           throw const FormatException('Invalid stored bunker session.');
         }
-        connection = BunkerConnection.fromJson(decoded);
-        if (connection.remotePubkey.toLowerCase() !=
-                Uri.parse(connectionString).host.toLowerCase() ||
-            connection.relays.isEmpty) {
+        final rawConnection = BunkerConnection.fromJson(decoded);
+        if (rawConnection.remotePubkey.toLowerCase() !=
+                uri.host.toLowerCase() ||
+            rawConnection.relays.isEmpty) {
           throw const FormatException('Invalid stored bunker session.');
         }
+        final sanitizedRelays = <String>[];
+        for (final relay in rawConnection.relays) {
+          final clean = tryNormalizeRemoteRelayUrl(
+            relay,
+            allowOnion: allowOnion,
+          );
+          if (clean == null) {
+            throw const FormatException('Invalid stored bunker session.');
+          }
+          if (!sanitizedRelays.contains(clean)) {
+            sanitizedRelays.add(clean);
+          }
+        }
+        connection = BunkerConnection(
+          privateKey: rawConnection.privateKey,
+          remotePubkey: rawConnection.remotePubkey,
+          relays: sanitizedRelays,
+        );
         await ndk.accounts
             .loginWithBunkerConnection(
               connection: connection,
@@ -185,14 +214,9 @@ void validateBunkerConnectionString(String value) {
   final relays = uri.queryParametersAll['relay'];
   if (relays == null ||
       relays.isEmpty ||
-      relays.any((relay) {
-        final relayUri = Uri.tryParse(relay);
-        return relayUri == null ||
-            relayUri.scheme != 'wss' ||
-            !relayUri.hasAuthority ||
-            relayUri.host.isEmpty ||
-            relayUri.userInfo.isNotEmpty;
-      })) {
+      relays.any(
+        (relay) => tryNormalizeRemoteRelayUrl(relay, allowOnion: true) == null,
+      )) {
     throw const FormatException(
       'The bunker URL must include at least one valid wss:// relay.',
     );

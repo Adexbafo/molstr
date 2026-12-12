@@ -2,11 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:web_socket_channel/web_socket_channel.dart';
+import 'package:flutter/foundation.dart';
 
 import '../network/tor_proxy_service.dart';
-import 'nostr_event.dart';
 import 'ingress_limits.dart';
+import 'nostr_event.dart';
+import 'relay_url_policy.dart';
 import 'safe_json.dart';
 
 /// Delay before reconnecting after [attempt] failures: 2s, 4s, 8s ... max 60s.
@@ -36,7 +37,8 @@ Map<String, dynamic> notificationLiveFilter(String pubkey) => {
     };
 
 /// Keeps one WebSocket per relay open with a single REQ, reconnects with
-/// backoff, and reports each unique verified event once.
+/// backoff, tears down and re-establishes sockets whenever [TorProxyService]
+/// routing policy changes, and reports each unique verified event once.
 class LiveSubscription {
   LiveSubscription({
     required this.relays,
@@ -55,11 +57,13 @@ class LiveSubscription {
   final void Function(String relay, String status)? onStatus;
 
   final String _subId = 'molstr-live-${DateTime.now().microsecondsSinceEpoch}';
-  final Map<String, WebSocketChannel> _channels = {};
+  final Map<String, RoutedWebSocket> _routedChannels = {};
   final Map<String, StreamSubscription<dynamic>> _subs = {};
   final Map<String, Timer> _retryTimers = {};
   final Map<String, int> _failures = {};
   final Set<String> _seenIds = {};
+  TorProxyService? _observedTorService;
+  VoidCallback? _routingListener;
   bool _running = false;
 
   bool get isRunning => _running;
@@ -67,35 +71,98 @@ class LiveSubscription {
   void start() {
     if (_running) return;
     _running = true;
-    for (final relay in relays) {
+    _attachRoutingListener();
+    for (final relay in relays.toSet()) {
+      _connect(relay);
+    }
+  }
+
+  void _attachRoutingListener() {
+    final service = TorProxyService.activeInstalledService;
+    if (service == null) return;
+    _observedTorService = service;
+    _routingListener = _handleRoutingChanged;
+    service.addRoutingListener(_routingListener!);
+  }
+
+  void _detachRoutingListener() {
+    final service = _observedTorService;
+    final listener = _routingListener;
+    _observedTorService = null;
+    _routingListener = null;
+    if (service != null && listener != null) {
+      service.removeRoutingListener(listener);
+    }
+  }
+
+  void _handleRoutingChanged() {
+    if (!_running) return;
+    _abortAllSocketsAndTimers();
+    _failures.clear();
+    // Re-bind in case a new TorProxyService instance was installed.
+    _detachRoutingListener();
+    _attachRoutingListener();
+    for (final relay in relays.toSet()) {
       _connect(relay);
     }
   }
 
   void _connect(String relay) {
     if (!_running) return;
+    final targetUrl = tryNormalizeConnectableRelayUrl(
+      relay,
+      torEnabled: TorProxyService.isTorRoutingActive,
+    );
+    if (targetUrl == null) {
+      // Do not spin reconnect timers on unsafe relays or .onion relays while
+      // Tor is disabled; _handleRoutingChanged will connect .onion relays if
+      // Tor is later enabled.
+      onStatus?.call(relay, 'blocked by routing policy');
+      return;
+    }
+
+    final torService = TorProxyService.activeInstalledService;
+    final connectGen = torService?.routingGeneration;
+
     try {
-      final channel =
-          TorProxyService.connectInstalledWebSocket(Uri.parse(relay));
-      _channels[relay] = channel;
-      _subs[relay] = channel.stream.listen(
-        (raw) => _handle(relay, raw),
-        onError: (_) => _scheduleReconnect(relay),
-        onDone: () => _scheduleReconnect(relay),
+      final routed = TorProxyService.connectInstalledCancellableWebSocket(
+        Uri.parse(targetUrl),
       );
-      channel.ready.then((_) {
-        if (!_running || _channels[relay] != channel) return;
+      _routedChannels[relay] = routed;
+      _subs[relay] = routed.channel.stream.listen(
+        (raw) => _handle(relay, routed, raw),
+        onError: (_) {
+          if (_routedChannels[relay] == routed) _scheduleReconnect(relay);
+        },
+        onDone: () {
+          if (_routedChannels[relay] == routed) _scheduleReconnect(relay);
+        },
+      );
+      routed.channel.ready.then((_) {
+        if (!_running || _routedChannels[relay] != routed) {
+          routed.abort();
+          return;
+        }
+        if (torService != null && torService.routingGeneration != connectGen) {
+          routed.abort();
+          return;
+        }
         _failures[relay] = 0;
         onStatus?.call(relay, 'connected');
-        channel.sink.add(jsonEncode(['REQ', _subId, filter]));
-      }).catchError((_) => _scheduleReconnect(relay));
+        routed.channel.sink.add(jsonEncode(['REQ', _subId, filter]));
+      }).catchError((_) {
+        if (_routedChannels[relay] == routed) _scheduleReconnect(relay);
+      });
     } catch (_) {
       _scheduleReconnect(relay);
     }
   }
 
-  void _handle(String relay, dynamic raw) {
-    if (raw is! String || !_running || !IngressLimits.acceptMessage(raw)) {
+  void _handle(String relay, RoutedWebSocket routed, dynamic raw) {
+    if (raw is! String ||
+        !_running ||
+        _routedChannels[relay] != routed ||
+        !IngressLimits.acceptMessage(raw)) {
       return;
     }
     try {
@@ -130,8 +197,8 @@ class LiveSubscription {
     if (!_running) return;
     if (_retryTimers[relay]?.isActive ?? false) return;
 
-    _subs.remove(relay)?.cancel();
-    _channels.remove(relay);
+    unawaited(_subs.remove(relay)?.cancel());
+    _routedChannels.remove(relay)?.abort();
 
     final failures = (_failures[relay] ?? 0) + 1;
     _failures[relay] = failures;
@@ -144,22 +211,28 @@ class LiveSubscription {
     });
   }
 
-  void close() {
-    _running = false;
+  void _abortAllSocketsAndTimers() {
     for (final timer in _retryTimers.values) {
       timer.cancel();
     }
     _retryTimers.clear();
     for (final sub in _subs.values) {
-      sub.cancel();
+      unawaited(sub.cancel());
     }
     _subs.clear();
-    for (final channel in _channels.values) {
+    for (final routed in _routedChannels.values) {
       try {
-        channel.sink.add(jsonEncode(['CLOSE', _subId]));
+        routed.channel.sink.add(jsonEncode(['CLOSE', _subId]));
       } catch (_) {}
-      channel.sink.close().catchError((_) {});
+      routed.abort();
     }
-    _channels.clear();
+    _routedChannels.clear();
+  }
+
+  void close() {
+    _running = false;
+    _detachRoutingListener();
+    _abortAllSocketsAndTimers();
+    _failures.clear();
   }
 }

@@ -148,10 +148,66 @@ class TorProxyService {
     HttpOverrides.global = httpOverrides;
   }
 
-  static WebSocketChannel connectInstalledWebSocket(Uri uri) {
+  /// Returns the currently installed [TorProxyService] only while it actively
+  /// controls [HttpOverrides.current]. Stale references left behind if
+  /// [HttpOverrides.global] was cleared or replaced are ignored.
+  static TorProxyService? get activeInstalledService {
     final service = _installedService;
-    if (service == null) return WebSocketChannel.connect(uri);
-    return service.connectWebSocket(uri);
+    if (service == null || !service.isInstalled) return null;
+    return service;
+  }
+
+  /// True only when an installed, platform-supported [TorProxyService] currently
+  /// has Tor SOCKS5 routing enabled.
+  static bool get isTorRoutingActive {
+    final service = activeInstalledService;
+    return service != null && service.config.enabled && service.isSupported;
+  }
+
+  static bool _isOnionHost(String host) {
+    var normalized = host.trim().toLowerCase();
+    while (normalized.endsWith('.')) {
+      normalized = normalized.substring(0, normalized.length - 1);
+    }
+    return normalized == 'onion' || normalized.endsWith('.onion');
+  }
+
+  static WebSocketChannel connectInstalledWebSocket(Uri uri) =>
+      connectInstalledCancellableWebSocket(uri).channel;
+
+  static RoutedWebSocket connectInstalledCancellableWebSocket(Uri uri) {
+    final service = activeInstalledService;
+    if (service != null) {
+      return service.connectCancellableWebSocket(uri);
+    }
+    if (_isOnionHost(uri.host)) {
+      throw const SocketException(
+        'Onion addresses require an installed and enabled Tor proxy.',
+      );
+    }
+    final target = uri.hasPort
+        ? uri
+        : switch (uri.scheme.toLowerCase()) {
+            'ws' => uri.replace(port: 80),
+            'wss' => uri.replace(port: 443),
+            _ => uri,
+          };
+    final client = _RawHttpOverrides().createHttpClient(null);
+    final channel = IOWebSocketChannel.connect(target, customClient: client);
+    unawaited(
+      channel.ready.then<void>(
+        (_) => client.close(),
+        onError: (Object _) => client.close(force: true),
+      ),
+    );
+    return RoutedWebSocket._(channel, () {
+      try {
+        client.close(force: true);
+      } catch (_) {}
+      try {
+        unawaited(channel.sink.close().catchError((_) {}));
+      } catch (_) {}
+    });
   }
 
   WebSocketChannel connectWebSocket(Uri uri) =>
@@ -161,6 +217,11 @@ class TorProxyService {
     Uri uri, {
     SecurityContext? securityContext,
   }) {
+    if (_isOnionHost(uri.host) && (!_config.enabled || !isSupported)) {
+      throw const SocketException(
+        'Onion addresses require an enabled Tor proxy.',
+      );
+    }
     // Dart's Uri gives ws/wss URLs without an explicit port a port of zero.
     // WebSocket.connect converts the URI to http/https while retaining that
     // zero; explicitly supply the WebSocket default before the conversion.
@@ -318,7 +379,14 @@ class TorProxyService {
     } else {
       client
         ..connectionFactory = null
-        ..findProxy = HttpClient.findProxyFromEnvironment
+        ..findProxy = ((uri) {
+          if (_isOnionHost(uri.host)) {
+            throw const SocketException(
+              'Onion addresses require an enabled Tor proxy.',
+            );
+          }
+          return HttpClient.findProxyFromEnvironment(uri);
+        })
         ..connectionTimeout = null;
     }
   }

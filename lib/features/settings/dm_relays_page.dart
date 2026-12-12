@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/relay_service.dart';
+import '../../core/nostr/relay_url_policy.dart';
 import '../../ui/theme/app_design_tokens.dart';
 import '../messages/message_service.dart';
 
@@ -63,7 +64,11 @@ class _DmRelaysPageState extends State<DmRelaysPage> {
       if (current.isNotEmpty) {
         _chosen.addAll(current);
       } else {
-        _chosen.addAll(widget.selectedRelays);
+        for (final relay in widget.selectedRelays) {
+          final normalized =
+              tryNormalizeRemoteRelayUrl(relay, allowOnion: true);
+          if (normalized != null) _chosen.add(normalized);
+        }
       }
       _loading = false;
     });
@@ -77,17 +82,15 @@ class _DmRelaysPageState extends State<DmRelaysPage> {
   void _addCustom() {
     final value = _customController.text.trim();
     if (value.isEmpty) return;
-    final uri = Uri.tryParse(value);
-    if (uri == null ||
-        uri.scheme.toLowerCase() != 'wss' ||
-        !uri.hasAuthority ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty) {
-      _message('Use a wss:// relay URL without credentials.');
+    final String normalized;
+    try {
+      normalized = normalizeRemoteRelayUrl(value, allowOnion: true);
+    } on FormatException catch (error) {
+      _message(error.message);
       return;
     }
     setState(() {
-      _chosen.add(value);
+      _chosen.add(normalized);
       _customController.clear();
     });
   }
@@ -250,8 +253,8 @@ class _DmRelaysPageState extends State<DmRelaysPage> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.publish),
-                  label:
-                      Text(_publishing ? 'Publishing…' : 'Publish DM relay list'),
+                  label: Text(
+                      _publishing ? 'Publishing…' : 'Publish DM relay list'),
                 ),
                 if (_resultText != null) ...[
                   const SizedBox(height: 12),

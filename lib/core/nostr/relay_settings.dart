@@ -1,31 +1,25 @@
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'relay_url_policy.dart';
 import 'safe_json.dart';
 
 String normalizeRelayUrl(String input) {
   final value = input.trim();
   final uri = Uri.tryParse(value);
-
-  if (uri == null ||
-      uri.scheme != 'wss' ||
-      uri.host.isEmpty ||
-      uri.userInfo.isNotEmpty ||
-      uri.hasQuery ||
-      uri.hasFragment ||
-      (uri.hasPort && (uri.port < 1 || uri.port > 65535)) ||
-      RegExp(r'[\s\x00-\x1f\x7f]').hasMatch(value)) {
+  if (uri == null || uri.hasQuery) {
     throw const FormatException(
       'Use a wss:// relay URL without credentials, a query, or a fragment.',
     );
   }
-
-  final url = uri.toString();
-  // The root URL is the same with or without the final slash.
-  // Leave custom paths intact.
-  return uri.path == '/' && url.endsWith('/')
-      ? url.substring(0, url.length - 1)
-      : url;
+  try {
+    return normalizeRemoteRelayUrl(value, allowOnion: true);
+  } on FormatException {
+    throw const FormatException(
+      'Use a wss:// relay URL without credentials, a query, or a fragment.',
+    );
+  }
 }
 
 class RelayConfig {

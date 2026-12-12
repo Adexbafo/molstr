@@ -1,8 +1,10 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../network/tor_proxy_service.dart';
 import 'identity_service.dart';
 import 'nostr_event.dart';
 import 'relay_service.dart';
+import 'relay_url_policy.dart';
 
 const int kRelayListKind = 10002;
 
@@ -36,10 +38,14 @@ class UserRelayList {
   }
 }
 
-/// Parses a kind 10002 event. Invalid, duplicate, or insecure entries are
-/// skipped. ws:// is only accepted for localhost, matching the rule in
-/// RelayService.normalizeRelayUrl.
-UserRelayList parseRelayListEvent(NostrEvent event) {
+/// Parses a kind 10002 event. Untrusted peer relay lists are restricted
+/// strictly to public `wss://` domain relays (and `.onion` only when
+/// [allowOnion] is true); `ws://`, loopback, IP literals, credentials,
+/// fragments, and internal hostnames are dropped.
+UserRelayList parseRelayListEvent(
+  NostrEvent event, {
+  bool allowOnion = false,
+}) {
   if (event.kind != kRelayListKind) {
     return UserRelayList(
       readRelays: const [],
@@ -54,12 +60,11 @@ UserRelayList parseRelayListEvent(NostrEvent event) {
   for (final tag in event.tags) {
     if (tag.length < 2 || tag[0] != 'r') continue;
 
-    final String normalized;
-    try {
-      normalized = RelayService.normalizeRelayUrl(tag[1]);
-    } on FormatException {
-      continue;
-    }
+    final normalized = tryNormalizeRemoteRelayUrl(
+      tag[1],
+      allowOnion: allowOnion,
+    );
+    if (normalized == null) continue;
 
     final marker = tag.length >= 3 ? tag[2].toLowerCase() : '';
     if (marker.isEmpty) {
@@ -79,12 +84,26 @@ UserRelayList parseRelayListEvent(NostrEvent event) {
   );
 }
 
-/// Chooses the newest verified kind 10002 event, if any.
-UserRelayList? pickLatestRelayList(List<NostrEvent> events) {
-  final filtered = events.where((e) => e.kind == kRelayListKind).toList()
-    ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-  if (filtered.isEmpty) return null;
-  return parseRelayListEvent(filtered.first);
+/// Chooses the newest verified kind 10002 event using deterministic NIP-01
+/// `(created_at, id)` tie-breaking, optionally requiring [expectedAuthorPubkey].
+UserRelayList? pickLatestRelayList(
+  List<NostrEvent> events, {
+  String? expectedAuthorPubkey,
+  bool allowOnion = false,
+}) {
+  final expectedLower = expectedAuthorPubkey?.toLowerCase();
+  NostrEvent? latest;
+  for (final event in events) {
+    if (event.kind != kRelayListKind) continue;
+    if (expectedLower != null && event.pubkey.toLowerCase() != expectedLower) {
+      continue;
+    }
+    if (latest == null || isPreferredReplaceableEvent(event, latest)) {
+      latest = event;
+    }
+  }
+  if (latest == null) return null;
+  return parseRelayListEvent(latest, allowOnion: allowOnion);
 }
 
 class UserRelayService {
@@ -102,18 +121,30 @@ class UserRelayService {
   static const _cacheKeyPrefix = 'molstr.relays.user.';
 
   List<String> loadGlobalRelays() {
-    return preferences.getStringList(_globalKey) ?? const [];
+    final stored = preferences.getStringList(_globalKey);
+    if (stored == null) return const [];
+    final allowOnion = TorProxyService.isTorRoutingActive;
+    final cleaned = <String>[];
+    final seen = <String>{};
+    for (final raw in stored) {
+      final normalized = tryNormalizeRemoteRelayUrl(
+        raw,
+        allowOnion: allowOnion,
+      );
+      if (normalized != null && seen.add(normalized)) {
+        cleaned.add(normalized);
+      }
+    }
+    return cleaned;
   }
 
   Future<void> saveGlobalRelays(List<String> relays) async {
     final cleaned = <String>[];
     final seen = <String>{};
     for (final raw in relays) {
-      try {
-        final normalized = RelayService.normalizeRelayUrl(raw);
-        if (seen.add(normalized)) cleaned.add(normalized);
-      } on FormatException {
-        // skip invalid entries
+      final normalized = tryNormalizeRemoteRelayUrl(raw, allowOnion: true);
+      if (normalized != null && seen.add(normalized)) {
+        cleaned.add(normalized);
       }
     }
     await preferences.setStringList(_globalKey, cleaned);
@@ -139,11 +170,11 @@ class UserRelayService {
     );
 
     if (!query.reachedRelay) return null;
-    final list = pickLatestRelayList(query.events
-        .where(
-          (event) => event.pubkey.toLowerCase() == pubkey.toLowerCase(),
-        )
-        .toList());
+    final list = pickLatestRelayList(
+      query.events,
+      expectedAuthorPubkey: pubkey,
+      allowOnion: TorProxyService.isTorRoutingActive,
+    );
     if (list != null) {
       await preferences.setStringList(
         '$_cacheKeyPrefix${pubkey.toLowerCase()}',
@@ -157,25 +188,34 @@ class UserRelayService {
   }
 
   /// Published list for [pubkey] from the local cache, if any.
+  /// Re-validates cached entries against the active routing policy so tampered
+  /// preferences or `.onion` entries while Tor is disabled are never returned.
   UserRelayList? cachedRelayList(String pubkey) {
     final entries =
         preferences.getStringList('$_cacheKeyPrefix${pubkey.toLowerCase()}');
     if (entries == null || entries.isEmpty) return null;
 
-    final read = <String>[];
-    final write = <String>[];
+    final allowOnion = TorProxyService.isTorRoutingActive;
+    final read = <String>{};
+    final write = <String>{};
     for (final entry in entries) {
       final parts = entry.split('\u0001');
       if (parts.length != 2) continue;
+      final normalized = tryNormalizeRemoteRelayUrl(
+        parts[1],
+        allowOnion: allowOnion,
+      );
+      if (normalized == null) continue;
       if (parts[0] == 'read') {
-        read.add(parts[1]);
+        read.add(normalized);
       } else if (parts[0] == 'write') {
-        write.add(parts[1]);
+        write.add(normalized);
       }
     }
+    if (read.isEmpty && write.isEmpty) return null;
     return UserRelayList(
-      readRelays: read,
-      writeRelays: write,
+      readRelays: read.toList(),
+      writeRelays: write.toList(),
       updatedAt: 0,
     );
   }
@@ -195,7 +235,8 @@ class UserRelayService {
       throw StateError('No relays are configured.');
     }
 
-    String clean(String value) => RelayService.normalizeRelayUrl(value);
+    String clean(String value) =>
+        normalizeRemoteRelayUrl(value, allowOnion: true);
 
     final cleanedRead = <String>{};
     for (final r in readRelays) {

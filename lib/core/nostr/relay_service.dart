@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../network/tor_proxy_service.dart';
 import '../payments/zap_receipt.dart';
@@ -12,6 +12,7 @@ import 'note_engagement.dart';
 import 'poll_results.dart';
 import 'ingress_limits.dart';
 import '../log.dart';
+import 'relay_url_policy.dart';
 import 'safe_json.dart';
 
 class FeedResult {
@@ -129,7 +130,15 @@ class RelayService {
     if (stored == null) {
       return List<String>.from(defaultRelays);
     }
-    return List<String>.from(stored);
+    final cleaned = <String>[];
+    final seen = <String>{};
+    for (final raw in stored) {
+      final normalized = tryNormalizeConfiguredRelayUrl(raw);
+      if (normalized != null && seen.add(normalized)) {
+        cleaned.add(normalized);
+      }
+    }
+    return cleaned;
   }
 
   Future<void> saveRelays(List<String> relays) async {
@@ -137,7 +146,15 @@ class RelayService {
     if (prefs == null) {
       throw StateError('Preferences unavailable');
     }
-    final saved = await prefs.setStringList(_relaysKey, relays);
+    final cleaned = <String>[];
+    final seen = <String>{};
+    for (final raw in relays) {
+      final normalized = normalizeRelayUrl(raw);
+      if (seen.add(normalized)) {
+        cleaned.add(normalized);
+      }
+    }
+    final saved = await prefs.setStringList(_relaysKey, cleaned);
     if (!saved) {
       throw StateError('Could not save relay list');
     }
@@ -154,20 +171,52 @@ class RelayService {
     final results = <String, String>{};
 
     await Future.wait(relays.map((relayUrl) async {
-      WebSocketChannel? channel;
+      RoutedWebSocket? routed;
       StreamSubscription<dynamic>? subscription;
+      final torService = TorProxyService.activeInstalledService;
+      final initialGen = torService?.routingGeneration;
+      VoidCallback? routingListener;
 
       try {
-        channel = TorProxyService.connectInstalledWebSocket(
-          Uri.parse(relayUrl),
+        final targetUrl = tryNormalizeConnectableRelayUrl(
+          relayUrl,
+          torEnabled: TorProxyService.isTorRoutingActive,
         );
-        final ready = channel.ready;
-        ready.ignore();
-        await ready.timeout(timeout);
+        if (targetUrl == null) {
+          results[relayUrl] = 'failed';
+          return;
+        }
 
         final done = Completer<String>();
+        if (torService != null) {
+          routingListener = () {
+            if (torService.routingGeneration != initialGen) {
+              routed?.abort();
+              if (!done.isCompleted) done.complete('failed');
+            }
+          };
+          torService.addRoutingListener(routingListener);
+        }
 
-        subscription = channel.stream.listen(
+        routed = TorProxyService.connectInstalledCancellableWebSocket(
+          Uri.parse(targetUrl),
+        );
+        if (torService != null && torService.routingGeneration != initialGen) {
+          routed.abort();
+          results[relayUrl] = 'failed';
+          return;
+        }
+
+        final ready = routed.channel.ready;
+        ready.ignore();
+        await ready.timeout(timeout);
+        if (torService != null && torService.routingGeneration != initialGen) {
+          routed.abort();
+          results[relayUrl] = 'failed';
+          return;
+        }
+
+        subscription = routed.channel.stream.listen(
           (raw) {
             if (raw is! String || done.isCompleted) return;
             if (!IngressLimits.acceptMessage(raw)) return;
@@ -197,15 +246,22 @@ class RelayService {
           },
         );
 
-        channel.sink.add(jsonEncode(['EVENT', event.toJson()]));
+        routed.channel.sink.add(jsonEncode(['EVENT', event.toJson()]));
 
-        results[relayUrl] =
+        final outcome =
             await done.future.timeout(timeout, onTimeout: () => 'timeout');
+        results[relayUrl] =
+            (torService != null && torService.routingGeneration != initialGen)
+                ? 'failed'
+                : outcome;
         debugLog('MolStr: publish -> $relayUrl: ${results[relayUrl]}');
       } catch (error) {
         results[relayUrl] = 'failed';
         debugLog('MolStr: publish failed on $relayUrl: $error');
       } finally {
+        if (torService != null && routingListener != null) {
+          torService.removeRoutingListener(routingListener);
+        }
         final status = results[relayUrl];
         if (status != null && onRelayResult != null) {
           try {
@@ -213,54 +269,15 @@ class RelayService {
           } catch (_) {/* Observer cannot interrupt delivery. */}
         }
         unawaited(subscription?.cancel());
-        final sink = channel?.sink;
-        if (sink != null) {
-          try {
-            sink.add(jsonEncode(['CLOSE', event.id]));
-          } catch (_) {}
-          unawaited(sink.close().catchError((_) {}));
-        }
+        routed?.abort();
       }
     }));
 
     return results;
   }
 
-  static String normalizeRelayUrl(String input) {
-    final trimmed = input.trim();
-    if (trimmed.isEmpty) {
-      throw const FormatException('Enter a relay URL.');
-    }
-
-    final uri = Uri.tryParse(trimmed);
-    if (uri == null || !uri.hasAuthority || uri.host.isEmpty) {
-      throw const FormatException('Invalid relay URL.');
-    }
-
-    final scheme = uri.scheme.toLowerCase();
-    final host = uri.host.toLowerCase();
-    final isLoopback =
-        host == 'localhost' || host == '127.0.0.1' || host == '::1';
-
-    if (scheme != 'wss' && !(scheme == 'ws' && isLoopback)) {
-      throw const FormatException(
-        'Use wss:// for remote relays (ws:// is only allowed for localhost).',
-      );
-    }
-
-    if (uri.userInfo.isNotEmpty || uri.hasFragment) {
-      throw const FormatException(
-        'Relay URL must not include credentials or #fragments.',
-      );
-    }
-
-    final formattedHost = host.contains(':') ? '[$host]' : host;
-    final normalizedPath = uri.path == '/' ? '' : uri.path;
-    final portPart = uri.hasPort ? ':${uri.port}' : '';
-    final queryPart = uri.hasQuery ? '?${uri.query}' : '';
-
-    return '$scheme://$formattedHost$portPart$normalizedPath$queryPart';
-  }
+  static String normalizeRelayUrl(String input) =>
+      normalizeConfiguredRelayUrl(input);
 
   Future<FeedResult> fetchFeed(
     List<String> relays, {
@@ -307,9 +324,15 @@ class RelayService {
     final pollsById = <String, NostrEvent>{};
     final articlesByKey = <String, NostrEvent>{};
     final noteRelays = <String, Set<String>>{};
+    final allowedAuthors =
+        authors?.map((author) => author.toLowerCase()).toSet();
 
     for (final item in verifiedNotes) {
       final event = item.event;
+      if (allowedAuthors != null &&
+          !allowedAuthors.contains(event.pubkey.toLowerCase())) {
+        continue;
+      }
       noteRelays.putIfAbsent(event.id, () => <String>{}).add(item.relay);
 
       switch (event.kind) {
@@ -318,10 +341,12 @@ class RelayService {
         case 1068:
           pollsById.putIfAbsent(event.id, () => event);
         case 30023:
-          // Parametrized replaceable: dedupe by author + d tag, newest wins.
+          // Parametrized replaceable: dedupe by author + d tag using NIP-01
+          // deterministic (created_at, id) tie-breaking.
           final key = '${event.pubkey}|${event.dTag}';
           final existing = articlesByKey[key];
-          if (existing == null || event.createdAt > existing.createdAt) {
+          if (existing == null ||
+              isPreferredReplaceableEvent(event, existing)) {
             articlesByKey[key] = event;
           }
       }
@@ -388,11 +413,19 @@ class RelayService {
     }));
 
     final verified = await compute(_verifyRawEvents, raw);
+    final requestedAuthors =
+        authors.map((author) => author.toLowerCase()).toSet();
+    final latestEvents = <String, NostrEvent>{};
     for (final item in verified) {
-      final profile = ProfileMetadata.fromKind0(item.event);
+      final event = item.event;
+      final pubkeyLower = event.pubkey.toLowerCase();
+      if (!requestedAuthors.contains(pubkeyLower)) continue;
+      final profile = ProfileMetadata.fromKind0(event);
       if (profile == null) continue;
-      final existing = profiles[profile.pubkey];
-      if (existing == null || profile.createdAt > existing.createdAt) {
+      final existingEvent = latestEvents[profile.pubkey];
+      if (existingEvent == null ||
+          isPreferredReplaceableEvent(event, existingEvent)) {
+        latestEvents[profile.pubkey] = event;
         profiles[profile.pubkey] = profile;
       }
     }
@@ -432,10 +465,19 @@ class RelayService {
     final verified = await compute(_verifyRawEvents, raw);
     final byId = <String, NostrEvent>{};
     final noteRelays = <String, Set<String>>{};
+    final targetIdLower = eventId.toLowerCase();
     for (final item in verified) {
-      if (item.event.kind != 1) continue;
-      byId.putIfAbsent(item.event.id, () => item.event);
-      noteRelays.putIfAbsent(item.event.id, () => <String>{}).add(item.relay);
+      final event = item.event;
+      if (event.kind != 1) continue;
+      final referencesTarget = event.tags.any(
+        (tag) =>
+            tag.length >= 2 &&
+            tag[0] == 'e' &&
+            tag[1].toLowerCase() == targetIdLower,
+      );
+      if (!referencesTarget) continue;
+      byId.putIfAbsent(event.id, () => event);
+      noteRelays.putIfAbsent(event.id, () => <String>{}).add(item.relay);
     }
 
     final replies = byId.values.toList()
@@ -710,16 +752,30 @@ class RelayService {
     List<Map<String, dynamic>> filters, {
     required Duration timeout,
   }) async {
-    final channel =
-        TorProxyService.connectInstalledWebSocket(Uri.parse(relayUrl));
+    final targetUrl = tryNormalizeConnectableRelayUrl(
+      relayUrl,
+      torEnabled: TorProxyService.isTorRoutingActive,
+    );
+    if (targetUrl == null) {
+      throw const FormatException('Blocked unsafe or unroutable relay URL.');
+    }
+
+    final torService = TorProxyService.activeInstalledService;
+    final initialGen = torService?.routingGeneration;
+    var routingChanged = false;
+    RoutedWebSocket? routed;
     final events = <Map<String, dynamic>>[];
     final subId = 'molstr${DateTime.now().microsecondsSinceEpoch}';
-    // Group E3: never ask a relay for more than maxQueryLimit events.
+    // Group E3: never ask a relay for more than maxQueryLimit events, and
+    // copy each filter so const/caller maps are never mutated in-place.
     final clampedFilters = [
       for (final filter in filters)
         filter.containsKey('limit')
-            ? (filter..['limit'] = IngressLimits.clampLimit(filter['limit']))
-            : filter,
+            ? <String, dynamic>{
+                ...filter,
+                'limit': IngressLimits.clampLimit(filter['limit']),
+              }
+            : Map<String, dynamic>.of(filter),
     ];
     final done = Completer<void>();
     StreamSubscription<dynamic>? subscription;
@@ -728,10 +784,34 @@ class RelayService {
       if (!done.isCompleted) done.complete();
     }
 
-    try {
-      await channel.ready.timeout(timeout);
+    VoidCallback? routingListener;
+    if (torService != null) {
+      routingListener = () {
+        if (torService.routingGeneration != initialGen) {
+          routingChanged = true;
+          routed?.abort();
+          finish();
+        }
+      };
+      torService.addRoutingListener(routingListener);
+    }
 
-      subscription = channel.stream.listen(
+    try {
+      routed = TorProxyService.connectInstalledCancellableWebSocket(
+        Uri.parse(targetUrl),
+      );
+      if (routingChanged ||
+          (torService != null && torService.routingGeneration != initialGen)) {
+        throw const SocketException('Relay routing policy changed.');
+      }
+
+      await routed.channel.ready.timeout(timeout);
+      if (routingChanged ||
+          (torService != null && torService.routingGeneration != initialGen)) {
+        throw const SocketException('Relay routing policy changed.');
+      }
+
+      subscription = routed.channel.stream.listen(
         (raw) {
           if (done.isCompleted || raw is! String) return;
           // Group E3: drop oversized frames before any parsing.
@@ -762,16 +842,24 @@ class RelayService {
         onDone: finish,
       );
 
-      channel.sink.add(jsonEncode(['REQ', subId, ...clampedFilters]));
+      routed.channel.sink.add(jsonEncode(['REQ', subId, ...clampedFilters]));
 
       await done.future.timeout(timeout, onTimeout: () {});
 
       try {
-        channel.sink.add(jsonEncode(['CLOSE', subId]));
+        routed.channel.sink.add(jsonEncode(['CLOSE', subId]));
       } catch (_) {}
+
+      if (routingChanged ||
+          (torService != null && torService.routingGeneration != initialGen)) {
+        throw const SocketException('Relay routing policy changed.');
+      }
     } finally {
+      if (torService != null && routingListener != null) {
+        torService.removeRoutingListener(routingListener);
+      }
       unawaited(subscription?.cancel());
-      unawaited(channel.sink.close().catchError((_) {}));
+      routed?.abort();
     }
 
     return events;
