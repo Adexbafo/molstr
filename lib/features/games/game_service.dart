@@ -170,39 +170,44 @@ class GameService {
 
   Future<GamesLoadResult> loadGames({required String? viewerPubkey}) async {
     final byAddress = <String, GameListing>{};
+    final bestEventByAddress = <String, NostrEvent>{};
     final friendAddresses = <String>{};
+    final targetRelays = GameDiscovery.mergedRelays(relayService.loadRelays());
 
-    for (final filter in GameDiscovery.listingFilters) {
-      final query =
-          await relayService.queryEvents(filter, GameDiscovery.mergedRelays(relayService.loadRelays()));
-      for (final event in query.events) {
-        final game = GameListing.fromEvent(event);
-        if (game == null) continue;
-        byAddress[game.address] = game;
-      }
-    }
-
+    var follows = <String>[];
     if (viewerPubkey != null) {
-      final follows = <String>{
+      follows = <String>{
         ...?preferences.getStringList('molstr.follows.v2.$viewerPubkey'),
         ...?preferences.getStringList('molstr.follows.$viewerPubkey'),
-      }.toList();
+      }.take(80).toList();
+    }
+    final followSet = follows.map((p) => p.toLowerCase()).toSet();
 
-      if (follows.isNotEmpty) {
-        final query = await relayService.queryEvents(
-          {
-            'kinds': [31990],
-            'authors': follows.take(80).toList(),
-            'limit': 100,
-          },
-          GameDiscovery.mergedRelays(relayService.loadRelays()),
-        );
-        for (final event in query.events) {
-          final game = GameListing.fromEvent(event);
-          if (game == null) continue;
-          byAddress[game.address] = game;
-          friendAddresses.add(game.address);
-        }
+    final combinedFilters = <Map<String, dynamic>>[
+      ...GameDiscovery.listingFilters,
+      if (follows.isNotEmpty)
+        <String, dynamic>{
+          'kinds': [31990],
+          'authors': follows,
+          'limit': 100,
+        },
+    ];
+
+    final query = await relayService.queryEventsMulti(
+      combinedFilters,
+      targetRelays,
+    );
+    for (final event in query.events) {
+      final game = GameListing.fromEvent(event);
+      if (game == null) continue;
+      final existingEvent = bestEventByAddress[game.address];
+      if (existingEvent == null ||
+          isPreferredReplaceableEvent(event, existingEvent)) {
+        bestEventByAddress[game.address] = event;
+        byAddress[game.address] = game;
+      }
+      if (followSet.contains(game.developerPubkey.toLowerCase())) {
+        friendAddresses.add(game.address);
       }
     }
 

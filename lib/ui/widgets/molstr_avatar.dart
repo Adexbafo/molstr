@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/nostr/http_url_policy.dart';
+
 class MolStrAvatar extends StatelessWidget {
   const MolStrAvatar({
     super.key,
@@ -51,11 +53,11 @@ class MolStrAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final size = radius * 2;
-    if (loadImages && picture != null && picture!.startsWith('https://')) {
+    if (loadImages && isSafeRemoteMediaUrl(picture)) {
       return ClipOval(
         child: Image.network(
           cacheWidth: 256,
-          picture!,
+          picture!.trim(),
           width: size,
           height: size,
           fit: BoxFit.cover,

@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:molstr_bolt11/molstr_bolt11.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/network/tor_proxy_service.dart';
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../core/nostr/relay_health.dart';
 import '../../core/payments/nwc.dart';
 import '../../core/payments/nwc_cipher.dart';
 import '../../core/payments/nwc_store.dart';
+import '../../core/payments/zap_sqlite_library.dart';
 import '../../ui/theme/app_design_tokens.dart';
 
 class ToolsPage extends StatefulWidget {
@@ -32,6 +35,9 @@ class _ToolsPageState extends State<ToolsPage> {
   Identity? _identity;
   bool _testingRelays = false;
   bool _testingNwc = false;
+  bool _probingSecurityRuntime = false;
+  Bolt11NativeRuntimeStatus? _bolt11RuntimeStatus;
+  ZapSqliteRuntimeStatus? _sqliteRuntimeStatus;
   final Map<String, String> _relayLatency = {};
 
   @override
@@ -143,6 +149,28 @@ class _ToolsPageState extends State<ToolsPage> {
     if (mounted) setState(() => _testingRelays = false);
   }
 
+  Future<void> _probeSecurityRuntimes() async {
+    setState(() => _probingSecurityRuntime = true);
+    try {
+      final bolt11 = probeBolt11NativeRuntime();
+      final sqlite = probeZapSqliteRuntime();
+      if (!mounted) return;
+      setState(() {
+        _bolt11RuntimeStatus = bolt11;
+        _sqliteRuntimeStatus = sqlite;
+      });
+      if (bolt11 == Bolt11NativeRuntimeStatus.ready) {
+        _message('Native BOLT11 secp256k1 verifier passed self-test.');
+      } else {
+        _message(
+          'Native BOLT11 verifier unavailable — zap invoice verification fails closed.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _probingSecurityRuntime = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
@@ -196,6 +224,140 @@ class _ToolsPageState extends State<ToolsPage> {
                         ),
                       ),
                     ],
+                  ),
+                ),
+                const SizedBox(height: 24),
+                Text('Security Runtime Diagnostics',
+                    style: textTheme.titleMedium),
+                const SizedBox(height: 8),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              'Native Cryptographic & Routing Self-Test',
+                              style: textTheme.titleSmall,
+                            ),
+                            FilledButton.tonalIcon(
+                              onPressed: _probingSecurityRuntime
+                                  ? null
+                                  : _probeSecurityRuntimes,
+                              icon: _probingSecurityRuntime
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.verified_user_outlined,
+                                      size: 16,
+                                    ),
+                              label: Text(
+                                _probingSecurityRuntime
+                                    ? 'Checking…'
+                                    : 'Run Self-Test',
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Icon(
+                              TorProxyService.isTorRoutingActive
+                                  ? Icons.shield_outlined
+                                  : Icons.public,
+                              size: 16,
+                              color: TorProxyService.isTorRoutingActive
+                                  ? tokens.statusSecure
+                                  : tokens.textMuted,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                TorProxyService.isTorRoutingActive
+                                    ? 'Routing: Tor SOCKS5 fail-closed active'
+                                    : 'Routing: Direct HTTPS/WSS (clearnet .onion blocked)',
+                                style: textTheme.bodySmall,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Icon(
+                              _bolt11RuntimeStatus ==
+                                      Bolt11NativeRuntimeStatus.ready
+                                  ? Icons.check_circle_outline
+                                  : Icons.radio_button_unchecked,
+                              size: 16,
+                              color: _bolt11RuntimeStatus ==
+                                      Bolt11NativeRuntimeStatus.ready
+                                  ? tokens.statusSecure
+                                  : (_bolt11RuntimeStatus ==
+                                          Bolt11NativeRuntimeStatus.unavailable
+                                      ? Theme.of(context).colorScheme.error
+                                      : tokens.textMuted),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                switch (_bolt11RuntimeStatus) {
+                                  Bolt11NativeRuntimeStatus.ready =>
+                                    'BOLT11 FFI verifier: Ready (low-S & checksum vectors verified)',
+                                  Bolt11NativeRuntimeStatus.unavailable =>
+                                    'BOLT11 FFI verifier: Unavailable (zaps fail closed)',
+                                  null =>
+                                    'BOLT11 FFI verifier: Tap Run Self-Test to verify bundled Rust asset',
+                                },
+                                style: textTheme.bodySmall,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Icon(
+                              _sqliteRuntimeStatus ==
+                                      ZapSqliteRuntimeStatus.ready
+                                  ? Icons.check_circle_outline
+                                  : Icons.info_outline,
+                              size: 16,
+                              color: _sqliteRuntimeStatus ==
+                                      ZapSqliteRuntimeStatus.ready
+                                  ? tokens.statusSecure
+                                  : tokens.textMuted,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                switch (_sqliteRuntimeStatus) {
+                                  ZapSqliteRuntimeStatus.ready =>
+                                    'SQLite journal runtime: Ready',
+                                  ZapSqliteRuntimeStatus.unavailable =>
+                                    'SQLite journal runtime: Not bundled on this target (external-wallet zaps active; auto-NWC disabled)',
+                                  null =>
+                                    'SQLite journal runtime: Tap Run Self-Test to inspect',
+                                },
+                                style: textTheme.bodySmall,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: 24),

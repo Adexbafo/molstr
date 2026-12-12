@@ -494,16 +494,22 @@ class _NoteActionBarState extends State<NoteActionBar> {
           ),
           IconButton(
             tooltip: 'Tip with Monero (private)',
-            icon: const Icon(Icons.shield_outlined, size: 20),
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.all(6),
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            icon: const Icon(Icons.shield_outlined, size: 19),
             onPressed: _openMoneroTip,
           ),
           IconButton(
             tooltip: _bookmarked
                 ? 'Remove bookmark'
                 : 'Bookmark privately (only you can see it)',
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.all(6),
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
             icon: Icon(
               _bookmarked ? Icons.bookmark : Icons.bookmark_border,
-              size: 20,
+              size: 19,
               color: _bookmarked ? accent : null,
             ),
             onPressed: _listBusy ? null : () => _toggleList(kBookmarkListKind),
@@ -512,16 +518,19 @@ class _NoteActionBarState extends State<NoteActionBar> {
             IconButton(
               tooltip:
                   _pinned ? 'Unpin from profile' : 'Pin to profile (public)',
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.all(6),
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
               icon: Icon(
                 _pinned ? Icons.push_pin : Icons.push_pin_outlined,
-                size: 20,
+                size: 19,
                 color: _pinned ? accent : null,
               ),
               onPressed: _listBusy ? null : () => _toggleList(kPinListKind),
             ),
           if (_busy || _listBusy)
             const Padding(
-              padding: EdgeInsets.only(left: 6),
+              padding: EdgeInsets.symmetric(horizontal: 4),
               child: SizedBox(
                 width: 14,
                 height: 14,
@@ -530,6 +539,8 @@ class _NoteActionBarState extends State<NoteActionBar> {
             ),
           PopupMenuButton<String>(
             tooltip: 'Open on njump.me',
+            padding: const EdgeInsets.all(6),
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
             icon: const Icon(Icons.open_in_new, size: 18),
             onSelected: _openNjump,
             itemBuilder: (_) => [
@@ -577,7 +588,7 @@ class _ActionCountButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [

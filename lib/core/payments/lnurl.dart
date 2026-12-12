@@ -205,7 +205,7 @@ class LnurlPayParams {
 Future<LnurlPayParams> fetchLnurlPayParams(
   LightningAddress address, {
   required ZapProviderLookup lookup,
-  Duration timeout = const Duration(seconds: 10),
+  Duration timeout = const Duration(seconds: 20),
   ZapExternalRequestControl? control,
 }) async {
   if (timeout <= Duration.zero) {

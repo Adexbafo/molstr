@@ -1,4 +1,5 @@
 // ignore_for_file: experimental_member_use
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:ndk/shared/nips/nip44/nip44.dart' as nip44;
@@ -152,16 +153,24 @@ class NostrListService {
     );
     if (!query.reachedRelay) return (event: null, known: false);
 
-    final events = query.events
-        .where((e) => e.kind == kind && e.pubkey == me)
-        .toList()
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-
-    if (events.isEmpty) {
-      // "No list" is only trustworthy when every relay answered.
-      return (event: null, known: query.respondingRelays >= relays.length);
+    NostrEvent? latest;
+    final normalizedMe = me.toLowerCase();
+    for (final e in query.events) {
+      if (e.kind != kind || e.pubkey != normalizedMe) continue;
+      if (latest == null || isPreferredReplaceableEvent(e, latest)) {
+        latest = e;
+      }
     }
-    return (event: events.first, known: true);
+
+    if (latest == null) {
+      final hasLocalItems = cachedIds(me, kind).isNotEmpty;
+      if (hasLocalItems) {
+        return (event: null, known: query.respondingRelays >= relays.length);
+      }
+      final quorum = (relays.length ~/ 2) + 1;
+      return (event: null, known: query.respondingRelays >= quorum);
+    }
+    return (event: latest, known: true);
   }
 
   /// Reads the list from relays and refreshes the local cache.
@@ -270,8 +279,30 @@ class NostrListService {
       content: content,
       tags: publicTags,
     );
-    final results = await relayService.publishEvent(event, relays);
-    final ok = results.values.where((value) => value == 'ok').length;
+
+    final firstAccepted = Completer<int>();
+    void onRelay(String relay, String status) {
+      if (status == 'ok' && !firstAccepted.isCompleted) {
+        firstAccepted.complete(1);
+      }
+    }
+
+    final pending = relayService.publishEvent(
+      event,
+      relays,
+      onRelayResult: onRelay,
+    );
+    unawaited(pending.then((results) {
+      if (firstAccepted.isCompleted) return;
+      final ok = results.values.where((value) => value == 'ok').length;
+      firstAccepted.complete(ok);
+    }, onError: (Object error, StackTrace stack) {
+      if (!firstAccepted.isCompleted) {
+        firstAccepted.completeError(error, stack);
+      }
+    }));
+
+    final ok = await firstAccepted.future;
     if (ok == 0) return ListUpdateResult.rejected;
 
     await _cache(

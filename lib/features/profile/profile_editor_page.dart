@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/nostr/blossom.dart';
+import '../../core/nostr/http_url_policy.dart';
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/relay_service.dart';
@@ -215,7 +216,7 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
 
   Widget _bannerPreview(ThemeData theme) {
     final url = _banner.text.trim();
-    if (widget.loadImages && url.startsWith('https://')) {
+    if (widget.loadImages && isSafeRemoteMediaUrl(url)) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(12),
         child: Image.network(

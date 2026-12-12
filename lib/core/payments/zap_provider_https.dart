@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../network/tor_proxy_service.dart';
+import '../nostr/safe_json.dart';
 import 'zap_provider_resolver.dart';
 
 typedef _ResolveHost = Future<List<InternetAddress>> Function(String host);
@@ -12,9 +13,39 @@ typedef _Connect = Future<ConnectionTask<Socket>> Function(
   InternetAddress address,
   int port,
 );
+typedef ZapDohResolver = Future<List<InternetAddress>> Function(
+  String host, {
+  required InternetAddress? torProxy,
+  required int? torPort,
+});
+
+class _DohServerConfig {
+  const _DohServerConfig({
+    required this.ip,
+    required this.tlsHost,
+    required this.path,
+  });
+
+  final String ip;
+  final String tlsHost;
+  final String path;
+}
+
+const List<_DohServerConfig> _dohServers = <_DohServerConfig>[
+  _DohServerConfig(
+    ip: '1.1.1.1',
+    tlsHost: 'cloudflare-dns.com',
+    path: '/dns-query',
+  ),
+  _DohServerConfig(
+    ip: '8.8.8.8',
+    tlsHost: 'dns.google',
+    path: '/resolve',
+  ),
+];
 
 /// Transport contract for a single-use outgoing LNURL-pay invoice callback.
-/// Production implementations must enforce HTTPS:443, public IPv4 pinning, TLS
+/// Production implementations must enforce HTTPS:443, public IP pinning, TLS
 /// hostname verification, no redirects, bounded response size, and active Tor
 /// SOCKS routing without direct fallback, and must abort I/O when cancelled.
 abstract interface class ZapInvoiceCallbackLookup {
@@ -29,22 +60,29 @@ abstract interface class ZapInvoiceCallbackLookup {
 /// Used by the hardened external-wallet invoice flow; connected-wallet NWC
 /// payments and receipt displays remain disabled.
 ///
-/// For now only globally routable IPv4 destinations are supported. With Tor,
-/// DNS is resolved via Tor's SOCKS RESOLVE extension, then the validated IP is
-/// sent in a separate SOCKS CONNECT. Unsupported proxies and uninstalled
-/// production routing services fail closed.
+/// Supports globally routable IPv4, global unicast IPv6, and RFC 6052 Well-Known
+/// NAT64 (`64:ff9b::/96` with public embedded IPv4). With Tor, DNS is resolved
+/// via Tor's SOCKS RESOLVE extension (or encrypted DoH tunneled strictly over
+/// the Tor SOCKS proxy when Orbot `AutomapHostsOnResolve` returns synthetic
+/// `10.192.0.0/10` addresses or `0xF0` is unsupported), then the validated
+/// public IP is sent in a separate SOCKS CONNECT. On clearnet mobile networks
+/// where an Android `VpnService` returns synthetic FakeIP/Automap addresses,
+/// falls back to encrypted DoH with full public-IP validation. Unsupported
+/// proxies and uninstalled production routing services fail closed.
 class ZapProviderHttpsLookup
     implements ZapProviderLookup, ZapInvoiceCallbackLookup {
   ZapProviderHttpsLookup({required TorProxyService routing})
       : _routing = routing,
         _requireInstalled = true,
+        _enableDohFallback = true,
+        _dohResolveOverride = null,
         _resolveHost = _systemResolve,
         _connect = _systemConnect,
         _securityContext = null,
         _environmentProxy = _systemProxy;
 
   /// Test hooks must never be used by application code. Production always uses
-  /// the system trust store, actual destination IP, and system DNS or Tor.
+  /// the system trust store, actual destination IP, and system DNS/DoH or Tor.
   @visibleForTesting
   ZapProviderHttpsLookup.forTesting({
     required TorProxyService routing,
@@ -55,8 +93,12 @@ class ZapProviderHttpsLookup
     ) connect,
     required SecurityContext? securityContext,
     required String Function(Uri url) environmentProxy,
+    bool enableDohFallback = false,
+    ZapDohResolver? dohResolve,
   })  : _routing = routing,
         _requireInstalled = false,
+        _enableDohFallback = enableDohFallback || dohResolve != null,
+        _dohResolveOverride = dohResolve,
         _resolveHost = resolveHost,
         _connect = connect,
         _securityContext = securityContext,
@@ -64,6 +106,8 @@ class ZapProviderHttpsLookup
 
   final TorProxyService _routing;
   final bool _requireInstalled;
+  final bool _enableDohFallback;
+  final ZapDohResolver? _dohResolveOverride;
   final _ResolveHost _resolveHost;
   final _Connect _connect;
   final SecurityContext? _securityContext;
@@ -73,7 +117,7 @@ class ZapProviderHttpsLookup
   ZapProviderLookupOperation start(Uri url) => _HttpsOperation(this, url);
 
   /// Pinned HTTPS transport for a user-initiated LNURL invoice callback.
-  /// This validates the destination shape, public IPv4 address, TLS certificate,
+  /// This validates the destination shape, public IP address, TLS certificate,
   /// redirect prohibition, response bounds, and active Tor routing, but does
   /// not authenticate the profile, the LNURL response, the request, the invoice,
   /// or the human payee. It is not connected to NWC automatic payments. The
@@ -96,7 +140,7 @@ class ZapProviderHttpsLookup
   }
 
   static Future<List<InternetAddress>> _systemResolve(String host) =>
-      InternetAddress.lookup(host, type: InternetAddressType.IPv4);
+      InternetAddress.lookup(host, type: InternetAddressType.any);
   static Future<ConnectionTask<Socket>> _systemConnect(
     InternetAddress address,
     int port,
@@ -183,6 +227,7 @@ class _HttpsOperation implements ZapProviderLookupOperation {
   final TorProxyConfig config;
   final _sockets = <Socket>[];
   final _tasks = <ConnectionTask<Socket>>[];
+  final _subClients = <HttpClient>[];
   HttpClient? _client;
   bool _cancelled = false;
 
@@ -194,6 +239,9 @@ class _HttpsOperation implements ZapProviderLookupOperation {
     if (_cancelled) return;
     _cancelled = true;
     _client?.close(force: true);
+    for (final c in _subClients) {
+      c.close(force: true);
+    }
     for (final task in _tasks) {
       task.cancel();
     }
@@ -240,9 +288,25 @@ class _HttpsOperation implements ZapProviderLookupOperation {
     return values.first;
   }
 
-  Future<InternetAddress> _torResolve(InternetAddress proxy) async {
+  List<InternetAddress> _prioritizeAddresses(List<InternetAddress> addresses) {
+    final v4 = <InternetAddress>[];
+    final v6 = <InternetAddress>[];
+    final seen = <String>{};
+    for (final addr in addresses) {
+      if (!seen.add(addr.address)) continue;
+      if (addr.type == InternetAddressType.IPv4) {
+        v4.add(addr);
+      } else if (addr.type == InternetAddressType.IPv6) {
+        v6.add(addr);
+      }
+    }
+    return <InternetAddress>[...v4, ...v6];
+  }
+
+  Future<List<InternetAddress>> _torResolve(InternetAddress proxy) async {
     final socket = await _connect(proxy, config.port);
     final reader = _SocketReader(socket);
+    var fallbackViaTorDoh = false;
     try {
       socket.add(const [5, 1, 0]);
       await socket.flush();
@@ -257,27 +321,86 @@ class _HttpsOperation implements ZapProviderLookupOperation {
       socket.add([5, 0xf0, 0, 3, hostBytes.length, ...hostBytes, 0, 0]);
       await socket.flush();
       final header = await reader.read(4);
-      // IPv6-only results are deliberately unsupported rather than guessed.
-      if (header[0] != 5 ||
-          header[1] != 0 ||
-          header[2] != 0 ||
-          header[3] != 1) {
+      if (header[0] != 5 || header[2] != 0) {
         throw const SocketException('Tor could not safely resolve provider.');
       }
-      final address = await reader.read(4);
-      await reader.read(2); // SOCKS port, unused for RESOLVE.
-      _check();
-      return InternetAddress.fromRawAddress(Uint8List.fromList(address));
+      final rep = header[1];
+      final atyp = header[3];
+      if (rep == 0) {
+        if (atyp == 1) {
+          final address = await reader.read(4);
+          await reader.read(2); // SOCKS port, unused for RESOLVE.
+          _check();
+          final parsed = InternetAddress.fromRawAddress(
+            Uint8List.fromList(address),
+            type: InternetAddressType.IPv4,
+          );
+          if (isPublicProviderIPv4(parsed)) {
+            return <InternetAddress>[parsed];
+          }
+          // Orbot sets VirtualAddrNetworkIPv4 10.192.0.0/10 +
+          // AutomapHostsOnResolve 1, returning synthetic 10.192.x.y IPs on
+          // SOCKS5 RESOLVE (0xF0). Resolve real public A/AAAA records strictly
+          // through the Tor SOCKS5 proxy via encrypted DoH instead.
+          if (owner._enableDohFallback && _isOrbotVirtualAutomapIPv4(parsed)) {
+            fallbackViaTorDoh = true;
+          } else {
+            throw const SocketException(
+              'Provider resolved to an unsafe address.',
+            );
+          }
+        } else if (atyp == 4) {
+          final address = await reader.read(16);
+          await reader.read(2);
+          _check();
+          final parsed = InternetAddress.fromRawAddress(
+            Uint8List.fromList(address),
+            type: InternetAddressType.IPv6,
+          );
+          if (isPublicProviderAddress(parsed)) {
+            return <InternetAddress>[parsed];
+          }
+          throw const SocketException(
+            'Provider resolved to an unsafe address.',
+          );
+        } else {
+          throw const SocketException('Tor could not safely resolve provider.');
+        }
+      } else if (rep == 0x07 && owner._enableDohFallback) {
+        // Command not supported (0x07): SOCKS5 wrapper does not implement Tor's
+        // custom 0xF0 extension; resolve strictly over Tor via encrypted DoH.
+        fallbackViaTorDoh = true;
+      } else {
+        throw const SocketException('Tor could not safely resolve provider.');
+      }
     } finally {
       await reader.close();
       socket.destroy();
     }
+
+    if (fallbackViaTorDoh) {
+      final dohAddresses = await _resolveViaDoh(
+        url.host,
+        torProxy: proxy,
+        torPort: config.port,
+      );
+      _check();
+      if (dohAddresses.isEmpty ||
+          dohAddresses.length > 16 ||
+          dohAddresses.any((a) => !isPublicProviderAddress(a))) {
+        throw const SocketException('Provider resolved to an unsafe address.');
+      }
+      return _prioritizeAddresses(dohAddresses);
+    }
+
+    throw const SocketException('Tor could not safely resolve provider.');
   }
 
-  Future<Socket> _torConnect(
+  Future<Socket> _torConnectRaw(
     InternetAddress proxy,
-    InternetAddress destination,
-  ) async {
+    InternetAddress destination, {
+    required String tlsHost,
+  }) async {
     final socket = await _connect(proxy, config.port);
     final reader = _SocketReader(socket);
     var handedToTls = false;
@@ -289,7 +412,13 @@ class _HttpsOperation implements ZapProviderLookupOperation {
         throw const SocketException('Tor SOCKS authentication failed.');
       }
       final ip = destination.rawAddress;
-      socket.add([5, 1, 0, 1, ...ip, 1, 187]); // IPv4 and port 443.
+      final atyp = destination.type == InternetAddressType.IPv4
+          ? 1
+          : (destination.type == InternetAddressType.IPv6 ? 4 : 0);
+      if (atyp == 0) {
+        throw const SocketException('Unsupported destination IP family.');
+      }
+      socket.add([5, 1, 0, atyp, ...ip, 1, 187]); // port 443.
       await socket.flush();
       final header = await reader.read(4);
       if (header[0] != 5 || header[1] != 0 || header[2] != 0) {
@@ -319,7 +448,7 @@ class _HttpsOperation implements ZapProviderLookupOperation {
       reader.pause();
       final secure = await SecureSocket.secure(
         socket,
-        host: url.host,
+        host: tlsHost,
         context: owner._securityContext,
       );
       handedToTls = true;
@@ -334,9 +463,198 @@ class _HttpsOperation implements ZapProviderLookupOperation {
     }
   }
 
+  Future<Socket> _torConnect(
+    InternetAddress proxy,
+    InternetAddress destination,
+  ) =>
+      _torConnectRaw(proxy, destination, tlsHost: url.host);
+
+  Future<List<InternetAddress>> _resolveViaDoh(
+    String host, {
+    required InternetAddress? torProxy,
+    required int? torPort,
+  }) async {
+    _check();
+    final override = owner._dohResolveOverride;
+    if (override != null) {
+      return override(host, torProxy: torProxy, torPort: torPort);
+    }
+
+    Object? lastError;
+    for (final server in _dohServers) {
+      try {
+        final resolved = await _queryDohServer(
+          server,
+          host,
+          torProxy: torProxy,
+        );
+        if (resolved.isNotEmpty) {
+          return resolved;
+        }
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    if (lastError is SocketException) throw lastError;
+    throw const SocketException('Encrypted DNS lookup failed.');
+  }
+
+  Future<List<InternetAddress>> _queryDohServer(
+    _DohServerConfig server,
+    String host, {
+    required InternetAddress? torProxy,
+  }) async {
+    _check();
+    final resolverIp = InternetAddress(server.ip);
+    final dohUri = Uri.https(
+      server.tlsHost,
+      server.path,
+      <String, String>{'name': host, 'type': 'A'},
+    );
+
+    final dohClient = HttpOverrides.runWithHttpOverrides(
+      () => HttpClient(context: owner._securityContext),
+      _NativeHttpOverrides(),
+    );
+    _subClients.add(dohClient);
+    dohClient.autoUncompress = false;
+    dohClient.findProxy = (_) => 'DIRECT';
+    dohClient.connectionFactory = (requested, proxyHost, proxyPort) async {
+      _check();
+      if (proxyHost != null || proxyPort != null || requested != dohUri) {
+        throw const SocketException('Unexpected DoH destination.');
+      }
+      final future = () async {
+        if (torProxy != null) {
+          return _torConnectRaw(
+            torProxy,
+            resolverIp,
+            tlsHost: server.tlsHost,
+          );
+        }
+        final raw = await _connect(resolverIp, 443);
+        final secure = await SecureSocket.secure(
+          raw,
+          host: server.tlsHost,
+          context: owner._securityContext,
+        );
+        _sockets.add(secure);
+        _check();
+        return secure;
+      }();
+      future.ignore();
+      return ConnectionTask.fromSocket(future, cancel);
+    };
+
+    try {
+      final req = await dohClient.getUrl(dohUri);
+      req.followRedirects = false;
+      req.headers.set(HttpHeaders.acceptHeader, 'application/dns-json');
+      req.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+      final res = await req.close();
+      _check();
+      if (res.statusCode != 200) {
+        throw const SocketException('DoH lookup returned non-200.');
+      }
+      const maxDohBytes = 16384;
+      if (res.contentLength > maxDohBytes) {
+        throw const SocketException('DoH response too large.');
+      }
+      final bytes = <int>[];
+      await for (final chunk in res) {
+        _check();
+        if (bytes.length + chunk.length > maxDohBytes) {
+          throw const SocketException('DoH response too large.');
+        }
+        bytes.addAll(chunk);
+      }
+      _check();
+      final parsed = safeJsonDecode(
+        utf8.decode(bytes),
+        maxLength: maxDohBytes,
+      );
+      if (parsed is! Map || parsed['Status'] != 0) {
+        throw const SocketException('DoH reported DNS resolution failure.');
+      }
+      final answers = parsed['Answer'];
+      if (answers is! List || answers.isEmpty || answers.length > 16) {
+        throw const SocketException('DoH returned no valid answers.');
+      }
+      final results = <InternetAddress>[];
+      for (final entry in answers) {
+        if (entry is! Map) continue;
+        final type = entry['type'];
+        final data = entry['data'];
+        if (data is! String) continue;
+        if (type == 1) {
+          final ip = InternetAddress.tryParse(data.trim());
+          if (ip == null || ip.type != InternetAddressType.IPv4) {
+            throw const SocketException('Invalid DoH A record.');
+          }
+          results.add(ip);
+        } else if (type == 28) {
+          final ip = InternetAddress.tryParse(data.trim());
+          if (ip == null || ip.type != InternetAddressType.IPv6) {
+            throw const SocketException('Invalid DoH AAAA record.');
+          }
+          results.add(ip);
+        }
+      }
+      if (results.isEmpty) {
+        throw const SocketException('DoH returned no address records.');
+      }
+      return results;
+    } finally {
+      dohClient.close(force: true);
+      _subClients.remove(dohClient);
+    }
+  }
+
+  Future<List<InternetAddress>> _resolveClearnetDestinations() async {
+    List<InternetAddress>? osAddresses;
+    SocketException? osError;
+    try {
+      osAddresses = await owner._resolveHost(url.host);
+    } on SocketException catch (e) {
+      osError = e;
+    }
+    _check();
+
+    if (osAddresses != null &&
+        osAddresses.isNotEmpty &&
+        osAddresses.length <= 16 &&
+        osAddresses.every(isPublicProviderAddress)) {
+      return _prioritizeAddresses(osAddresses);
+    }
+
+    final shouldTryDoh = owner._enableDohFallback &&
+        (osError != null ||
+            (osAddresses != null &&
+                osAddresses.isNotEmpty &&
+                osAddresses.length <= 16 &&
+                osAddresses.every(_isSyntheticVpnDnsAddress)));
+
+    if (shouldTryDoh) {
+      final dohAddresses = await _resolveViaDoh(
+        url.host,
+        torProxy: null,
+        torPort: null,
+      );
+      _check();
+      if (dohAddresses.isNotEmpty &&
+          dohAddresses.length <= 16 &&
+          dohAddresses.every(isPublicProviderAddress)) {
+        return _prioritizeAddresses(dohAddresses);
+      }
+    }
+
+    if (osError != null) throw osError;
+    throw const SocketException('Provider DNS has unsafe addresses.');
+  }
+
   Future<Socket> _providerSocket() async {
     _check();
-    InternetAddress destination;
+    List<InternetAddress> destinations;
     InternetAddress? proxy;
     if (config.enabled) {
       if (!owner._routing.isSupported) {
@@ -345,39 +663,53 @@ class _HttpsOperation implements ZapProviderLookupOperation {
         );
       }
       proxy = await _proxyAddress();
-      destination = await _torResolve(proxy);
+      destinations = await _torResolve(proxy);
     } else {
       // Do not bypass an explicitly configured system HTTP(S) proxy.
       if (owner._environmentProxy(url).trim().toUpperCase() != 'DIRECT') {
         throw const SocketException('Unsupported system proxy.');
       }
-      final addresses = await owner._resolveHost(url.host);
-      _check();
-      if (addresses.isEmpty ||
-          addresses.length > 16 ||
-          addresses.any((a) => !isPublicProviderIPv4(a))) {
-        throw const SocketException('Provider DNS has unsafe addresses.');
-      }
-      destination = addresses.first;
+      destinations = await _resolveClearnetDestinations();
     }
-    if (!isPublicProviderIPv4(destination)) {
+    if (destinations.isEmpty ||
+        destinations.any((d) => !isPublicProviderAddress(d))) {
       throw const SocketException('Provider resolved to an unsafe address.');
     }
     _check();
 
-    if (proxy != null) {
-      // SOCKS CONNECT uses only the already-vetted IPv4 address.
-      return _torConnect(proxy, destination);
+    final candidates = destinations.take(3).toList(growable: false);
+    Object? lastError;
+    for (final destination in candidates) {
+      _check();
+      try {
+        if (proxy != null) {
+          return await _torConnect(proxy, destination);
+        }
+        final raw = await _connect(destination, 443);
+        try {
+          final secure = await SecureSocket.secure(
+            raw,
+            host: url.host,
+            context: owner._securityContext,
+          );
+          _sockets.add(secure);
+          _check();
+          return secure;
+        } catch (_) {
+          raw.destroy();
+          rethrow;
+        }
+      } catch (e) {
+        lastError = e;
+        if (_cancelled || owner._routing.routingGeneration != generation) {
+          rethrow;
+        }
+      }
     }
-    final raw = await _connect(destination, 443);
-    final secure = await SecureSocket.secure(
-      raw,
-      host: url.host,
-      context: owner._securityContext,
-    );
-    _sockets.add(secure);
-    _check();
-    return secure;
+    if (lastError != null) {
+      Error.throwWithStackTrace(lastError, StackTrace.current);
+    }
+    throw const SocketException('Could not connect to provider.');
   }
 
   Future<ZapProviderLookupResponse> _run() async {
@@ -437,7 +769,8 @@ class _HttpsOperation implements ZapProviderLookupOperation {
   }
 }
 
-/// Conservative public IPv4 classification; IPv6 is deliberately unsupported.
+/// Conservative public IPv4 classification; IPv6 is checked via
+/// [isPublicProviderAddress].
 @visibleForTesting
 bool isPublicProviderIPv4(InternetAddress address) {
   if (address.type != InternetAddressType.IPv4) return false;
@@ -454,6 +787,81 @@ bool isPublicProviderIPv4(InternetAddress address) {
   if (a == 198 && (c == 18 || c == 19 || (c == 51 && d == 100))) return false;
   if (a == 203 && c == 0 && d == 113) return false;
   return true;
+}
+
+/// Conservative public IPv4 / global unicast IPv6 / RFC 6052 Well-Known NAT64
+/// classification for Lightning provider endpoints.
+@visibleForTesting
+bool isPublicProviderAddress(InternetAddress address) {
+  if (address.type == InternetAddressType.IPv4) {
+    return isPublicProviderIPv4(address);
+  }
+  if (address.type != InternetAddressType.IPv6) return false;
+  final b = address.rawAddress;
+  if (b.length != 16) return false;
+
+  // RFC 6052 Well-Known NAT64 prefix 64:ff9b::/96 (mobile 4G/5G DNS64):
+  // valid iff the embedded 32-bit IPv4 destination is itself public.
+  final isWellKnownNat64 = b[0] == 0x00 &&
+      b[1] == 0x64 &&
+      b[2] == 0xff &&
+      b[3] == 0x9b &&
+      b[4] == 0 &&
+      b[5] == 0 &&
+      b[6] == 0 &&
+      b[7] == 0 &&
+      b[8] == 0 &&
+      b[9] == 0 &&
+      b[10] == 0 &&
+      b[11] == 0;
+  if (isWellKnownNat64) {
+    final embedded = InternetAddress.fromRawAddress(
+      Uint8List.fromList(b.sublist(12, 16)),
+      type: InternetAddressType.IPv4,
+    );
+    return isPublicProviderIPv4(embedded);
+  }
+
+  // Require IANA global unicast 2000::/3 (rejects ::, ::1, ::ffff:0:0/96,
+  // fc00::/7 ULA, fe80::/10 link-local, ff00::/8 multicast).
+  if ((b[0] & 0xe0) != 0x20) return false;
+  // Reject 2002::/16 (6to4).
+  if (b[0] == 0x20 && b[1] == 0x02) return false;
+  if (b[0] == 0x20 && b[1] == 0x01) {
+    // Reject 2001:0000::/32 (Teredo).
+    if (b[2] == 0x00 && b[3] == 0x00) return false;
+    // Reject 2001:0002::/48 (Benchmarking).
+    if (b[2] == 0x00 && b[3] == 0x02 && b[4] == 0x00 && b[5] == 0x00) {
+      return false;
+    }
+    // Reject 2001:0db8::/32 (Documentation).
+    if (b[2] == 0x0d && b[3] == 0xb8) return false;
+    // Reject 2001:0010::/28 & 2001:0020::/28 (ORCHID / ORCHIDv2).
+    if (b[2] == 0x00 && ((b[3] & 0xf0) == 0x10 || (b[3] & 0xf0) == 0x20)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool _isSyntheticVpnDnsAddress(InternetAddress address) {
+  final b = address.rawAddress;
+  if (address.type == InternetAddressType.IPv4 && b.length == 4) {
+    if (b[0] == 10) return true;
+    if (b[0] == 100 && (b[1] & 0xc0) == 64) return true;
+    if (b[0] == 198 && (b[1] == 18 || b[1] == 19)) return true;
+    return false;
+  }
+  if (address.type == InternetAddressType.IPv6 && b.length == 16) {
+    return (b[0] & 0xfe) == 0xfc;
+  }
+  return false;
+}
+
+bool _isOrbotVirtualAutomapIPv4(InternetAddress address) {
+  if (address.type != InternetAddressType.IPv4) return false;
+  final b = address.rawAddress;
+  return b.length == 4 && b[0] == 10 && (b[1] & 0xc0) == 192;
 }
 
 class _SocketReader {

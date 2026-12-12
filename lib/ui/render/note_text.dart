@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/network/tor_proxy_service.dart';
+import '../../core/nostr/http_url_policy.dart';
 import '../theme/app_design_tokens.dart';
 import 'hashtag_brand_mark.dart';
 
@@ -35,8 +37,27 @@ class _NoteTextState extends State<NoteText> {
   }
 
   Future<void> _openLink(Uri uri) async {
+    final safe = tryNormalizeRemoteHttpsUrl(
+      uri.toString(),
+      allowOnion: TorProxyService.isTorRoutingActive,
+    );
+    if (safe == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Blocked insecure or private link (only public https:// links open).',
+            ),
+          ),
+        );
+      }
+      return;
+    }
     try {
-      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      final opened = await launchUrl(
+        Uri.parse(safe),
+        mode: LaunchMode.externalApplication,
+      );
       if (!opened && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Could not open this link.')));
@@ -177,9 +198,16 @@ class _RemoteImage extends StatefulWidget {
 class _RemoteImageState extends State<_RemoteImage> {
   late bool _revealed = widget.autoLoad;
 
+  String? get _safeUrl => tryNormalizeRemoteHttpsUrl(
+        widget.url,
+        allowOnion: TorProxyService.isTorRoutingActive,
+      );
+
   void _openExternally() {
+    final safe = _safeUrl;
+    if (safe == null) return;
     launchUrl(
-      Uri.parse(widget.url),
+      Uri.parse(safe),
       mode: LaunchMode.externalApplication,
     );
   }
@@ -187,13 +215,17 @@ class _RemoteImageState extends State<_RemoteImage> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final host = Uri.tryParse(widget.url)?.host ?? '';
+    final safeUrl = _safeUrl;
+    if (safeUrl == null) {
+      return const SizedBox.shrink();
+    }
+    final host = Uri.tryParse(safeUrl)?.host ?? '';
 
     if (_revealed) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(12),
         child: Image.network(
-          widget.url,
+          safeUrl,
           width: double.infinity,
           height: 260,
           fit: BoxFit.cover,
@@ -269,9 +301,25 @@ class _VideoTile extends StatelessWidget {
   final String url;
 
   Future<void> _openVideo(BuildContext context) async {
+    final safe = tryNormalizeRemoteHttpsUrl(
+      url,
+      allowOnion: TorProxyService.isTorRoutingActive,
+    );
+    if (safe == null) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Blocked insecure or private video link (only public https:// links open).',
+            ),
+          ),
+        );
+      }
+      return;
+    }
     try {
       final opened = await launchUrl(
-        Uri.parse(url),
+        Uri.parse(safe),
         mode: LaunchMode.externalApplication,
       );
 

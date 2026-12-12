@@ -279,43 +279,113 @@ class RelayService {
   static String normalizeRelayUrl(String input) =>
       normalizeConfiguredRelayUrl(input);
 
+  static final RegExp _singleHexIdPattern = RegExp(r'^[0-9a-f]{64}$');
+
+  static String? _extractSingleLookupId(List<Map<String, dynamic>> filters) {
+    if (filters.length != 1) return null;
+    final filter = filters.first;
+    if (!filter.keys.every((k) => k == 'ids' || k == 'limit')) return null;
+    final ids = filter['ids'];
+    if (ids is! List || ids.length != 1) return null;
+    final id = ids.first;
+    if (id is! String) return null;
+    final normalized = id.trim().toLowerCase();
+    return _singleHexIdPattern.hasMatch(normalized) ? normalized : null;
+  }
+
+  Future<
+      ({
+        List<_RawEvent> raw,
+        List<String> connected,
+        List<String> failed,
+      })> _fanOutRelayFilters(
+    List<String> relays,
+    List<Map<String, dynamic>> filters, {
+    required Duration relayTimeout,
+    required Duration hardTimeout,
+    Duration stragglerGrace = const Duration(milliseconds: 1500),
+  }) async {
+    final connected = <String>[];
+    final failed = <String>[];
+    final raw = <_RawEvent>[];
+    if (relays.isEmpty || filters.isEmpty) {
+      return (raw: raw, connected: connected, failed: failed);
+    }
+
+    final singleLookupId = _extractSingleLookupId(filters);
+    final cancelStragglers = Completer<void>();
+    Timer? graceTimer;
+    final quorum = (relays.length ~/ 2) + 1;
+
+    try {
+      await Future.wait(relays.map((relayUrl) async {
+        try {
+          final events = await _queryRelayFilters(
+            relayUrl,
+            filters,
+            timeout: relayTimeout,
+            cancelSignal: cancelStragglers.future,
+          ).timeout(hardTimeout);
+
+          connected.add(relayUrl);
+          raw.addAll(events.map((e) => _RawEvent(e, relayUrl)));
+
+          if (singleLookupId != null && !cancelStragglers.isCompleted) {
+            final foundVerified = events.any((e) {
+              final verified = NostrEvent.fromJsonVerified(e);
+              return verified != null && verified.id == singleLookupId;
+            });
+            if (foundVerified) {
+              cancelStragglers.complete();
+            }
+          } else if (relays.length >= 2 &&
+              graceTimer == null &&
+              !cancelStragglers.isCompleted &&
+              connected.length >= quorum &&
+              raw.isNotEmpty) {
+            graceTimer = Timer(stragglerGrace, () {
+              if (!cancelStragglers.isCompleted) {
+                cancelStragglers.complete();
+              }
+            });
+          }
+        } catch (error) {
+          failed.add(relayUrl);
+          debugLog('MolStr: $relayUrl failed: $error');
+        }
+      }));
+    } finally {
+      graceTimer?.cancel();
+    }
+
+    return (raw: raw, connected: connected, failed: failed);
+  }
+
   Future<FeedResult> fetchFeed(
     List<String> relays, {
     int limit = 20,
     void Function(String status)? onStatus,
     List<String>? authors,
   }) async {
-    final connectedRelays = <String>[];
-    final failedRelays = <String>[];
-    final rawNotes = <_RawEvent>[];
-
     onStatus?.call('Connecting to ${relays.length} relay(s)...');
 
-    await Future.wait(
-      relays.map((relayUrl) async {
-        try {
-          final filter = <String, dynamic>{
-            'kinds': [1, 1068, 30023],
-            'limit': limit,
-          };
-          if (authors != null) {
-            filter['authors'] = authors;
-          }
-          final events = await _queryRelay(
-            relayUrl,
-            filter,
-            timeout: const Duration(seconds: 4),
-          ).timeout(const Duration(seconds: 8));
+    final filter = <String, dynamic>{
+      'kinds': [1, 1068, 30023],
+      'limit': limit,
+    };
+    if (authors != null) {
+      filter['authors'] = authors;
+    }
 
-          connectedRelays.add(relayUrl);
-          rawNotes.addAll(events.map((e) => _RawEvent(e, relayUrl)));
-          debugLog('MolStr: $relayUrl returned ${events.length} notes');
-        } catch (error) {
-          failedRelays.add(relayUrl);
-          debugLog('MolStr: $relayUrl failed: $error');
-        }
-      }),
+    final fanOut = await _fanOutRelayFilters(
+      relays,
+      [filter],
+      relayTimeout: const Duration(seconds: 4),
+      hardTimeout: const Duration(seconds: 6),
     );
+    final connectedRelays = fanOut.connected;
+    final failedRelays = fanOut.failed;
+    final rawNotes = fanOut.raw;
 
     onStatus?.call('Verifying ${rawNotes.length} notes...');
     final verifiedNotes = await compute(_verifyRawEvents, rawNotes);
@@ -395,22 +465,18 @@ class RelayService {
     final profiles = <String, ProfileMetadata>{};
     if (relays.isEmpty || authors.isEmpty) return profiles;
 
-    final raw = <_RawEvent>[];
-    await Future.wait(relays.map((relayUrl) async {
-      try {
-        final events = await _queryRelay(
-          relayUrl,
-          {
-            'kinds': [0],
-            'authors': authors,
-          },
-          timeout: const Duration(seconds: 4),
-        ).timeout(const Duration(seconds: 8));
-        raw.addAll(events.map((e) => _RawEvent(e, relayUrl)));
-      } catch (error) {
-        debugLog('MolStr: profile query on $relayUrl failed: $error');
-      }
-    }));
+    final fanOut = await _fanOutRelayFilters(
+      relays,
+      [
+        {
+          'kinds': [0],
+          'authors': authors,
+        },
+      ],
+      relayTimeout: const Duration(seconds: 4),
+      hardTimeout: const Duration(seconds: 6),
+    );
+    final raw = fanOut.raw;
 
     final verified = await compute(_verifyRawEvents, raw);
     final requestedAuthors =
@@ -507,36 +573,25 @@ class RelayService {
     final ids = noteIds.toSet().take(60).toList();
     if (ids.isEmpty || relays.isEmpty) return const {};
 
-    final raw = <_RawEvent>[];
-    final responding = <String>[];
-
-    await Future.wait(relays.map((relayUrl) async {
-      try {
-        final events = await _queryRelayFilters(
-          relayUrl,
-          [
-            {
-              'kinds': [1, 6, 7, 16, 9735],
-              '#e': ids,
-              'limit': 300,
-            },
-            {
-              'kinds': [1],
-              '#q': ids,
-              'limit': 150,
-            },
-          ],
-          timeout: const Duration(seconds: 5),
-        ).timeout(const Duration(seconds: 6));
-
-        raw.addAll(events.map((event) => _RawEvent(event, relayUrl)));
-        responding.add(relayUrl);
-      } catch (error) {
-        debugLog(
-          'MolStr: interaction query on $relayUrl failed: $error',
-        );
-      }
-    }));
+    final fanOut = await _fanOutRelayFilters(
+      relays,
+      [
+        {
+          'kinds': [1, 6, 7, 16, 9735],
+          '#e': ids,
+          'limit': 300,
+        },
+        {
+          'kinds': [1],
+          '#q': ids,
+          'limit': 150,
+        },
+      ],
+      relayTimeout: const Duration(seconds: 4),
+      hardTimeout: const Duration(seconds: 6),
+    );
+    final raw = fanOut.raw;
+    final responding = fanOut.connected;
 
     if (responding.isEmpty) return const {};
 
@@ -583,35 +638,26 @@ class RelayService {
     String eventId,
     List<String> relays,
   ) async {
-    final connected = <String>[];
-    final failed = <String>[];
-    final raw = <_RawEvent>[];
-
-    await Future.wait(relays.map((relayUrl) async {
-      try {
-        final events = await _queryRelayFilters(
-          relayUrl,
-          [
-            {
-              'kinds': [1, 6, 7, 16, 9735],
-              '#e': [eventId],
-              'limit': 200,
-            },
-            {
-              'kinds': [1],
-              '#q': [eventId],
-              'limit': 100,
-            },
-          ],
-          timeout: const Duration(seconds: 6),
-        ).timeout(const Duration(seconds: 12));
-        connected.add(relayUrl);
-        raw.addAll(events.map((event) => _RawEvent(event, relayUrl)));
-      } catch (error) {
-        failed.add(relayUrl);
-        debugLog('MolStr: interactions query on $relayUrl failed: $error');
-      }
-    }));
+    final fanOut = await _fanOutRelayFilters(
+      relays,
+      [
+        {
+          'kinds': [1, 6, 7, 16, 9735],
+          '#e': [eventId],
+          'limit': 200,
+        },
+        {
+          'kinds': [1],
+          '#q': [eventId],
+          'limit': 100,
+        },
+      ],
+      relayTimeout: const Duration(seconds: 5),
+      hardTimeout: const Duration(seconds: 7),
+    );
+    final connected = fanOut.connected;
+    final failed = fanOut.failed;
+    final raw = fanOut.raw;
 
     final verified = await compute(_verifyRawEvents, raw);
     final eventRelays = <String, Set<String>>{};
@@ -655,25 +701,23 @@ class RelayService {
   Future<RelayQueryResult> queryEvents(
     Map<String, dynamic> filter,
     List<String> relays,
+  ) {
+    return queryEventsMulti([filter], relays);
+  }
+
+  /// Queries multiple NIP-01 filters in a single `REQ` subscription per relay.
+  Future<RelayQueryResult> queryEventsMulti(
+    List<Map<String, dynamic>> filters,
+    List<String> relays,
   ) async {
-    final raw = <_RawEvent>[];
-    var responding = 0;
+    final fanOut = await _fanOutRelayFilters(
+      relays,
+      filters,
+      relayTimeout: const Duration(seconds: 4),
+      hardTimeout: const Duration(seconds: 6),
+    );
 
-    await Future.wait(relays.map((relayUrl) async {
-      try {
-        final events = await _queryRelay(
-          relayUrl,
-          filter,
-          timeout: const Duration(seconds: 4),
-        ).timeout(const Duration(seconds: 12));
-        raw.addAll(events.map((event) => _RawEvent(event, relayUrl)));
-        responding++;
-      } catch (error) {
-        debugLog('MolStr: query on $relayUrl failed: $error');
-      }
-    }));
-
-    final verified = await compute(_verifyRawEvents, raw);
+    final verified = await compute(_verifyRawEvents, fanOut.raw);
     final byId = <String, NostrEvent>{};
     for (final item in verified) {
       byId.putIfAbsent(item.event.id, () => item.event);
@@ -681,7 +725,7 @@ class RelayService {
 
     return RelayQueryResult(
       events: byId.values.toList(),
-      respondingRelays: responding,
+      respondingRelays: fanOut.connected.length,
     );
   }
 
@@ -751,6 +795,7 @@ class RelayService {
     String relayUrl,
     List<Map<String, dynamic>> filters, {
     required Duration timeout,
+    Future<void>? cancelSignal,
   }) async {
     final targetUrl = tryNormalizeConnectableRelayUrl(
       relayUrl,
@@ -763,6 +808,7 @@ class RelayService {
     final torService = TorProxyService.activeInstalledService;
     final initialGen = torService?.routingGeneration;
     var routingChanged = false;
+    var cancelledByQuorum = false;
     RoutedWebSocket? routed;
     final events = <Map<String, dynamic>>[];
     final subId = 'molstr${DateTime.now().microsecondsSinceEpoch}';
@@ -782,6 +828,16 @@ class RelayService {
 
     void finish() {
       if (!done.isCompleted) done.complete();
+    }
+
+    if (cancelSignal != null) {
+      unawaited(cancelSignal.then((_) {
+        if (!done.isCompleted) {
+          cancelledByQuorum = true;
+          routed?.abort();
+          finish();
+        }
+      }));
     }
 
     VoidCallback? routingListener;
@@ -853,6 +909,12 @@ class RelayService {
       if (routingChanged ||
           (torService != null && torService.routingGeneration != initialGen)) {
         throw const SocketException('Relay routing policy changed.');
+      }
+      if (cancelledByQuorum && events.isEmpty) {
+        throw TimeoutException(
+          'Relay straggler cut off after quorum.',
+          timeout,
+        );
       }
     } finally {
       if (torService != null && routingListener != null) {

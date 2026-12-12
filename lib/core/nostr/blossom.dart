@@ -1,12 +1,17 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:http/http.dart' as http;
+import 'package:flutter/foundation.dart';
 
+import '../network/tor_proxy_service.dart';
+import 'http_url_policy.dart';
 import 'identity_service.dart';
 import 'safe_json.dart';
 
 class BlossomUpload {
+  static const int maxResponseBytes = 65536;
+
   static Future<String> upload({
     required List<int> bytes,
     required String filename,
@@ -14,7 +19,23 @@ class BlossomUpload {
     required String server,
     required IdentityService identityService,
     Duration timeout = const Duration(seconds: 45),
+    @visibleForTesting HttpClient Function()? clientFactory,
   }) async {
+    // Validate the server URL BEFORE signing kind-24242 auth so external
+    // signers (Amber / NIP-46 bunker) are never prompted for invalid,
+    // cleartext, private-IP, internal-TLD, or clearnet-.onion servers.
+    final torService = TorProxyService.activeInstalledService;
+    final initialGen = torService?.routingGeneration;
+    final allowOnion = TorProxyService.isTorRoutingActive;
+    final normalizedServer = normalizeConfiguredHttpsServerUrl(
+      server,
+      allowOnion: allowOnion,
+      allowLoopbackHttp: true,
+    );
+    final base =
+        normalizedServer.endsWith('/') ? normalizedServer : '$normalizedServer/';
+    final endpoint = Uri.parse(base).resolve('upload');
+
     final sha = sha256.convert(bytes).toString();
     final expiration =
         DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/
@@ -30,58 +51,66 @@ class BlossomUpload {
       ],
     );
 
-    final auth = base64Encode(utf8.encode(jsonEncode(authEvent.toJson())));
-    final serverUri = Uri.tryParse(server.trim());
-    if (serverUri == null ||
-        !serverUri.hasAuthority ||
-        serverUri.host.isEmpty) {
-      throw const FormatException('Invalid Blossom server URL.');
-    }
-
-    final scheme = serverUri.scheme.toLowerCase();
-    final host = serverUri.host.toLowerCase();
-    final isLoopback =
-        host == 'localhost' || host == '127.0.0.1' || host == '::1';
-
-    if (scheme != 'https' && !(scheme == 'http' && isLoopback)) {
-      throw const FormatException(
-        'Remote Blossom servers must use https.',
+    if (torService != null && torService.routingGeneration != initialGen) {
+      throw const SocketException(
+        'Network routing changed while signing upload authorization.',
       );
     }
 
-    final base =
-        server.trim().endsWith('/') ? server.trim() : '${server.trim()}/';
-    final endpoint = Uri.parse(base).resolve('upload');
+    final auth = base64Encode(utf8.encode(jsonEncode(authEvent.toJson())));
 
-    final res = await http
-        .put(
-          endpoint,
-          headers: {
-            'Authorization': 'Nostr $auth',
-            'Content-Type': mimeType,
-          },
-          body: bytes,
-        )
-        .timeout(timeout);
+    final res = await fetchBoundedHttpBytes(
+      endpoint,
+      method: 'PUT',
+      headers: {
+        'Authorization': 'Nostr $auth',
+        'Content-Type': mimeType,
+      },
+      body: bytes,
+      maxBytes: maxResponseBytes,
+      timeout: timeout,
+      allowLoopbackHttp: true,
+      clientFactory: clientFactory,
+    );
 
     if (res.statusCode != 200 && res.statusCode != 201) {
+      if (res.statusCode >= 300 && res.statusCode < 400) {
+        throw const FormatException(
+          'Blossom server attempted an unsupported HTTP redirect.',
+        );
+      }
+      final bodyText = res.bodyUtf8;
       final preview =
-          res.body.length > 220 ? res.body.substring(0, 220) : res.body;
+          bodyText.length > 220 ? bodyText.substring(0, 220) : bodyText;
       throw Exception('Server returned ${res.statusCode}: $preview');
     }
 
-    final data = safeJsonDecode(res.body);
-    final url = data is Map ? data['url'] : null;
+    final data = safeJsonDecode(res.bodyUtf8, maxLength: maxResponseBytes);
+    if (data is! Map) {
+      throw const FormatException('Invalid Blossom upload response.');
+    }
 
-    if (url is String) {
-      final mediaUri = Uri.tryParse(url);
-      if (mediaUri != null &&
-          mediaUri.hasAuthority &&
-          mediaUri.scheme.toLowerCase() == 'https') {
-        return url;
+    final returnedSha = data['sha256'];
+    if (returnedSha != null) {
+      if (returnedSha is! String ||
+          returnedSha.trim().toLowerCase() != sha.toLowerCase()) {
+        throw const FormatException(
+          'Blossom server returned a mismatched SHA-256 hash.',
+        );
       }
     }
 
-    throw Exception('Server did not return a secure media URL.');
+    final url = data['url'];
+    if (url is String) {
+      final safeMediaUrl = tryNormalizeRemoteHttpsUrl(
+        url,
+        allowOnion: TorProxyService.isTorRoutingActive,
+      );
+      if (safeMediaUrl != null) {
+        return safeMediaUrl;
+      }
+    }
+
+    throw Exception('Server did not return a secure public media URL.');
   }
 }

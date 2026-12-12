@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'identity_service.dart';
+import 'nostr_event.dart';
 import 'relay_service.dart';
 
 enum FollowUpdateResult { published, noIdentity, unknownState, rejected }
@@ -17,6 +20,7 @@ class FollowService {
   final SharedPreferences preferences;
 
   static const _followsKey = 'molstr.follows.v2.';
+  static final RegExp _hex64 = RegExp(r'^[0-9a-f]{64}$');
 
   Set<String> cachedFollows(String me) =>
       (preferences.getStringList('$_followsKey$me') ?? []).toSet();
@@ -27,31 +31,65 @@ class FollowService {
   bool isFollowing(String me, String target) =>
       cachedFollows(me).contains(target.toLowerCase());
 
-  /// Returns null when the follow list cannot be established:
-  /// no relay answered, or none held a list while some relays were silent.
-  Future<Set<String>?> syncFollows(String me, List<String> relays) async {
+  Future<({NostrEvent? latest, bool known})> _loadLatestFollowEvent(
+    String me,
+    List<String> relays,
+  ) async {
+    final normalizedMe = me.trim().toLowerCase();
+    if (!_hex64.hasMatch(normalizedMe) || relays.isEmpty) {
+      return (latest: null, known: false);
+    }
+
     final query = await relayService.queryEvents(
       {
         'kinds': [3],
-        'authors': [me],
+        'authors': [normalizedMe],
         'limit': 5,
       },
       relays,
     );
 
-    if (!query.reachedRelay) return null;
+    if (!query.reachedRelay) return (latest: null, known: false);
 
-    if (query.events.isEmpty) {
-      // Only treat "no list" as empty when every relay answered.
-      if (query.respondingRelays < relays.length) return null;
+    NostrEvent? latest;
+    for (final event in query.events) {
+      if (event.kind != 3 || event.pubkey != normalizedMe) continue;
+      if (latest == null || isPreferredReplaceableEvent(event, latest)) {
+        latest = event;
+      }
+    }
+
+    if (latest == null) {
+      final hasLocalCache = cachedFollows(me).isNotEmpty;
+      if (hasLocalCache) {
+        return (latest: null, known: query.respondingRelays >= relays.length);
+      }
+      final quorum = (relays.length ~/ 2) + 1;
+      return (latest: null, known: query.respondingRelays >= quorum);
+    }
+
+    return (latest: latest, known: true);
+  }
+
+  /// Returns null when the follow list cannot be established:
+  /// no relay answered, or none held a list while existing local follows could
+  /// not be confirmed across relays.
+  Future<Set<String>?> syncFollows(String me, List<String> relays) async {
+    final loaded = await _loadLatestFollowEvent(me, relays);
+    if (!loaded.known) return null;
+
+    final latest = loaded.latest;
+    if (latest == null) {
       await _cache(me, <String>{});
       return <String>{};
     }
 
-    query.events.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     final follows = <String>{
-      for (final tag in query.events.first.tags)
-        if (tag.length >= 2 && tag[0] == 'p') tag[1].toLowerCase(),
+      for (final tag in latest.tags)
+        if (tag.length >= 2 &&
+            tag[0] == 'p' &&
+            _hex64.hasMatch(tag[1].toLowerCase()))
+          tag[1].toLowerCase(),
     };
     await _cache(me, follows);
     return follows;
@@ -65,28 +103,34 @@ class FollowService {
     final me = await identityService.currentIdentity();
     if (me == null) return FollowUpdateResult.noIdentity;
 
-    final current = await syncFollows(me.pubkey, relays);
-    if (current == null) return FollowUpdateResult.unknownState;
+    final targetKey = target.trim().toLowerCase();
+    if (!_hex64.hasMatch(targetKey)) return FollowUpdateResult.rejected;
 
-    final hints = <String, String>{};
-    final latest = await relayService.queryEvents(
-      {
-        'kinds': [3],
-        'authors': [me.pubkey],
-        'limit': 1,
-      },
-      relays,
-    );
-    for (final event in latest.events) {
-      for (final tag in event.tags) {
+    // Single relay round-trip fetches both the authoritative follow set and
+    // existing relay/petname tag hints.
+    final loaded = await _loadLatestFollowEvent(me.pubkey, relays);
+    if (!loaded.known) return FollowUpdateResult.unknownState;
+
+    final latest = loaded.latest;
+    final current = <String>{};
+    final hints = <String, List<String>>{};
+    final nonPTags = <List<String>>[];
+
+    if (latest != null) {
+      for (final tag in latest.tags) {
         if (tag.length >= 2 && tag[0] == 'p') {
-          hints[tag[1].toLowerCase()] = tag.length >= 3 ? tag[2] : '';
+          final pk = tag[1].toLowerCase();
+          if (_hex64.hasMatch(pk)) {
+            current.add(pk);
+            hints.putIfAbsent(pk, () => tag.skip(2).toList(growable: false));
+          }
+        } else if (tag.isNotEmpty) {
+          nonPTags.add(List<String>.from(tag));
         }
       }
     }
 
     final next = Set<String>.from(current);
-    final targetKey = target.toLowerCase();
     if (follow) {
       next.add(targetKey);
     } else {
@@ -95,14 +139,41 @@ class FollowService {
 
     final event = await identityService.signEvent(
       kind: 3,
-      content: '',
+      content: latest?.content ?? '',
       tags: [
-        for (final pk in next) ['p', pk, hints[pk] ?? ''],
+        ...nonPTags,
+        for (final pk in next)
+          [
+            'p',
+            pk,
+            ...(hints[pk] ?? const <String>['']),
+          ],
       ],
     );
 
-    final results = await relayService.publishEvent(event, relays);
-    final ok = results.values.where((value) => value == 'ok').length;
+    final firstAccepted = Completer<int>();
+    void onRelay(String relay, String status) {
+      if (status == 'ok' && !firstAccepted.isCompleted) {
+        firstAccepted.complete(1);
+      }
+    }
+
+    final pending = relayService.publishEvent(
+      event,
+      relays,
+      onRelayResult: onRelay,
+    );
+    unawaited(pending.then((results) {
+      if (firstAccepted.isCompleted) return;
+      final ok = results.values.where((value) => value == 'ok').length;
+      firstAccepted.complete(ok);
+    }, onError: (Object error, StackTrace stack) {
+      if (!firstAccepted.isCompleted) {
+        firstAccepted.completeError(error, stack);
+      }
+    }));
+
+    final ok = await firstAccepted.future;
     if (ok == 0) return FollowUpdateResult.rejected;
 
     await _cache(me.pubkey, next);

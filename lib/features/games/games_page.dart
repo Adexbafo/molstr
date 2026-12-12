@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/network/tor_proxy_service.dart';
 import '../../core/nostr/game_listing.dart';
+import '../../core/nostr/http_url_policy.dart';
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nip19.dart';
 import '../../core/nostr/nostr_event.dart';
@@ -225,13 +226,16 @@ class _GamesPageState extends State<GamesPage> {
       return;
     }
 
-    final uri = Uri.tryParse(link);
-    if (uri == null || uri.scheme != 'https' || !uri.hasAuthority) {
-      _message('Game link must use https://.');
+    final safe = tryNormalizeRemoteHttpsUrl(
+      link,
+      allowOnion: TorProxyService.isTorRoutingActive,
+    );
+    if (safe == null) {
+      _message('Game link must use a public https:// hostname.');
       return;
     }
 
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
+    await launchUrl(Uri.parse(safe), mode: LaunchMode.externalApplication);
   }
 
   Future<void> _zap(GameListing game) async {
@@ -526,13 +530,11 @@ class _GameCard extends StatelessWidget {
                     color: theme.colorScheme.primaryContainer,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: game.picture != null &&
-                          loadImages &&
-                          game.picture!.startsWith('https://')
+                  child: loadImages && isSafeRemoteMediaUrl(game.picture)
                       ? ClipRRect(
                           borderRadius: BorderRadius.circular(12),
                           child: Image.network(
-                            game.picture!,
+                            game.picture!.trim(),
                             fit: BoxFit.cover,
                             errorBuilder: (_, __, ___) =>
                                 const Icon(Icons.sports_esports),

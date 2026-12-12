@@ -7,6 +7,7 @@ import '../../core/nostr/live_subscription.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/note_engagement.dart';
 import '../../core/nostr/relay_service.dart';
+import '../../core/nostr/reply_spam.dart';
 import '../../core/nostr/unread_inbox.dart';
 import '../../ui/render/note_card.dart';
 import '../../ui/render/thread_page.dart';
@@ -116,9 +117,14 @@ class _NotificationsPageState extends State<NotificationsPage> {
   Map<String, ProfileMetadata> _profiles = const {};
   bool _loading = false;
   bool _failed = false;
+  bool _hideLikelySpam = true;
+  int _loadGeneration = 0;
 
   LiveSubscription? _live;
   Timer? _debounce;
+
+  static bool _isSpamNotification(NostrEvent event) =>
+      event.kind == 1 && isLikelyReplySpam(event.content);
 
   @override
   void initState() {
@@ -160,6 +166,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
       onEvent: (event, _) {
         if (event.kind != 3 &&
             event.kind != 9735 &&
+            !_isSpamNotification(event) &&
             event.pubkey != me &&
             UnreadInbox.instance.activeDestination !=
                 MolStrTab.notifications.index) {
@@ -185,6 +192,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
       return;
     }
 
+    final generation = ++_loadGeneration;
     setState(() {
       _loading = true;
       _failed = false;
@@ -199,36 +207,51 @@ class _NotificationsPageState extends State<NotificationsPage> {
       widget.relays,
     );
 
-    final events = collapseNotifications(query.events, pubkey);
-
-    final profiles = <String, ProfileMetadata>{};
-    final authors = events.map((event) => event.pubkey).toSet().take(50);
-
-    if (authors.isNotEmpty) {
-      final metadata = await widget.relayService.queryEvents(
-        {
-          'kinds': [0],
-          'authors': authors.toList(),
-        },
-        widget.relays,
-      );
-      for (final event in metadata.events) {
-        final profile = ProfileMetadata.fromKind0(event);
-        if (profile != null) {
-          profiles[profile.pubkey] = profile;
-        }
-      }
-    }
-
-    if (!mounted) {
+    if (!mounted || generation != _loadGeneration) {
       return;
     }
 
+    final events = collapseNotifications(query.events, pubkey);
     setState(() {
       _events = events;
-      _profiles = profiles;
       _loading = false;
       _failed = !query.reachedRelay;
+    });
+
+    final authors = events.map((event) => event.pubkey).toSet().take(50);
+    if (authors.isEmpty) {
+      return;
+    }
+
+    final metadata = await widget.relayService.queryEvents(
+      {
+        'kinds': [0],
+        'authors': authors.toList(),
+      },
+      widget.relays,
+    );
+    if (!mounted || generation != _loadGeneration) {
+      return;
+    }
+
+    final bestProfileEvents = <String, NostrEvent>{};
+    final profiles = <String, ProfileMetadata>{..._profiles};
+    for (final event in metadata.events) {
+      if (event.kind != 0) continue;
+      final currentBest = bestProfileEvents[event.pubkey];
+      if (currentBest != null &&
+          !isPreferredReplaceableEvent(event, currentBest)) {
+        continue;
+      }
+      final profile = ProfileMetadata.fromKind0(event);
+      if (profile != null) {
+        bestProfileEvents[event.pubkey] = event;
+        profiles[profile.pubkey] = profile;
+      }
+    }
+
+    setState(() {
+      _profiles = profiles;
     });
   }
 
@@ -340,31 +363,66 @@ class _NotificationsPageState extends State<NotificationsPage> {
       );
     }
 
+    final spamCount = _events.where(_isSpamNotification).length;
+    final visibleEvents = _hideLikelySpam
+        ? _events.where((e) => !_isSpamNotification(e)).toList(growable: false)
+        : _events;
+
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Text(
-                  'Notifications observed on your selected relays. '
-                  'Zap notifications are temporarily unavailable.',
-                  style: textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Notifications observed on your selected relays. '
+                      'Zap notifications are temporarily unavailable.',
+                      style:
+                          textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  FilledButton.icon(
+                    onPressed: _loading ? null : _load,
+                    icon: _loading
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh, size: 18),
+                    label: Text(_loading ? 'Loading…' : 'Load'),
+                  ),
+                ],
+              ),
+              if (spamCount > 0) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilterChip(
+                      label: const Text('Hide likely spam'),
+                      selected: _hideLikelySpam,
+                      onSelected: (selected) {
+                        setState(() => _hideLikelySpam = selected);
+                      },
+                    ),
+                    Text(
+                      _hideLikelySpam
+                          ? '$spamCount hidden · tap to show all'
+                          : 'Showing all ($spamCount flagged)',
+                      style:
+                          textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(width: 12),
-              FilledButton.icon(
-                onPressed: _loading ? null : _load,
-                icon: _loading
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh, size: 18),
-                label: Text(_loading ? 'Loading…' : 'Load'),
-              ),
+              ],
             ],
           ),
         ),
@@ -381,7 +439,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                     ),
                   ),
                 )
-              : _events.isEmpty && !_loading
+              : visibleEvents.isEmpty && !_loading
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.all(24),
@@ -392,13 +450,18 @@ class _NotificationsPageState extends State<NotificationsPage> {
                                 size: 44, color: tokens.textMuted),
                             const SizedBox(height: 10),
                             Text(
-                              'No notifications yet',
+                              spamCount > 0 && _hideLikelySpam
+                                  ? 'Only likely spam notifications found'
+                                  : 'No notifications yet',
                               style: textTheme.titleMedium,
+                              textAlign: TextAlign.center,
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Replies, likes, and reposts from your '
-                              'selected relays appear here.',
+                              spamCount > 0 && _hideLikelySpam
+                                  ? '$spamCount spam notification(s) hidden above.'
+                                  : 'Replies, likes, and reposts from your '
+                                      'selected relays appear here.',
                               style: textTheme.bodySmall
                                   ?.copyWith(color: tokens.textMuted),
                               textAlign: TextAlign.center,
@@ -409,10 +472,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
                     )
                   : ListView.separated(
                       padding: const EdgeInsets.only(bottom: 24),
-                      itemCount: _events.length,
+                      itemCount: visibleEvents.length,
                       separatorBuilder: (_, __) => const Divider(height: 1),
                       itemBuilder: (context, index) {
-                        final event = _events[index];
+                        final event = visibleEvents[index];
                         final profile = _profiles[event.pubkey];
                         final name =
                             profile?.bestName ?? shortNpub(event.authorNpub);

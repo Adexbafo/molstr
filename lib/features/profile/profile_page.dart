@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/nostr/http_url_policy.dart';
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/interactions.dart';
 import '../../core/nostr/nostr_event.dart';
@@ -353,8 +354,7 @@ class _ProfilePageState extends State<ProfilePage>
         if (note.isReply) note,
     ];
     final pollCount = (_result?.polls ?? const <NostrEvent>[]).length;
-    final hasBanner =
-        banner != null && widget.loadImages && banner.startsWith('https://');
+    final hasBanner = widget.loadImages && isSafeRemoteMediaUrl(banner);
 
     // Beta day-2 #3/#4: ONE unified scroll — banner, identity and actions
     // scroll away with the note cards; the Notes/Polls/Replies tabs stay
@@ -372,7 +372,7 @@ class _ProfilePageState extends State<ProfilePage>
                     width: double.infinity,
                     child: hasBanner
                         ? Image.network(
-                            banner,
+                            banner!.trim(),
                             fit: BoxFit.cover,
                             errorBuilder: (_, __, ___) => _bannerGradient(),
                           )

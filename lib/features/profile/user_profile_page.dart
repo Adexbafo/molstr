@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/nostr/follow_service.dart';
+import '../../core/nostr/http_url_policy.dart';
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/interactions.dart';
 import '../../core/nostr/nip19.dart';
@@ -413,10 +414,9 @@ class _UserProfilePageState extends State<UserProfilePage> {
                     height: 96,
                     width: double.infinity,
                     child: widget.loadImages &&
-                            profile?.banner != null &&
-                            profile!.banner!.startsWith('https://')
+                            isSafeRemoteMediaUrl(profile?.banner)
                         ? Image.network(
-                            profile.banner!,
+                            profile!.banner!.trim(),
                             fit: BoxFit.cover,
                             errorBuilder: (_, __, ___) => const DecoratedBox(
                               decoration: BoxDecoration(

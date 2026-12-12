@@ -129,7 +129,7 @@ Future<String> fetchZapInvoice({
   String? expectedEventId,
   bool enforceExpectedEventBinding = false,
   DateTime Function()? clock,
-  Duration timeout = const Duration(seconds: 12),
+  Duration timeout = const Duration(seconds: 25),
   ZapExternalRequestControl? control,
 }) async {
   if (timeout <= Duration.zero) {
