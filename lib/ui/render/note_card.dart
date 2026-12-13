@@ -12,6 +12,7 @@ import '../../features/profile/user_profile_page.dart';
 import '../theme/app_design_tokens.dart';
 import '../widgets/molstr_avatar.dart';
 import '../widgets/nip05_badge.dart';
+import '../widgets/wot_badge.dart';
 import 'note_actions.dart';
 import 'note_text.dart';
 import 'thread_page.dart';
@@ -231,6 +232,8 @@ class NoteCard extends StatelessWidget {
     final npub = event.authorNpub;
     final bestName = profile?.bestName ?? shortNpub(npub);
     final difficulty = powDifficultyFromTags(event.tags);
+    final wotScore =
+        InteractionsScope.of(context)?.wotSnapshot?.scoreFor(event.pubkey);
 
     return GestureDetector(
       onSecondaryTapUp: (details) =>
@@ -286,6 +289,11 @@ class NoteCard extends StatelessWidget {
                                 identifier: profile!.nip05!,
                                 pubkey: event.pubkey,
                               ),
+                            if (wotScore != null &&
+                                wotScore.compactLabel != null) ...[
+                              const SizedBox(height: 3),
+                              WotBadge(score: wotScore),
+                            ],
                           ],
                         ),
                       ),

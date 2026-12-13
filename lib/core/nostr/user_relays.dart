@@ -120,13 +120,23 @@ class UserRelayService {
   static const _globalKey = 'molstr.relays.global';
   static const _cacheKeyPrefix = 'molstr.relays.user.';
 
-  List<String> loadGlobalRelays() {
+  /// Default directory and high-availability relays used when the user has not
+  /// customized global relays yet.
+  static const List<String> defaultGlobalRelays = <String>[
+    'wss://purplepag.es',
+    'wss://relay.damus.io',
+    'wss://relay.primal.net',
+    'wss://nos.lol',
+    'wss://relay.nos.social',
+  ];
+
+  static List<String> loadGlobalRelaysFrom(SharedPreferences preferences) {
     final stored = preferences.getStringList(_globalKey);
-    if (stored == null) return const [];
+    final source = stored ?? defaultGlobalRelays;
     final allowOnion = TorProxyService.isTorRoutingActive;
     final cleaned = <String>[];
     final seen = <String>{};
-    for (final raw in stored) {
+    for (final raw in source) {
       final normalized = tryNormalizeRemoteRelayUrl(
         raw,
         allowOnion: allowOnion,
@@ -137,6 +147,8 @@ class UserRelayService {
     }
     return cleaned;
   }
+
+  List<String> loadGlobalRelays() => loadGlobalRelaysFrom(preferences);
 
   Future<void> saveGlobalRelays(List<String> relays) async {
     final cleaned = <String>[];
@@ -157,7 +169,11 @@ class UserRelayService {
     required String pubkey,
     required List<String> selectedRelays,
   }) async {
-    final queryRelays = <String>{...selectedRelays, ...loadGlobalRelays()};
+    final globalRelays = selectedRelays.isEmpty &&
+            preferences.getStringList(_globalKey) == null
+        ? const <String>[]
+        : loadGlobalRelays();
+    final queryRelays = <String>{...selectedRelays, ...globalRelays};
     if (queryRelays.isEmpty) return null;
 
     final query = await relayService.queryEvents(

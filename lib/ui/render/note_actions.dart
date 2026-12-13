@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -439,15 +441,18 @@ class _NoteActionBarState extends State<NoteActionBar> {
     final replyCount = engagement != null
         ? engagement.replies + _replyDelta
         : (_replyDelta > 0 ? _replyDelta : null);
-    final repostCount = engagement != null
+    final rawRepostCount = engagement != null
         ? engagement.reposts + _repostDelta
         : (_repostDelta > 0 ? _repostDelta : null);
+    final repostCount =
+        reposted ? math.max(rawRepostCount ?? 0, 1) : rawRepostCount;
     final quoteCount = engagement != null
         ? engagement.quotes + _quoteDelta
         : (_quoteDelta > 0 ? _quoteDelta : null);
-    final likeCount = engagement != null
+    final rawLikeCount = engagement != null
         ? engagement.likes + _likeDelta
-        : (_likeDelta > 0 ? _likeDelta : null);
+         : (_likeDelta > 0 ? _likeDelta : null);
+    final likeCount = liked ? math.max(rawLikeCount ?? 0, 1) : rawLikeCount;
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,

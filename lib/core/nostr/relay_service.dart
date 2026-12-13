@@ -169,111 +169,158 @@ class RelayService {
     void Function(String relay, String status)? onRelayResult,
   }) async {
     final results = <String, String>{};
+    // Default 5s timeout is too tight for cold Orbot SOCKS5 circuit build +
+    // exit DNS + TLS + NIP-01 OK after returning from an external signer
+    // such as Amber. Scale default publishes to 12s over Tor (8s direct),
+    // while honoring explicit custom caller/test timeouts unchanged.
+    final effectiveTimeout = timeout == const Duration(seconds: 5)
+        ? (TorProxyService.isTorRoutingActive
+            ? const Duration(seconds: 12)
+            : const Duration(seconds: 8))
+        : timeout;
+    final allowTransientRetry = timeout >= const Duration(seconds: 2);
 
     await Future.wait(relays.map((relayUrl) async {
-      RoutedWebSocket? routed;
-      StreamSubscription<dynamic>? subscription;
       final torService = TorProxyService.activeInstalledService;
       final initialGen = torService?.routingGeneration;
-      VoidCallback? routingListener;
-
-      try {
-        final targetUrl = tryNormalizeConnectableRelayUrl(
-          relayUrl,
-          torEnabled: TorProxyService.isTorRoutingActive,
-        );
-        if (targetUrl == null) {
-          results[relayUrl] = 'failed';
-          return;
-        }
-
-        final done = Completer<String>();
-        if (torService != null) {
-          routingListener = () {
-            if (torService.routingGeneration != initialGen) {
-              routed?.abort();
-              if (!done.isCompleted) done.complete('failed');
-            }
-          };
-          torService.addRoutingListener(routingListener);
-        }
-
-        routed = TorProxyService.connectInstalledCancellableWebSocket(
-          Uri.parse(targetUrl),
-        );
-        if (torService != null && torService.routingGeneration != initialGen) {
-          routed.abort();
-          results[relayUrl] = 'failed';
-          return;
-        }
-
-        final ready = routed.channel.ready;
-        ready.ignore();
-        await ready.timeout(timeout);
-        if (torService != null && torService.routingGeneration != initialGen) {
-          routed.abort();
-          results[relayUrl] = 'failed';
-          return;
-        }
-
-        subscription = routed.channel.stream.listen(
-          (raw) {
-            if (raw is! String || done.isCompleted) return;
-            if (!IngressLimits.acceptMessage(raw)) return;
-            try {
-              final message = safeJsonDecode(raw);
-              if (message is List &&
-                  message.length >= 3 &&
-                  message[0] == 'OK' &&
-                  message[1] == event.id) {
-                final accepted = message[2] == true;
-                final reason = message.length > 3 && message[3] is String
-                    ? message[3] as String
-                    : '';
-                done.complete(
-                  accepted
-                      ? 'ok'
-                      : (reason.isEmpty ? 'rejected' : 'rejected: $reason'),
-                );
-              }
-            } catch (_) {}
-          },
-          onError: (_) {
-            if (!done.isCompleted) done.complete('failed');
-          },
-          onDone: () {
-            if (!done.isCompleted) done.complete('connection closed');
-          },
-        );
-
-        routed.channel.sink.add(jsonEncode(['EVENT', event.toJson()]));
-
-        final outcome =
-            await done.future.timeout(timeout, onTimeout: () => 'timeout');
-        results[relayUrl] =
-            (torService != null && torService.routingGeneration != initialGen)
-                ? 'failed'
-                : outcome;
-        debugLog('MolStr: publish -> $relayUrl: ${results[relayUrl]}');
-      } catch (error) {
+      final targetUrl = tryNormalizeConnectableRelayUrl(
+        relayUrl,
+        torEnabled: TorProxyService.isTorRoutingActive,
+      );
+      if (targetUrl == null) {
         results[relayUrl] = 'failed';
-        debugLog('MolStr: publish failed on $relayUrl: $error');
-      } finally {
-        if (torService != null && routingListener != null) {
-          torService.removeRoutingListener(routingListener);
-        }
-        final status = results[relayUrl];
-        if (status != null && onRelayResult != null) {
+        if (onRelayResult != null) {
           try {
-            onRelayResult(relayUrl, status);
+            onRelayResult(relayUrl, 'failed');
           } catch (_) {/* Observer cannot interrupt delivery. */}
         }
-        unawaited(subscription?.cancel());
-        routed?.abort();
+        return;
+      }
+
+      var status = await _publishOnceToRelay(
+        event: event,
+        relayUrl: relayUrl,
+        targetUrl: targetUrl,
+        timeout: effectiveTimeout,
+      );
+      final isTransient = status == 'failed' ||
+          status == 'timeout' ||
+          status == 'connection closed';
+      final routingUnchanged =
+          torService == null || torService.routingGeneration == initialGen;
+      if (isTransient && allowTransientRetry && routingUnchanged) {
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        if (torService == null || torService.routingGeneration == initialGen) {
+          status = await _publishOnceToRelay(
+            event: event,
+            relayUrl: relayUrl,
+            targetUrl: targetUrl,
+            timeout: effectiveTimeout,
+          );
+        }
+      }
+
+      results[relayUrl] = status;
+      if (onRelayResult != null) {
+        try {
+          onRelayResult(relayUrl, status);
+        } catch (_) {/* Observer cannot interrupt delivery. */}
       }
     }));
 
     return results;
+  }
+
+  Future<String> _publishOnceToRelay({
+    required NostrEvent event,
+    required String relayUrl,
+    required String targetUrl,
+    required Duration timeout,
+  }) async {
+    RoutedWebSocket? routed;
+    StreamSubscription<dynamic>? subscription;
+    final torService = TorProxyService.activeInstalledService;
+    final initialGen = torService?.routingGeneration;
+    VoidCallback? routingListener;
+
+    try {
+      final done = Completer<String>();
+      if (torService != null) {
+        routingListener = () {
+          if (torService.routingGeneration != initialGen) {
+            routed?.abort();
+            if (!done.isCompleted) done.complete('failed');
+          }
+        };
+        torService.addRoutingListener(routingListener);
+      }
+
+      routed = TorProxyService.connectInstalledCancellableWebSocket(
+        Uri.parse(targetUrl),
+      );
+      if (torService != null && torService.routingGeneration != initialGen) {
+        routed.abort();
+        return 'failed';
+      }
+
+      final ready = routed.channel.ready;
+      ready.ignore();
+      await ready.timeout(timeout);
+      if (torService != null && torService.routingGeneration != initialGen) {
+        routed.abort();
+        return 'failed';
+      }
+
+      subscription = routed.channel.stream.listen(
+        (raw) {
+          if (raw is! String || done.isCompleted) return;
+          if (!IngressLimits.acceptMessage(raw)) return;
+          try {
+            final message = safeJsonDecode(raw);
+            if (message is List &&
+                message.length >= 3 &&
+                message[0] == 'OK' &&
+                message[1] == event.id) {
+              final accepted = message[2] == true;
+              final reason = message.length > 3 && message[3] is String
+                  ? message[3] as String
+                  : '';
+              done.complete(
+                accepted
+                    ? 'ok'
+                    : (reason.isEmpty ? 'rejected' : 'rejected: $reason'),
+              );
+            }
+          } catch (_) {}
+        },
+        onError: (_) {
+          if (!done.isCompleted) done.complete('failed');
+        },
+        onDone: () {
+          if (!done.isCompleted) done.complete('connection closed');
+        },
+      );
+
+      routed.channel.sink.add(jsonEncode(['EVENT', event.toJson()]));
+
+      final outcome =
+          await done.future.timeout(timeout, onTimeout: () => 'timeout');
+      final status =
+          (torService != null && torService.routingGeneration != initialGen)
+              ? 'failed'
+              : outcome;
+      debugLog('MolStr: publish -> $relayUrl: $status');
+      return status;
+    } catch (error) {
+      debugLog('MolStr: publish failed on $relayUrl: $error');
+      return 'failed';
+    } finally {
+      if (torService != null && routingListener != null) {
+        torService.removeRoutingListener(routingListener);
+      }
+      unawaited(subscription?.cancel());
+      routed?.abort();
+    }
   }
 
   static String normalizeRelayUrl(String input) =>

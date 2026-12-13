@@ -13,6 +13,7 @@ import '../../core/payments/zap_receipt.dart';
 import '../theme/app_design_tokens.dart';
 import '../widgets/molstr_avatar.dart';
 import '../widgets/nip05_badge.dart';
+import '../widgets/wot_badge.dart';
 import 'note_card.dart';
 import 'poll_card.dart';
 
@@ -41,8 +42,12 @@ class ThreadPage extends StatefulWidget {
 }
 
 class _ThreadPageState extends State<ThreadPage> {
+  static const _countBatchSize = 60;
+
   final _controller = TextEditingController();
   NoteInteractions? _interactions;
+  Map<String, NoteEngagement> _childEngagement = const {};
+  int _engagementGeneration = 0;
   bool _loading = true;
   bool _sending = false;
   bool _hideLikelySpam = true;
@@ -73,6 +78,9 @@ class _ThreadPageState extends State<ThreadPage> {
         _replyParent = result.events.where((e) => e.id == id).firstOrNull;
         _parentUnavailable = _replyParent == null;
       });
+      if (_replyParent != null) {
+        unawaited(_loadChildEngagement(_interactions));
+      }
     } catch (_) {
       if (mounted) setState(() => _parentUnavailable = true);
     }
@@ -103,6 +111,7 @@ class _ThreadPageState extends State<ThreadPage> {
         _interactions = data;
         _loading = false;
       });
+      unawaited(_loadChildEngagement(data));
       final enriched = await _withParentProfile(data);
       if (!mounted ||
           generation != _loadGeneration ||
@@ -118,6 +127,38 @@ class _ThreadPageState extends State<ThreadPage> {
   }
 
   void _refreshInteractions() => unawaited(_load());
+
+  Future<void> _loadChildEngagement(NoteInteractions? data) async {
+    final generation = ++_engagementGeneration;
+    final ids = <String>{
+      if (_replyParent != null) _replyParent!.id,
+      if (data != null) ...[
+        for (final reply in data.replies) reply.id,
+        for (final quote in data.quotes) quote.id,
+      ],
+    }.toList();
+    if (ids.isEmpty || widget.interactions.relays.isEmpty) return;
+
+    try {
+      for (var start = 0; start < ids.length; start += _countBatchSize) {
+        final next = start + _countBatchSize;
+        final end = next < ids.length ? next : ids.length;
+        final counts =
+            await widget.interactions.relayService.fetchNoteEngagement(
+          ids.sublist(start, end),
+          widget.interactions.relays,
+          onPartial: (partial) {
+            if (!mounted || generation != _engagementGeneration) return;
+            setState(() => _childEngagement = {..._childEngagement, ...partial});
+          },
+        );
+        if (!mounted || generation != _engagementGeneration) return;
+        setState(() => _childEngagement = {..._childEngagement, ...counts});
+      }
+    } catch (_) {
+      // Child engagement counts are optional; cards remain interactive.
+    }
+  }
 
   /// Day-5 finding #2: the parent card must show the author's display name,
   /// npub, and NIP-05. `fetchNoteInteractions` only resolves profiles for
@@ -224,6 +265,9 @@ class _ThreadPageState extends State<ThreadPage> {
           profile: data.profiles[item.pubkey],
           provenance: relayProvenance(data.eventRelays[item.id]),
           loadImages: widget.loadImages,
+          engagement: _childEngagement[item.id],
+          onInteractionPublished: () =>
+              unawaited(_loadChildEngagement(_interactions)),
         );
       },
     );
@@ -281,10 +325,14 @@ class _ThreadPageState extends State<ThreadPage> {
         return Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: NoteCard(
-              event: item,
-              profile: data.profiles[item.pubkey],
-              provenance: relayProvenance(data.eventRelays[item.id]),
-              loadImages: widget.loadImages),
+            event: item,
+            profile: data.profiles[item.pubkey],
+            provenance: relayProvenance(data.eventRelays[item.id]),
+            loadImages: widget.loadImages,
+            engagement: _childEngagement[item.id],
+            onInteractionPublished: () =>
+                unawaited(_loadChildEngagement(_interactions)),
+          ),
         );
       },
     );
@@ -345,6 +393,7 @@ class _ThreadPageState extends State<ThreadPage> {
         final profile = data.profiles[shownPubkey];
         final name = profile?.bestName ?? shortNpub(npub);
         final provenance = relayProvenance(data.eventRelays[item.id]);
+        final wotScore = widget.interactions.wotSnapshot?.scoreFor(shownPubkey);
 
         return Card(
           child: ListTile(
@@ -373,7 +422,11 @@ class _ThreadPageState extends State<ThreadPage> {
                     ),
                   ),
                 if (profile?.nip05 != null)
-                  Nip05Badge(identifier: profile!.nip05!, pubkey: item.pubkey),
+                  Nip05Badge(identifier: profile!.nip05!, pubkey: shownPubkey),
+                if (wotScore != null && wotScore.compactLabel != null) ...[
+                  const SizedBox(height: 2),
+                  WotBadge(score: wotScore),
+                ],
                 Text(
                   '${formatTimestamp(item.createdAt)}'
                   '${provenance.isNotEmpty ? ' · $provenance' : ''}',
@@ -474,11 +527,14 @@ class _ThreadPageState extends State<ThreadPage> {
                                   if (PollData.fromEvent(_replyParent!)
                                       case final parentPoll?)
                                     PollCard(
-                                        poll: parentPoll,
-                                        profile: _interactions
-                                            ?.profiles[_replyParent!.pubkey],
-                                        provenance: '',
-                                        loadImages: widget.loadImages)
+                                      poll: parentPoll,
+                                      profile: _interactions
+                                          ?.profiles[_replyParent!.pubkey],
+                                      provenance: '',
+                                      loadImages: widget.loadImages,
+                                      engagement:
+                                          _childEngagement[_replyParent!.id],
+                                    )
                                   else
                                     NoteCard(
                                       event: _replyParent!,
@@ -486,6 +542,11 @@ class _ThreadPageState extends State<ThreadPage> {
                                           ?.profiles[_replyParent!.pubkey],
                                       provenance: '',
                                       loadImages: widget.loadImages,
+                                      engagement:
+                                          _childEngagement[_replyParent!.id],
+                                      onInteractionPublished: () => unawaited(
+                                        _loadChildEngagement(_interactions),
+                                      ),
                                     ),
                                   const SizedBox(height: 8),
                                 ] else if (_parentUnavailable)

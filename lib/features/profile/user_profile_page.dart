@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/nostr/follow_service.dart';
+import '../../core/nostr/feed_curation.dart';
 import '../../core/nostr/http_url_policy.dart';
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/interactions.dart';
@@ -20,6 +21,7 @@ import '../../ui/render/poll_card.dart';
 import '../../ui/widgets/molstr_avatar.dart';
 import '../../ui/widgets/nip05_badge.dart';
 import '../../ui/widgets/social_counts_line.dart';
+import '../../ui/widgets/wot_badge.dart';
 import '../messages/chat_page.dart';
 import '../../ui/payments/zap_sheet.dart';
 import '../../ui/theme/app_design_tokens.dart';
@@ -52,6 +54,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
   Map<String, NoteEngagement> _engagement = const {};
   int _engagementGeneration = 0;
   Identity? _me;
+  WebOfTrustSnapshot? _wotSnapshot;
   bool _loading = true;
   bool _following = false;
   bool _followBusy = false;
@@ -96,10 +99,17 @@ class _UserProfilePageState extends State<UserProfilePage> {
       selectedRelays: widget.interactions.relays,
     );
 
+    final globalForReading = widget.interactions.relays.isEmpty &&
+            widget.interactions.preferences
+                    .getStringList('molstr.relays.global') ==
+                null
+        ? const <String>[]
+        : relayService.loadGlobalRelays();
+
     final relaysForReading = <String>{
       ...widget.interactions.relays,
       if (userList != null) ...userList.relaysForReading(),
-      ...relayService.loadGlobalRelays(),
+      ...globalForReading,
     }.toList();
 
     final result = await widget.interactions.relayService.fetchFeed(
@@ -111,39 +121,56 @@ class _UserProfilePageState extends State<UserProfilePage> {
     // Pins live on the user's own write relays, so read from the wide set.
     // A failed lookup keeps whatever pins were last seen.
     List<NostrEvent>? pins;
-    try {
-      pins = await fetchPinnedNotes(
-        relayService: widget.interactions.relayService,
-        pubkey: widget.pubkey,
-        relays: relaysForReading,
-      );
-    } catch (_) {
-      pins = null;
+    if (relaysForReading.isNotEmpty) {
+      try {
+        pins = await fetchPinnedNotes(
+          relayService: widget.interactions.relayService,
+          pubkey: widget.pubkey,
+          relays: relaysForReading,
+        );
+      } catch (_) {
+        pins = null;
+      }
     }
 
     var following = _following;
     var muted = _muted;
-    if (me != null && me.pubkey != widget.pubkey) {
-      final state = await _followService.syncFollows(
+    WebOfTrustSnapshot? wot = widget.interactions.wotSnapshot;
+    if (me != null) {
+      wot ??= WebOfTrustSnapshot.loadFromPreferences(
+        widget.interactions.preferences,
         me.pubkey,
-        relaysForReading,
       );
-      if (state != null) {
-        following = state.contains(widget.pubkey.toLowerCase());
+      if (me.pubkey != widget.pubkey && relaysForReading.isNotEmpty) {
+        final state = await _followService.syncFollows(
+          me.pubkey,
+          relaysForReading,
+        );
+        if (state != null) {
+          following = state.contains(widget.pubkey.toLowerCase());
+          wot = wot?.withLocalOverrides(updatedFollows: state);
+        }
+        final muteState = await _listService.sync(
+          kind: kMuteListKind,
+          relays: relaysForReading,
+          tagName: 'p',
+        );
+        if (muteState != null) {
+          muted = muteState.contains(widget.pubkey.toLowerCase());
+          wot = wot?.withLocalOverrides(updatedMutes: muteState);
+        }
       }
-      final muteState = await _listService.sync(
-        kind: kMuteListKind,
-        relays: relaysForReading,
-        tagName: 'p',
-      );
-      if (muteState != null) {
-        muted = muteState.contains(widget.pubkey.toLowerCase());
+      if (wot == null && widget.interactions.relays.isNotEmpty) {
+        unawaited(_loadWotInBackground(me.pubkey));
+      } else if (wot != null) {
+        widget.interactions.onWotUpdated?.call(wot);
       }
     }
 
     if (!mounted) return;
     setState(() {
       _me = me;
+      _wotSnapshot = wot;
       _result = result;
       _pinned = pins ?? _pinned;
       _engagement = const {};
@@ -153,6 +180,21 @@ class _UserProfilePageState extends State<UserProfilePage> {
     });
 
     unawaited(_loadEngagement(result));
+  }
+
+  Future<void> _loadWotInBackground(String viewerPubkey) async {
+    try {
+      final loaded = await loadWebOfTrustSnapshot(
+        relayService: widget.interactions.relayService,
+        viewer: viewerPubkey,
+        relays: widget.interactions.relays,
+        preferences: widget.interactions.preferences,
+        includeDirectoryRelays: true,
+      );
+      if (!mounted || loaded == null) return;
+      widget.interactions.onWotUpdated?.call(loaded);
+      setState(() => _wotSnapshot = loaded);
+    } catch (_) {}
   }
 
   Future<void> _loadEngagement(FeedResult result) async {
@@ -202,6 +244,20 @@ class _UserProfilePageState extends State<UserProfilePage> {
       _followBusy = false;
       if (result == FollowUpdateResult.published) {
         _following = !_following;
+        final currentWot = _wotSnapshot ?? widget.interactions.wotSnapshot;
+        if (currentWot != null) {
+          final nextFollows = Set<String>.from(currentWot.directFollows);
+          if (_following) {
+            nextFollows.add(widget.pubkey.toLowerCase());
+          } else {
+            nextFollows.remove(widget.pubkey.toLowerCase());
+          }
+          final updated =
+              currentWot.withLocalOverrides(updatedFollows: nextFollows);
+          _wotSnapshot = updated;
+          widget.interactions.onWotUpdated?.call(updated);
+          unawaited(updated.saveToPreferences(widget.interactions.preferences));
+        }
       }
     });
 
@@ -240,6 +296,20 @@ class _UserProfilePageState extends State<UserProfilePage> {
       _muteBusy = false;
       if (result == ListUpdateResult.published) {
         _muted = !_muted;
+        final currentWot = _wotSnapshot ?? widget.interactions.wotSnapshot;
+        if (currentWot != null) {
+          final nextMutes = Set<String>.from(currentWot.mutedAuthors);
+          if (_muted) {
+            nextMutes.add(widget.pubkey.toLowerCase());
+          } else {
+            nextMutes.remove(widget.pubkey.toLowerCase());
+          }
+          final updated =
+              currentWot.withLocalOverrides(updatedMutes: nextMutes);
+          _wotSnapshot = updated;
+          widget.interactions.onWotUpdated?.call(updated);
+          unawaited(updated.saveToPreferences(widget.interactions.preferences));
+        }
       }
     });
 
@@ -467,6 +537,29 @@ class _UserProfilePageState extends State<UserProfilePage> {
                                 Nip05Badge(
                                   identifier: profile!.nip05!,
                                   pubkey: widget.pubkey,
+                                ),
+                              ],
+                              if (_me != null) ...[
+                                const SizedBox(height: 6),
+                                WotBadge(
+                                  score: (_wotSnapshot ??
+                                          widget.interactions.wotSnapshot)
+                                      ?.scoreFor(widget.pubkey) ??
+                                      WebOfTrustScore(
+                                        tier: _muted
+                                            ? WebOfTrustTier.muted
+                                            : (isOwn
+                                                ? WebOfTrustTier.self
+                                                : (_following
+                                                    ? WebOfTrustTier
+                                                        .directFollow
+                                                    : WebOfTrustTier.outside)),
+                                        score: _muted
+                                            ? 0
+                                            : (isOwn || _following ? 100 : 0),
+                                        mutualFollows: 0,
+                                      ),
+                                  detailed: true,
                                 ),
                               ],
                               const SizedBox(height: 6),

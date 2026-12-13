@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -13,6 +14,7 @@ import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
     private val secureChannel = "com.rizful.molstr/secure"
+    private val appearanceChannel = "com.rizful.molstr/appearance"
     private val identityChannel = "com.rizful.molstr/identity"
     private val amberRequestCode = 8614
     private var pendingAmberResult: MethodChannel.Result? = null
@@ -29,6 +31,31 @@ class MainActivity : FlutterActivity() {
                     "allowScreenshots" -> {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                         result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, appearanceChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getSystemFontFamily" -> {
+                        // Prefer user/OEM configured font family if exposed in
+                        // Settings.System; otherwise return "sans-serif", which
+                        // Skia/Android maps to the active system UI typeface
+                        // (including One UI, HyperOS, ColorOS, and custom ROMs)
+                        // rather than forcing stock Roboto.
+                        var detected: String? = null
+                        for (key in listOf("font_family", "system_locales_font", "oem_font_family")) {
+                            try {
+                                val candidate = Settings.System.getString(contentResolver, key)?.trim()
+                                if (!candidate.isNullOrEmpty() && !candidate.contains('/')) {
+                                    detected = candidate
+                                    break
+                                }
+                            } catch (_: Exception) {
+                            }
+                        }
+                        result.success(detected ?: "sans-serif")
                     }
                     else -> result.notImplemented()
                 }

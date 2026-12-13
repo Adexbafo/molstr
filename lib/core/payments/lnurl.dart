@@ -116,6 +116,7 @@ class LnurlPayParams {
     required this.metadata,
     required this.allowsNostr,
     this.nostrPubkey,
+    this.commentAllowed = 0,
   });
 
   final String callback;
@@ -124,6 +125,7 @@ class LnurlPayParams {
   final String metadata;
   final bool allowsNostr;
   final String? nostrPubkey;
+  final int commentAllowed;
 
   factory LnurlPayParams.fromJson(Map<String, dynamic> json) {
     if (json.containsKey('status')) {
@@ -185,6 +187,10 @@ class LnurlPayParams {
       }
       nostrPubkey = nostrRaw.isEmpty ? null : nostrRaw.toLowerCase();
     }
+    final commentAllowedRaw = json['commentAllowed'];
+    final commentAllowed = commentAllowedRaw is int && commentAllowedRaw > 0
+        ? (commentAllowedRaw > 560 ? 560 : commentAllowedRaw)
+        : 0;
     return LnurlPayParams(
       callback: callback,
       minSendable: minRaw,
@@ -192,6 +198,7 @@ class LnurlPayParams {
       metadata: metadata,
       allowsNostr: allowsNostr,
       nostrPubkey: nostrPubkey,
+      commentAllowed: commentAllowed,
     );
   }
 }

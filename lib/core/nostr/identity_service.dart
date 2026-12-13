@@ -143,29 +143,34 @@ class IdentityService {
   Future<Identity?> currentIdentity() async {
     await _migrateLegacy();
     final activePubkey = await _storage.read(key: _activePubkeyStorageKey);
-    if (activePubkey == null || activePubkey.isEmpty) return null;
-    return _identityFor(activePubkey);
+    if (activePubkey == null || activePubkey.trim().isEmpty) return null;
+    return _identityFor(activePubkey.trim());
   }
 
   Future<Identity> _identityFor(String pubkey) async {
-    final storedType = await _storage.read(key: '$_typePrefix$pubkey');
+    final normalized = pubkey.trim().toLowerCase();
+    final storedType = await _storage.read(key: '$_typePrefix$normalized') ??
+        (normalized != pubkey
+            ? await _storage.read(key: '$_typePrefix$pubkey')
+            : null);
     final type = IdentityType.values.firstWhere(
       (value) => value.name == storedType,
       orElse: () => IdentityType.localKey,
     );
     return Identity(
-      pubkey: pubkey,
-      npub: Nip19.npubFromHex(pubkey),
+      pubkey: normalized,
+      npub: Nip19.npubFromHex(normalized),
       type: type,
     );
   }
 
   Future<void> switchAccount(String pubkey) async {
+    final normalized = pubkey.trim().toLowerCase();
     final current = await _storage.read(key: _activePubkeyStorageKey);
-    if (current != pubkey && _bunkerSession?.pubkey == current) {
+    if (current != normalized && _bunkerSession?.pubkey == current) {
       await _disposeBunkerSession();
     }
-    await _storage.write(key: _activePubkeyStorageKey, value: pubkey);
+    await _storage.write(key: _activePubkeyStorageKey, value: normalized);
   }
 
   Future<Identity> saveIdentity(String nsec) async {
@@ -663,7 +668,7 @@ class IdentityService {
   }) {
     final event = NostrEvent.fromJsonVerified(raw);
     if (event == null ||
-        event.pubkey != active.pubkey ||
+        event.pubkey.toLowerCase() != active.pubkey.toLowerCase() ||
         event.kind != kind ||
         event.content != content ||
         event.createdAt != createdAt ||

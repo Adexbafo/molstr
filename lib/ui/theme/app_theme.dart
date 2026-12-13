@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'app_design_tokens.dart';
@@ -47,18 +48,22 @@ enum MolStrFont {
         inter => 'Inter',
       };
 
-  /// Family name must match the `family:` in pubspec.yaml.
-  /// Null means use the operating system's default font.
+  /// Family name must match the `family:` in pubspec.yaml for bundled fonts.
+  /// For [system], resolves to the active OS UI font family alias so Android
+  /// OEM/custom fonts (`sans-serif`) and Linux Fontconfig/GTK fonts
+  /// (`system-ui` / detected GTK family) are inherited instead of bundled
+  /// Inter or stock Material Roboto.
   String? get family => switch (this) {
-        system => null,
+        system => MolStrTheme.systemFontFamilyFor(defaultTargetPlatform),
         atkinson => 'Atkinson Hyperlegible',
         jetbrainsMono => 'JetBrains Mono',
         inter => 'Inter',
       };
 
   List<String> get fallback => switch (this) {
-        jetbrainsMono => const ['monospace', 'Inter', 'sans-serif'],
-        _ => const ['Inter', 'sans-serif'],
+        system => const ['system-ui', 'sans-serif'],
+        jetbrainsMono => const ['monospace', 'sans-serif'],
+        _ => const ['sans-serif'],
       };
 }
 
@@ -85,6 +90,21 @@ enum MolStrFontScale {
 }
 
 class MolStrTheme {
+  /// Optional concrete OS UI font family discovered at startup (e.g. from
+  /// GTK `gtk-font-name` / Fontconfig on Linux or OEM system settings on
+  /// Android). When null, platform-native system aliases are used.
+  static String? detectedSystemFontFamily;
+
+  static String? systemFontFamilyFor(TargetPlatform platform) {
+    final detected = detectedSystemFontFamily;
+    if (detected != null && detected.isNotEmpty) return detected;
+    return switch (platform) {
+      TargetPlatform.android => 'sans-serif',
+      TargetPlatform.linux => 'system-ui',
+      _ => null,
+    };
+  }
+
   /// Beta day-2 request: 'Follow system' maps to Night Ink in dark mode and
   /// Paper in light mode. Concrete presets pass through unchanged.
   static MolStrPreset resolvePreset(MolStrPreset preset, Brightness brightness) {
@@ -339,6 +359,8 @@ class MolStrTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
+      fontFamily: font.family,
+      fontFamilyFallback: font.fallback,
       colorScheme: scheme,
       scaffoldBackgroundColor: background,
       textTheme: textTheme,

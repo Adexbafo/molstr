@@ -313,6 +313,275 @@ Future<String> fetchZapInvoice({
   return normalizedInvoice;
 }
 
+class ExternalWalletZapQuote {
+  const ExternalWalletZapQuote({
+    required this.invoice,
+    required this.commitmentKind,
+  });
+
+  final String invoice;
+  final ExternalZapCommitmentKind commitmentKind;
+}
+
+Future<ExternalWalletZapQuote> _fetchExternalWalletZapQuote({
+  required LnurlPayParams params,
+  required NostrEvent zapRequest,
+  required int amountMsats,
+  required ZapInvoiceCallbackLookup callbackLookup,
+  required ZapInvoiceNetwork expectedNetwork,
+  required String expectedSenderPubkey,
+  required String expectedRecipientPubkey,
+  required String? expectedEventId,
+  required DateTime Function() clock,
+  required ZapExternalRequestControl control,
+  Duration timeout = const Duration(seconds: 25),
+}) async {
+  validateAmountMsats(amountMsats, params);
+
+  final callbackUri = Uri.tryParse(params.callback);
+  if (callbackUri == null || !isSafeZapInvoiceCallbackUri(callbackUri)) {
+    throw const FormatException('Unsafe LNURL callback URL.');
+  }
+
+  final now = clock();
+  final nowSec = now.millisecondsSinceEpoch ~/ 1000;
+  if (!_boundedEvent(zapRequest, maxContent: 8192)) {
+    throw const FormatException('Invalid zap request.');
+  }
+  final verifiedRequest = NostrEvent.fromJsonVerified(zapRequest.toJson());
+  if (verifiedRequest == null ||
+      verifiedRequest.kind != 9734 ||
+      verifiedRequest.createdAt < 0 ||
+      verifiedRequest.createdAt > nowSec + 60 ||
+      verifiedRequest.createdAt < nowSec - 600) {
+    throw const FormatException('Invalid zap request.');
+  }
+  if (verifiedRequest.pubkey.toLowerCase() !=
+      expectedSenderPubkey.trim().toLowerCase()) {
+    throw const FormatException('Zap request signer changed.');
+  }
+  if (verifiedRequest.tags.any(
+    (tag) => tag.isNotEmpty && (tag[0] == 'zap' || tag[0] == 'a'),
+  )) {
+    throw const FormatException('Unsupported zap request tags.');
+  }
+
+  final pTags = verifiedRequest.tags.where((t) => t[0] == 'p').toList();
+  final amountTags =
+      verifiedRequest.tags.where((t) => t[0] == 'amount').toList();
+  final eTags = verifiedRequest.tags.where((t) => t[0] == 'e').toList();
+  if (pTags.length != 1 ||
+      pTags.single.length < 2 ||
+      !_hex64Lower.hasMatch(pTags.single[1]) ||
+      amountTags.length != 1 ||
+      amountTags.single.length != 2 ||
+      amountTags.single[1] != amountMsats.toString() ||
+      eTags.length > 1 ||
+      (eTags.length == 1 &&
+          (eTags.single.length < 2 ||
+              !_hex64Lower.hasMatch(eTags.single[1])))) {
+    throw const FormatException('Invalid zap request.');
+  }
+  if (pTags.single[1] != expectedRecipientPubkey.trim().toLowerCase()) {
+    throw const FormatException('Zap request recipient mismatch.');
+  }
+  if (expectedEventId == null) {
+    if (eTags.isNotEmpty) {
+      throw const FormatException('Unexpected event tag on profile zap.');
+    }
+  } else if (eTags.length != 1 ||
+      eTags.single[1] != expectedEventId.trim().toLowerCase()) {
+    throw const FormatException('Zap request target note mismatch.');
+  }
+
+  final requestJson = jsonEncode(verifiedRequest.toJson());
+  if (requestJson.isEmpty ||
+      requestJson.length > 16384 ||
+      utf8.encode(requestJson).length > 16384) {
+    throw const FormatException('Zap request is too large.');
+  }
+  final builtUri = buildZapInvoiceCallbackUri(
+    callback: callbackUri,
+    amountMsats: amountMsats,
+    requestJson: requestJson,
+  );
+  if (builtUri.queryParameters['amount'] != amountMsats.toString() ||
+      builtUri.queryParameters['nostr'] != requestJson) {
+    throw const FormatException('Invalid invoice callback request.');
+  }
+  if (control.isCancelled) {
+    throw const FormatException('Zap request cancelled.');
+  }
+
+  var timedOut = false;
+  final op = callbackLookup.startInvoiceCallback(
+    callback: callbackUri,
+    amountMsats: amountMsats,
+    requestJson: requestJson,
+  );
+  control.onCancel(op.cancel);
+  final timer = Timer(timeout, () {
+    timedOut = true;
+    try {
+      op.cancel();
+    } catch (_) {}
+  });
+
+  ZapProviderLookupResponse? res;
+  try {
+    res = await control.wait(op.result);
+  } on FormatException {
+    rethrow;
+  } catch (_) {
+    if (timedOut) {
+      throw const FormatException('Invoice request timed out.');
+    }
+    if (control.isCancelled) {
+      throw const FormatException('Zap request cancelled.');
+    }
+    throw const FormatException('Could not securely request invoice.');
+  } finally {
+    timer.cancel();
+  }
+
+  return _parseAndInspectExternalCallbackResponse(
+    res: res,
+    timedOut: timedOut,
+    amountMsats: amountMsats,
+    expectedNetwork: expectedNetwork,
+    requestJson: requestJson,
+    clock: clock,
+  );
+}
+
+Future<ExternalWalletZapQuote> _fetchStandardLnurlQuote({
+  required LnurlPayParams params,
+  required int amountMsats,
+  required String comment,
+  required ZapProviderHttpsLookup httpsLookup,
+  required ZapInvoiceNetwork expectedNetwork,
+  required DateTime Function() clock,
+  required ZapExternalRequestControl control,
+  Duration timeout = const Duration(seconds: 25),
+}) async {
+  validateAmountMsats(amountMsats, params);
+  final callbackUri = Uri.tryParse(params.callback);
+  if (callbackUri == null || !isSafeZapInvoiceCallbackUri(callbackUri)) {
+    throw const FormatException('Unsafe LNURL callback URL.');
+  }
+  final allowedComment = params.commentAllowed > 0 &&
+          comment.isNotEmpty &&
+          comment.length <= params.commentAllowed
+      ? comment
+      : null;
+
+  var timedOut = false;
+  final op = httpsLookup.startStandardLnurlCallback(
+    callback: callbackUri,
+    amountMsats: amountMsats,
+    comment: allowedComment,
+  );
+  control.onCancel(op.cancel);
+  final timer = Timer(timeout, () {
+    timedOut = true;
+    try {
+      op.cancel();
+    } catch (_) {}
+  });
+
+  ZapProviderLookupResponse? res;
+  try {
+    res = await control.wait(op.result);
+  } on FormatException {
+    rethrow;
+  } catch (_) {
+    if (timedOut) {
+      throw const FormatException('Invoice request timed out.');
+    }
+    if (control.isCancelled) {
+      throw const FormatException('Zap request cancelled.');
+    }
+    throw const FormatException('Could not securely request invoice.');
+  } finally {
+    timer.cancel();
+  }
+
+  return _parseAndInspectExternalCallbackResponse(
+    res: res,
+    timedOut: timedOut,
+    amountMsats: amountMsats,
+    expectedNetwork: expectedNetwork,
+    requestJson: null,
+    clock: clock,
+  );
+}
+
+ExternalWalletZapQuote _parseAndInspectExternalCallbackResponse({
+  required ZapProviderLookupResponse? res,
+  required bool timedOut,
+  required int amountMsats,
+  required ZapInvoiceNetwork expectedNetwork,
+  required String? requestJson,
+  required DateTime Function() clock,
+}) {
+  if (res == null) {
+    if (timedOut) {
+      throw const FormatException('Invoice request timed out.');
+    }
+    throw const FormatException('Zap request cancelled.');
+  }
+  if (res.statusCode != 200) {
+    throw FormatException('Invoice request failed (${res.statusCode}).');
+  }
+  if (res.body.isEmpty ||
+      res.body.length > 16384 ||
+      utf8.encode(res.body).length > 16384) {
+    throw const FormatException('Invalid invoice response.');
+  }
+
+  final Object? data;
+  try {
+    data = safeJsonDecode(res.body, maxLength: 16384);
+  } catch (_) {
+    throw const FormatException('Invalid invoice response.');
+  }
+  if (data is! Map<String, dynamic>) {
+    throw const FormatException('Invalid invoice response.');
+  }
+  if (data.containsKey('status')) {
+    final status = data['status'];
+    if (status is! String || status.trim().toUpperCase() != 'OK') {
+      throw const FormatException(
+          'Lightning provider refused invoice request.');
+    }
+  }
+  final pr = data['pr'];
+  if (pr is! String || pr.isEmpty || pr.length > 4096) {
+    throw const FormatException('LNURL server did not return an invoice.');
+  }
+  if (!_bech32Lower.hasMatch(pr) && !_bech32Upper.hasMatch(pr)) {
+    throw const FormatException('Invalid Lightning invoice format.');
+  }
+  final normalizedInvoice = pr.toLowerCase();
+
+  final inspection = inspectExternalWalletZapInvoice(
+    invoice: normalizedInvoice,
+    expectedMsats: amountMsats,
+    expectedNetwork: expectedNetwork,
+    requestJson: requestJson,
+    now: clock(),
+  );
+  if (inspection == null || inspection.network != expectedNetwork) {
+    throw const FormatException(
+      'Returned invoice failed signature, network, amount, or expiry verification.',
+    );
+  }
+  return ExternalWalletZapQuote(
+    invoice: normalizedInvoice,
+    commitmentKind: inspection.commitmentKind,
+  );
+}
+
 enum ExternalZapProgressStage {
   resolvingAddress,
   signingRequest,
@@ -325,7 +594,7 @@ enum ExternalZapProgressStage {
 ///
 /// Connected-wallet NWC payments remain disabled; this helper never submits
 /// an invoice to a connected wallet.
-Future<String> acquireExternalWalletZapInvoice({
+Future<ExternalWalletZapQuote> acquireExternalWalletZapQuote({
   required int sats,
   required String comment,
   required String recipientLud16,
@@ -419,13 +688,18 @@ Future<String> acquireExternalWalletZapInvoice({
 
     late final ZapProviderLookup discoveryLookup;
     late final ZapInvoiceCallbackLookup callbackLookup;
+    ZapProviderHttpsLookup? pinnedHttpsLookup;
     if (usingOverrides) {
       discoveryLookup = discoveryLookupOverride!;
       callbackLookup = callbackLookupOverride!;
+      if (callbackLookup is ZapProviderHttpsLookup) {
+        pinnedHttpsLookup = callbackLookup;
+      }
     } else {
       final pinned = ZapProviderHttpsLookup(routing: routing!);
       discoveryLookup = pinned;
       callbackLookup = pinned;
+      pinnedHttpsLookup = pinned;
     }
 
     onStageChanged?.call(ExternalZapProgressStage.resolvingAddress);
@@ -434,13 +708,49 @@ Future<String> acquireExternalWalletZapInvoice({
       lookup: discoveryLookup,
       control: activeControl,
     );
-    if (!params.allowsNostr || params.nostrPubkey == null) {
-      throw const FormatException(
-        'This Lightning address does not support Nostr zaps.',
-      );
-    }
     validateAmountMsats(amountMsats, params);
     ensureCurrent();
+
+    final trimmedComment = comment.trim();
+    if (trimmedComment.length > 560) {
+      throw const FormatException('Zap comment is too long.');
+    }
+    final readClock = clock ?? DateTime.now;
+
+    if (params.nostrPubkey != null &&
+        !_hex64Any.hasMatch(params.nostrPubkey!)) {
+      throw const FormatException('Invalid LNURL nostrPubkey.');
+    }
+    final supportsNostrZap = params.allowsNostr;
+    if (!supportsNostrZap) {
+      if (pinnedHttpsLookup == null) {
+        throw const FormatException(
+          'This Lightning address does not support Nostr zaps.',
+        );
+      }
+      onStageChanged?.call(ExternalZapProgressStage.requestingInvoice);
+      final quote = await _fetchStandardLnurlQuote(
+        params: params,
+        amountMsats: amountMsats,
+        comment: trimmedComment,
+        httpsLookup: pinnedHttpsLookup,
+        expectedNetwork: expectedNetwork,
+        clock: readClock,
+        control: activeControl,
+      );
+      ensureCurrent();
+      final rechecked = inspectExternalWalletZapInvoice(
+        invoice: quote.invoice,
+        expectedMsats: amountMsats,
+        expectedNetwork: expectedNetwork,
+        requestJson: null,
+        now: readClock(),
+      );
+      if (rechecked == null || rechecked.network != expectedNetwork) {
+        throw const FormatException('Invoice expired or failed verification.');
+      }
+      return quote;
+    }
 
     onStageChanged?.call(ExternalZapProgressStage.signingRequest);
     final tags = buildZapRequestTags(
@@ -449,10 +759,6 @@ Future<String> acquireExternalWalletZapInvoice({
       relays: relays,
       eventId: verifiedNoteId,
     );
-    final trimmedComment = comment.trim();
-    if (trimmedComment.length > 560) {
-      throw const FormatException('Zap comment is too long.');
-    }
 
     final zapRequest = await signZapRequest(
       content: trimmedComment,
@@ -470,8 +776,7 @@ Future<String> acquireExternalWalletZapInvoice({
     }
 
     onStageChanged?.call(ExternalZapProgressStage.requestingInvoice);
-    final readClock = clock ?? DateTime.now;
-    final invoice = await fetchZapInvoice(
+    final quote = await _fetchExternalWalletZapQuote(
       params: params,
       zapRequest: zapRequest,
       amountMsats: amountMsats,
@@ -480,7 +785,6 @@ Future<String> acquireExternalWalletZapInvoice({
       expectedSenderPubkey: initialSender,
       expectedRecipientPubkey: recipientPubkey,
       expectedEventId: verifiedNoteId,
-      enforceExpectedEventBinding: true,
       clock: readClock,
       control: activeControl,
     );
@@ -488,20 +792,64 @@ Future<String> acquireExternalWalletZapInvoice({
 
     // Final synchronous recheck right before returning to UI.
     final requestJson = jsonEncode(zapRequest.toJson());
-    final rechecked = inspectOutgoingZapInvoice(
-      invoice: invoice,
+    final rechecked = inspectExternalWalletZapInvoice(
+      invoice: quote.invoice,
       expectedMsats: amountMsats,
-      requestJson: requestJson,
       expectedNetwork: expectedNetwork,
+      requestJson: requestJson,
       now: readClock(),
     );
     if (rechecked == null || rechecked.network != expectedNetwork) {
       throw const FormatException('Invoice expired or failed verification.');
     }
-    return invoice;
+    return quote;
   } finally {
     if (routing != null && routingListener != null) {
       routing.removeRoutingListener(routingListener);
     }
   }
+}
+
+Future<String> acquireExternalWalletZapInvoice({
+  required int sats,
+  required String comment,
+  required String recipientLud16,
+  required String recipientPubkeyHex,
+  required NostrEvent? noteEvent,
+  required List<String> relays,
+  required Future<String?> Function() readActiveSenderPubkey,
+  required Future<NostrEvent> Function({
+    required String content,
+    required List<List<String>> tags,
+  }) signZapRequest,
+  TorProxyService? routing,
+  ZapProviderLookup? discoveryLookupOverride,
+  ZapInvoiceCallbackLookup? callbackLookupOverride,
+  int Function()? routingGenerationOverride,
+  bool Function()? isRouteReadyOverride,
+  DateTime Function()? clock,
+  ZapInvoiceNetwork expectedNetwork = ZapInvoiceNetwork.bitcoin,
+  ZapExternalRequestControl? control,
+  void Function(ExternalZapProgressStage stage)? onStageChanged,
+}) async {
+  final quote = await acquireExternalWalletZapQuote(
+    sats: sats,
+    comment: comment,
+    recipientLud16: recipientLud16,
+    recipientPubkeyHex: recipientPubkeyHex,
+    noteEvent: noteEvent,
+    relays: relays,
+    readActiveSenderPubkey: readActiveSenderPubkey,
+    signZapRequest: signZapRequest,
+    routing: routing,
+    discoveryLookupOverride: discoveryLookupOverride,
+    callbackLookupOverride: callbackLookupOverride,
+    routingGenerationOverride: routingGenerationOverride,
+    isRouteReadyOverride: isRouteReadyOverride,
+    clock: clock,
+    expectedNetwork: expectedNetwork,
+    control: control,
+    onStageChanged: onStageChanged,
+  );
+  return quote.invoice;
 }

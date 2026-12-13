@@ -4,15 +4,17 @@ import 'package:flutter/material.dart';
 
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/feed_curation.dart';
+import '../../core/nostr/interactions.dart';
 import '../../core/nostr/note_engagement.dart';
 import '../../core/nostr/relay_service.dart';
+import '../../core/nostr/user_relays.dart';
 import '../../ui/render/article_card.dart';
 import '../../ui/render/note_card.dart';
 import '../../ui/render/poll_card.dart';
 import '../../ui/theme/app_design_tokens.dart';
 
 /// The Home feed: recent notes, polls, and articles from the selected relays,
-/// with opt-in filters. Nothing loads until the user asks for it.
+/// with opt-in filters.
 class HomeFeedPage extends StatefulWidget {
   const HomeFeedPage({
     super.key,
@@ -22,6 +24,7 @@ class HomeFeedPage extends StatefulWidget {
     required this.loadImages,
     this.refreshToken = 0,
     this.viewerPubkey,
+    this.onConnected,
   });
 
   final List<String> relays;
@@ -30,6 +33,7 @@ class HomeFeedPage extends StatefulWidget {
   final bool loadImages;
   final int refreshToken;
   final String? viewerPubkey;
+  final VoidCallback? onConnected;
 
   @override
   State<HomeFeedPage> createState() => _HomeFeedPageState();
@@ -52,6 +56,7 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
   bool _namedOnly = false;
   bool _hideRepeats = false;
 
+  WebOfTrustSnapshot? _wotSnapshot;
   Set<String>? _trustedAuthors;
   bool _loadingTrust = false;
 
@@ -85,8 +90,134 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
+  FeedResult _mergeFeedResults(FeedResult base, FeedResult extra) {
+    final notesById = <String, NostrEvent>{
+      for (final n in base.notes) n.id: n,
+    };
+    for (final n in extra.notes) {
+      notesById.putIfAbsent(n.id, () => n);
+    }
+
+    final pollsById = <String, NostrEvent>{
+      for (final p in base.polls) p.id: p,
+    };
+    for (final p in extra.polls) {
+      pollsById.putIfAbsent(p.id, () => p);
+    }
+
+    final articlesByKey = <String, NostrEvent>{
+      for (final a in base.articles) '${a.pubkey}|${a.dTag}': a,
+    };
+    for (final a in extra.articles) {
+      final key = '${a.pubkey}|${a.dTag}';
+      final existing = articlesByKey[key];
+      if (existing == null || isPreferredReplaceableEvent(a, existing)) {
+        articlesByKey[key] = a;
+      }
+    }
+
+    final noteRelays = <String, Set<String>>{
+      for (final e in base.noteRelays.entries) e.key: Set<String>.of(e.value),
+    };
+    extra.noteRelays.forEach((id, urls) {
+      noteRelays.putIfAbsent(id, () => <String>{}).addAll(urls);
+    });
+
+    final profiles = <String, ProfileMetadata>{
+      ...base.profiles,
+      ...extra.profiles,
+    };
+    final connected = <String>{
+      ...base.connectedRelays,
+      ...extra.connectedRelays,
+    }.toList();
+    final failed = <String>{
+      ...base.failedRelays.where((r) => !connected.contains(r)),
+      ...extra.failedRelays.where((r) => !connected.contains(r)),
+    }.toList();
+
+    final notes = notesById.values.toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final polls = pollsById.values.toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final articles = articlesByKey.values.toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+    return FeedResult(
+      notes: notes,
+      polls: polls,
+      articles: articles,
+      profiles: profiles,
+      noteRelays: noteRelays,
+      connectedRelays: connected,
+      failedRelays: failed,
+    );
+  }
+
+  Future<FeedResult> _fetchWotAuthorFeed(
+    FeedResult current,
+    WebOfTrustSnapshot snapshot,
+  ) async {
+    final authors = snapshot.prioritizedFeedAuthors(maxAuthors: 100);
+    if (authors.isEmpty) return current;
+
+    var merged = current;
+    final primaryBatch = authors.take(50).toList();
+    final secondaryBatch =
+        authors.length > 50 ? authors.skip(50).take(50).toList() : const <String>[];
+
+    try {
+      final res1 = await widget.relayService.fetchFeed(
+        widget.relays,
+        limit: 50,
+        authors: primaryBatch,
+      );
+      merged = _mergeFeedResults(merged, res1);
+      if (secondaryBatch.isNotEmpty) {
+        final res2 = await widget.relayService.fetchFeed(
+          widget.relays,
+          limit: 40,
+          authors: secondaryBatch,
+        );
+        merged = _mergeFeedResults(merged, res2);
+      }
+
+      // If selected relays held zero notes from the user's trust graph, also
+      // check configured global relays so Amber/outbox accounts still populate.
+      final hasAnyTrustedItem = merged.notes.any(
+            (n) => snapshot.trustedAuthors.contains(n.pubkey.toLowerCase()),
+          ) ||
+          merged.polls.any(
+            (p) => snapshot.trustedAuthors.contains(p.pubkey.toLowerCase()),
+          ) ||
+          merged.articles.any(
+            (a) => snapshot.trustedAuthors.contains(a.pubkey.toLowerCase()),
+          );
+      if (!hasAnyTrustedItem && mounted) {
+        final prefs = InteractionsScope.of(context)?.preferences;
+        final globalRelays = prefs != null
+            ? UserRelayService.loadGlobalRelaysFrom(prefs)
+            : UserRelayService.defaultGlobalRelays;
+        final extraRelays =
+            globalRelays.where((r) => !widget.relays.contains(r)).toList();
+        if (extraRelays.isNotEmpty) {
+          final fallbackRes = await widget.relayService.fetchFeed(
+            extraRelays,
+            limit: 50,
+            authors: primaryBatch,
+          );
+          merged = _mergeFeedResults(merged, fallbackRes);
+        }
+      }
+    } catch (_) {
+      // Keep base feed usable if targeted WoT fetch fails on a relay.
+    }
+    return merged;
+  }
+
   Future<void> _loadFeed() async {
     if (widget.relays.isEmpty || _loading) return;
+    widget.onConnected?.call();
 
     setState(() {
       _loading = true;
@@ -94,12 +225,18 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
     });
 
     try {
-      final result = await widget.relayService.fetchFeed(
+      var result = await widget.relayService.fetchFeed(
         widget.relays,
         onStatus: (status) {
           if (mounted) setState(() => _status = status);
         },
       );
+      if (!mounted) return;
+      final activeWot = _wotSnapshot;
+      if (_trustedAuthors != null && activeWot != null) {
+        setState(() => _status = 'Loading notes from your Web of Trust…');
+        result = await _fetchWotAuthorFeed(result, activeWot);
+      }
       if (!mounted) return;
       setState(() {
         _result = result;
@@ -145,22 +282,41 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
     final viewer = widget.viewerPubkey;
     if (viewer == null || _loadingTrust) return;
 
+    final interactions = InteractionsScope.of(context);
     setState(() => _loadingTrust = true);
     try {
-      final trusted = await loadTrustSet(
+      final snapshot = await loadWebOfTrustSnapshot(
         relayService: widget.relayService,
         viewer: viewer,
         relays: widget.relays,
+        preferences: interactions?.preferences,
+        includeDirectoryRelays: true,
       );
       if (!mounted) return;
-      if (trusted == null) {
+      if (snapshot == null) {
         _message(
-          'No verified follow list was found on your selected relays. '
+          'No verified follow list was found on your relays. '
           'The Web of Trust filter stayed off.',
         );
         return;
       }
-      setState(() => _trustedAuthors = trusted);
+      interactions?.onWotUpdated?.call(snapshot);
+
+      var updatedResult = _result;
+      if (updatedResult != null) {
+        updatedResult = await _fetchWotAuthorFeed(updatedResult, snapshot);
+      }
+      if (!mounted) return;
+      setState(() {
+        _wotSnapshot = snapshot;
+        _trustedAuthors = snapshot.trustedAuthors;
+        if (updatedResult != null) {
+          _result = updatedResult;
+        }
+      });
+      if (updatedResult != null) {
+        unawaited(_loadEngagement(updatedResult));
+      }
     } catch (_) {
       _message('Could not load your Web of Trust. The filter stayed off.');
     } finally {
@@ -168,9 +324,18 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
     }
   }
 
-  bool _passesNameFilter(FeedResult result, String pubkey) =>
-      (!_namedOnly || result.profiles.containsKey(pubkey)) &&
-      (_trustedAuthors?.contains(pubkey) ?? true);
+  bool _passesNameFilter(FeedResult result, String pubkey) {
+    final lower = pubkey.toLowerCase();
+    final muted = _wotSnapshot?.mutedAuthors ??
+        InteractionsScope.of(context)?.wotSnapshot?.mutedAuthors;
+    if (muted != null && muted.contains(lower)) return false;
+    final hasProfile =
+        result.profiles.containsKey(pubkey) || result.profiles.containsKey(lower);
+    if (_namedOnly && !hasProfile) return false;
+    final trusted = _trustedAuthors;
+    if (trusted != null && !trusted.contains(lower)) return false;
+    return true;
+  }
 
   Widget _connectPrompt(TextTheme textTheme) {
     final tokens = context.tokens;
@@ -189,9 +354,9 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
             ),
             const SizedBox(height: 12),
             Text(
-              'MolStr does not connect automatically on startup. Loading the '
-              'feed contacts only the relays listed below and verifies the '
-              'signature on every note.',
+              'Connect to your configured relays to load recent notes and '
+              'verify every signature. Once connected, MolStr restores your '
+              'relay session automatically on future launches.',
               style: textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
               textAlign: TextAlign.center,
             ),
@@ -521,10 +686,17 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
         ),
         const Divider(height: 20),
         if (feedItems.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 48),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 16),
             child: Center(
-              child: Text('No matching notes returned from these relays.'),
+              child: Text(
+                _trustedAuthors != null &&
+                        (_wotSnapshot?.directFollows.isEmpty ?? false)
+                    ? 'Your follow list has no accounts yet. Follow people to '
+                        'populate your Web of Trust feed.'
+                    : 'No matching notes returned from these relays.',
+                textAlign: TextAlign.center,
+              ),
             ),
           )
         else ...[

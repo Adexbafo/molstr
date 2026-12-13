@@ -13,17 +13,27 @@ class ZapInvoicePreflight {
   final String paymentHash;
 }
 
-/// Preliminary, fail-closed checks for an outgoing zap invoice.
-///
-/// This is NOT BOLT11 signature verification or payee authentication. The
-/// Lightning wallet must independently validate the invoice before paying it.
-/// Do not use this to authorize a receipt or an automatic wallet payment.
-/// [requestJson] must be the exact UTF-8 string sent in the LNURL `nostr`
-/// parameter, not a decoded and re-serialized copy.
-ZapInvoicePreflight preflightZapInvoice({
+/// Parsed BOLT11 payment fields after amount, network, expiry, and structural
+/// non-conflicting description checks. Does NOT verify BOLT11 node signature.
+class Bolt11PaymentPreflight {
+  const Bolt11PaymentPreflight({
+    required this.network,
+    required this.paymentHash,
+    this.descriptionHash,
+    this.literalDescription,
+  });
+
+  final ZapInvoiceNetwork network;
+  final String paymentHash;
+  final String? descriptionHash;
+  final String? literalDescription;
+}
+
+/// Parses and validates BOLT11 amount, network, payment hash, expiry, and
+/// mutually-exclusive description (`d`) or description-hash (`h`) fields.
+Bolt11PaymentPreflight preflightBolt11PaymentFields({
   required String invoice,
   required int expectedMsats,
-  required String requestJson,
   DateTime? now,
 }) {
   if (invoice.length > 4096 || expectedMsats <= 0) {
@@ -80,6 +90,7 @@ ZapInvoicePreflight preflightZapInvoice({
   var offset = 7;
   String? paymentHash;
   String? descriptionHash;
+  String? literalDescription;
   var descriptionCount = 0;
   int? expiry;
   while (offset < end) {
@@ -116,6 +127,15 @@ ZapInvoicePreflight preflightZapInvoice({
       }
     } else if (type == 13) {
       descriptionCount++;
+      if (descriptionCount > 1) {
+        throw const FormatException('Duplicate invoice description.');
+      }
+      final bytes = Nip19.convertBits(data: field, from: 5, to: 8, pad: false);
+      try {
+        literalDescription = utf8.decode(bytes);
+      } catch (_) {
+        throw const FormatException('Invalid UTF-8 invoice description.');
+      }
     } else if (type == 6) {
       if (expiry != null || length > 12) {
         throw const FormatException('Invalid invoice expiry.');
@@ -128,16 +148,58 @@ ZapInvoicePreflight preflightZapInvoice({
     }
   }
 
-  final requestHash = sha256.convert(utf8.encode(requestJson)).toString();
-  if (paymentHash == null ||
-      descriptionHash == null ||
-      descriptionCount != 0 ||
-      descriptionHash != requestHash) {
+  final hasExclusiveHash = descriptionHash != null && descriptionCount == 0;
+  final hasExclusiveLiteral =
+      descriptionHash == null && descriptionCount == 1 && literalDescription != null;
+  if (paymentHash == null || (!hasExclusiveHash && !hasExclusiveLiteral)) {
     throw const FormatException('Invoice does not commit to the zap request.');
   }
   final current = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
   if (timestamp > current + 60 || current >= timestamp + (expiry ?? 3600)) {
     throw const FormatException('Invoice is expired or dated in the future.');
   }
-  return ZapInvoicePreflight(network: network, paymentHash: paymentHash);
+  return Bolt11PaymentPreflight(
+    network: network,
+    paymentHash: paymentHash,
+    descriptionHash: descriptionHash,
+    literalDescription: literalDescription,
+  );
+}
+
+/// Preliminary, fail-closed checks for an outgoing zap invoice.
+///
+/// This is NOT BOLT11 signature verification or payee authentication. The
+/// Lightning wallet must independently validate the invoice before paying it.
+/// Do not use this to authorize a receipt or an automatic wallet payment.
+/// [requestJson] must be the exact UTF-8 string sent in the LNURL `nostr`
+/// parameter, not a decoded and re-serialized copy.
+///
+/// Accepts either BOLT11 `h` (`SHA256(requestJson)`) or BOLT11 `d` equal to
+/// the exact `requestJson` string (used by providers such as Wallet of Satoshi
+/// that embed the signed NIP-57 request directly as the UTF-8 description).
+ZapInvoicePreflight preflightZapInvoice({
+  required String invoice,
+  required int expectedMsats,
+  required String requestJson,
+  DateTime? now,
+}) {
+  final parsed = preflightBolt11PaymentFields(
+    invoice: invoice,
+    expectedMsats: expectedMsats,
+    now: now,
+  );
+  final requestHash = sha256.convert(utf8.encode(requestJson)).toString();
+  final commitsByHash = parsed.descriptionHash != null &&
+      parsed.literalDescription == null &&
+      parsed.descriptionHash == requestHash;
+  final commitsByLiteral = parsed.descriptionHash == null &&
+      parsed.literalDescription != null &&
+      parsed.literalDescription == requestJson;
+  if (!commitsByHash && !commitsByLiteral) {
+    throw const FormatException('Invoice does not commit to the zap request.');
+  }
+  return ZapInvoicePreflight(
+    network: parsed.network,
+    paymentHash: parsed.paymentHash,
+  );
 }

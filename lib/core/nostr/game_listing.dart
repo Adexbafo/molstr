@@ -1,8 +1,44 @@
 
 import 'package:flutter/foundation.dart';
 
+import 'http_url_policy.dart';
 import 'nostr_event.dart';
 import 'safe_json.dart';
+
+final RegExp _nip89TemplateTail = RegExp(
+  r'(?:/(?:n|e|p|a))?/<bech32>/?$',
+  caseSensitive: false,
+);
+final RegExp _nip89QueryTemplate = RegExp(
+  r'([?&])[^=&]+=<bech32>(?:&|$)',
+  caseSensitive: false,
+);
+
+/// Extracts a safe, launchable URL from a NIP-89 tag or metadata field,
+/// stripping `<bech32>` handler placeholders (e.g. `.../app.html/n/<bech32>` ->
+/// `.../app.html`) so standalone games open cleanly in an external browser.
+@visibleForTesting
+String? sanitizePlayableGameUrl(String? raw, {bool allowOnion = true}) {
+  if (raw == null) return null;
+  var value = raw.trim();
+  if (value.isEmpty) return null;
+
+  if (value.toLowerCase().contains('<bech32>')) {
+    value = value.replaceFirst(_nip89TemplateTail, '');
+    value = value.replaceAllMapped(_nip89QueryTemplate, (m) {
+      return m.group(1) == '?' ? '?' : '';
+    });
+    if (value.endsWith('?') || value.endsWith('&')) {
+      value = value.substring(0, value.length - 1);
+    }
+    if (value.toLowerCase().contains('<bech32>')) {
+      return null;
+    }
+    if (value.isEmpty) return null;
+  }
+
+  return tryNormalizeRemoteHttpsUrl(value, allowOnion: allowOnion);
+}
 
 class GameListing {
   const GameListing({
@@ -34,14 +70,15 @@ class GameListing {
   String get address => '31990:$developerPubkey:$d';
 
   String? linkFor(TargetPlatform platform) {
-    return switch (platform) {
+    final candidate = switch (platform) {
       TargetPlatform.android => links['android'] ?? links['web'],
       TargetPlatform.iOS => links['ios'] ?? links['web'],
-      TargetPlatform.macOS => links['web'],
-      TargetPlatform.windows => links['web'],
-      TargetPlatform.linux => links['web'],
+      TargetPlatform.macOS => links['macos'] ?? links['web'],
+      TargetPlatform.windows => links['windows'] ?? links['web'],
+      TargetPlatform.linux => links['linux'] ?? links['web'],
       _ => links['web'],
     };
+    return sanitizePlayableGameUrl(candidate);
   }
 
   static GameListing? fromEvent(NostrEvent event) {
@@ -84,11 +121,45 @@ class GameListing {
     };
 
     final parsedLinks = <String, String>{};
+    var webFromTemplate = false;
     for (final tag in event.tags) {
-      if (tag.length < 2 || !linkKeys.contains(tag[0])) continue;
-      final key = tag[0] == 'website' || tag[0] == 'url' ? 'web' : tag[0];
-      final value = tag[1].trim();
-      if (value.isNotEmpty) parsedLinks[key] = value;
+      if (tag.length < 2) continue;
+      if (linkKeys.contains(tag[0])) {
+        final key = tag[0] == 'website' || tag[0] == 'url' ? 'web' : tag[0];
+        final rawValue = tag[1].trim();
+        final cleaned = sanitizePlayableGameUrl(rawValue);
+        if (cleaned != null) {
+          final isTemplate = rawValue.toLowerCase().contains('<bech32>');
+          if (!parsedLinks.containsKey(key) ||
+              (key == 'web' && webFromTemplate && !isTemplate)) {
+            parsedLinks[key] = cleaned;
+            if (key == 'web') webFromTemplate = isTemplate;
+          }
+        }
+      } else if (tag[0] == 'r') {
+        // NIP-89 handlers frequently publish playable URLs in `["r", url]`
+        // alongside `["r", repoUrl, "source"]`. Skip source-code markers.
+        final marker = tag.length >= 3 ? tag[2].trim().toLowerCase() : '';
+        if (marker == 'source' || marker == 'repo' || marker == 'git') {
+          continue;
+        }
+        final cleaned = sanitizePlayableGameUrl(tag[1]);
+        if (cleaned != null && !parsedLinks.containsKey('web')) {
+          parsedLinks['web'] = cleaned;
+        }
+      }
+    }
+
+    // Prefer clean metadata website/web/url over stripped `<bech32>` templates,
+    // or use it as fallback when tags omit `web`.
+    for (final metaKey in const ['website', 'web', 'url']) {
+      final cleaned = sanitizePlayableGameUrl(readMeta(metaKey));
+      if (cleaned != null &&
+          (!parsedLinks.containsKey('web') || webFromTemplate)) {
+        parsedLinks['web'] = cleaned;
+        webFromTemplate = false;
+        break;
+      }
     }
 
     return GameListing(

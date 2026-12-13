@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../network/tor_proxy_service.dart';
 import '../text/hashtags.dart';
+import 'feed_curation.dart';
 import 'identity_service.dart';
 import 'nip19.dart';
 import 'nostr_event.dart';
@@ -25,6 +26,8 @@ class Interactions {
     required this.canSign,
     this.torProxyService,
     this.onPublished,
+    this.wotSnapshot,
+    this.onWotUpdated,
   });
 
   final IdentityService identityService;
@@ -34,6 +37,8 @@ class Interactions {
   final bool canSign;
   final TorProxyService? torProxyService;
   final VoidCallback? onPublished;
+  final WebOfTrustSnapshot? wotSnapshot;
+  final void Function(WebOfTrustSnapshot snapshot)? onWotUpdated;
 
   static const likedKey = 'interactions.liked';
   static const repostedKey = 'interactions.reposted';

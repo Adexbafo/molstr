@@ -445,6 +445,20 @@ class _ProfilePageState extends State<ProfilePage>
                                 relayService: widget.relayService,
                                 relays: widget.relays,
                               ),
+                              if (InteractionsScope.of(context)?.wotSnapshot
+                                  case final wot?) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Web of Trust · '
+                                  '${wot.directFollows.length} direct · '
+                                  '${wot.secondHopCount} extended',
+                                  style: tabularStyle(
+                                    textTheme.bodySmall?.copyWith(
+                                      color: tokens.statusSecure,
+                                    ),
+                                  ),
+                                ),
+                              ],
                               if (profile?.about != null) ...[
                                 const SizedBox(height: 8),
                                 Text(

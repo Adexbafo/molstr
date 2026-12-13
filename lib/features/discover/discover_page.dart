@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../core/nostr/feed_curation.dart';
+import '../../core/nostr/interactions.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/note_engagement.dart';
 import '../../core/nostr/relay_service.dart';
@@ -86,7 +87,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
   }
 
   bool _passesFilters(NostrEvent note) {
-    if (_trustedAuthors?.contains(note.pubkey) ?? false) return true;
+    final lower = note.pubkey.toLowerCase();
+    final muted = InteractionsScope.of(context)?.wotSnapshot?.mutedAuthors;
+    if (muted != null && muted.contains(lower)) return false;
+    if (_trustedAuthors?.contains(lower) ?? false) return true;
     final signals = spamSignalsFor(
       note: note,
       result: FeedResult(
@@ -165,19 +169,23 @@ class _DiscoverPageState extends State<DiscoverPage> {
         });
         return;
       }
-      final trusted = await loadTrustSet(
+      final interactions = InteractionsScope.of(context);
+      final snapshot = await loadWebOfTrustSnapshot(
         relayService: widget.relayService,
         viewer: viewer,
         relays: widget.relays,
+        preferences: interactions?.preferences,
+        includeDirectoryRelays: true,
       );
       if (!mounted) return;
-      if (trusted == null) {
+      if (snapshot == null) {
         setState(() {
           _trustFailed = true;
           _trustedAuthors = null;
         });
       } else {
-        setState(() => _trustedAuthors = trusted);
+        interactions?.onWotUpdated?.call(snapshot);
+        setState(() => _trustedAuthors = snapshot.trustedAuthors);
       }
     } catch (_) {
       if (!mounted) return;

@@ -1,9 +1,13 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/media/video_policy.dart';
 import '../../core/nostr/blossom.dart';
 import '../../core/nostr/identity_service.dart';
+import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../core/text/hashtags.dart';
 import '../../ui/widgets/emoji_picker.dart';
@@ -55,6 +59,8 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
   bool _publishing = false;
   bool _attaching = false;
   String _blossomServer = 'https://blossom.primal.net';
+  NostrEvent? _cachedSignedEvent;
+  String? _cachedDraftKey;
 
   List<String> _hashtags = const [];
 
@@ -375,7 +381,11 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
       tags = hashtagTags;
     }
 
-    if (kind == 1 && _powBits >= 20) {
+    final draftKey = jsonEncode([_mode, kind, content, tags, _powBits]);
+    final reuseSigned =
+        _cachedSignedEvent != null && _cachedDraftKey == draftKey;
+
+    if (!reuseSigned && kind == 1 && _powBits >= 20) {
       final proceed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -400,25 +410,39 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
     setState(() => _publishing = true);
 
     try {
-      final event = kind == 1 && _powBits > 0
-          ? await widget.identityService.signMinedTextNote(
-              content: content,
-              tags: tags,
-              bits: _powBits,
-            )
-          : await widget.identityService.signEvent(
-              kind: kind,
-              content: content,
-              tags: tags,
-            );
+      final NostrEvent event;
+      if (reuseSigned) {
+        event = _cachedSignedEvent!;
+      } else {
+        event = kind == 1 && _powBits > 0
+            ? await widget.identityService.signMinedTextNote(
+                content: content,
+                tags: tags,
+                bits: _powBits,
+              )
+            : await widget.identityService.signEvent(
+                kind: kind,
+                content: content,
+                tags: tags,
+              );
+        _cachedSignedEvent = event;
+        _cachedDraftKey = draftKey;
+      }
       if (!mounted) return;
       final results =
           await widget.relayService.publishEvent(event, widget.relays);
       if (!mounted) return;
 
       final okCount = results.values.where((value) => value == 'ok').length;
+      if (okCount > 0) {
+        _cachedSignedEvent = null;
+        _cachedDraftKey = null;
+      }
+      // Clear _publishing BEFORE showing the result dialog so the background
+      // Publish button never stays stuck spinning behind the modal.
+      setState(() => _publishing = false);
 
-      await showDialog<void>(
+      final retryRequested = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: Text(
@@ -438,17 +462,22 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
               if (okCount == 0) ...[
                 const SizedBox(height: 12),
                 const Text(
-                  'The note was not distributed. Check relay URLs and '
-                  'connection, then try again.',
+                  'The note is already signed and ready. Check your relay '
+                  'connection (or Tor circuit) and tap Retry publish.',
                 ),
               ],
             ],
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(context).pop(),
+              onPressed: () => Navigator.of(context).pop(false),
               child: const Text('Close'),
             ),
+            if (okCount == 0)
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: const Text('Retry publish'),
+              ),
           ],
         ),
       );
@@ -456,8 +485,8 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
       if (!mounted) return;
       if (okCount > 0) {
         Navigator.of(context).pop(true);
-      } else {
-        setState(() => _publishing = false);
+      } else if (retryRequested == true) {
+        unawaited(_publish());
       }
     } on NotePowException catch (error) {
       if (!mounted) return;
@@ -469,7 +498,8 @@ class _NoteComposerPageState extends State<NoteComposerPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Could not sign or publish. Is a local key connected?',
+            'Could not sign or publish. Check your signer (local key, Amber, '
+            'or bunker) and relay connection.',
           ),
         ),
       );

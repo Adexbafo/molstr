@@ -9,6 +9,7 @@ import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../core/payments/lnurl.dart';
+import '../../core/payments/zap_outgoing_invoice_inspection.dart';
 import '../../core/payments/zap_provider_https.dart';
 import '../../core/payments/zap_provider_resolver.dart';
 import '../../core/payments/zap_service.dart';
@@ -98,6 +99,8 @@ class _ZapSheetState extends State<ZapSheet> {
   String _error = '';
   String _invoice = '';
   int _sats = 0;
+  ExternalZapCommitmentKind _commitmentKind =
+      ExternalZapCommitmentKind.nip57RequestCommitted;
   ZapExternalRequestControl? _activeControl;
 
   @override
@@ -145,7 +148,7 @@ class _ZapSheetState extends State<ZapSheet> {
     });
 
     try {
-      final invoice = await acquireExternalWalletZapInvoice(
+      final quote = await acquireExternalWalletZapQuote(
         sats: sats,
         comment: comment,
         recipientLud16: widget.recipientLud16,
@@ -185,7 +188,8 @@ class _ZapSheetState extends State<ZapSheet> {
       _activeControl = null;
       setState(() {
         _phase = 'invoice';
-        _invoice = invoice;
+        _invoice = quote.invoice;
+        _commitmentKind = quote.commitmentKind;
         _sats = sats;
       });
     } on FormatException catch (error) {
@@ -416,6 +420,29 @@ class _ZapSheetState extends State<ZapSheet> {
                     ],
                   ),
                   const SizedBox(height: 12),
+                  if (_commitmentKind ==
+                      ExternalZapCommitmentKind.providerProxied) ...[
+                    Text(
+                      'Verified mainnet BOLT11 signature, exact amount, and expiry. '
+                      'This provider proxies an upstream wallet description hash '
+                      '(zap receipt publication is handled by ${widget.recipientLud16.split('@').last}).',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: tokens.statusWarning,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ] else if (_commitmentKind ==
+                      ExternalZapCommitmentKind.standardLnurlPay) ...[
+                    Text(
+                      'Standard Lightning tip: this address does not advertise '
+                      'NIP-57 zap receipts, so payment sends sats directly without '
+                      'publishing a Nostr zap receipt.',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: tokens.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   Text(
                     'Connected-wallet zap payments remain disabled while automatic '
                     'coordinator and device safety checks are under review. '
@@ -437,6 +464,19 @@ class _ZapSheetState extends State<ZapSheet> {
                       size: 40, color: Theme.of(context).colorScheme.error),
                   const SizedBox(height: 12),
                   Text(_error),
+                  if ((widget.torProxyService?.config.enabled ?? false) &&
+                      (_error.contains('(403)') ||
+                          _error.contains('(429)'))) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'The provider firewall blocked or rate-limited this Tor exit '
+                      'node. Request a New Identity in Orbot to rotate Tor circuits, '
+                      'then tap Retry.',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: tokens.textMuted,
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 16),
                   Wrap(
                     spacing: 8,

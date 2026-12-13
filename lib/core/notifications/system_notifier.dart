@@ -55,24 +55,28 @@ class SystemNotifier {
     const linuxInit = LinuxInitializationSettings(
       defaultActionName: 'Open MolStr',
     );
-    await _plugin.initialize(
-      settings: const InitializationSettings(
-        android: androidInit,
-        linux: linuxInit,
-      ),
-      onDidReceiveNotificationResponse: (details) {
-        onNotificationTap?.call();
-      },
-    );
-    if (Platform.isAndroid) {
-      // Android 13+ requires the runtime permission before any notification
-      // is visible; on older versions this resolves immediately.
-      await _plugin
-          .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>()
-          ?.requestNotificationsPermission();
+    try {
+      await _plugin.initialize(
+        settings: const InitializationSettings(
+          android: androidInit,
+          linux: linuxInit,
+        ),
+        onDidReceiveNotificationResponse: (details) {
+          onNotificationTap?.call();
+        },
+      );
+      if (Platform.isAndroid) {
+        // Android 13+ requires the runtime permission before any notification
+        // is visible; on older versions this resolves immediately.
+        await _plugin
+            .resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin>()
+            ?.requestNotificationsPermission();
+      }
+      _initialized = true;
+    } catch (_) {
+      // Headless Linux / widget tests may lack a registered platform plugin.
     }
-    _initialized = true;
   }
 
   /// Shows one grouped notification; silently no-ops when unsupported.

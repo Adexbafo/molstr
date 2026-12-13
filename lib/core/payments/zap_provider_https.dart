@@ -139,6 +139,21 @@ class ZapProviderHttpsLookup
     return _HttpsOperation(this, url, approvedInvoiceCallback: true);
   }
 
+  /// Pinned HTTPS transport for a standard LUD-06 / LUD-16 callback when the
+  /// recipient Lightning address does not support NIP-57 Nostr zaps.
+  ZapProviderLookupOperation startStandardLnurlCallback({
+    required Uri callback,
+    required int amountMsats,
+    String? comment,
+  }) {
+    final url = buildStandardLnurlCallbackUri(
+      callback: callback,
+      amountMsats: amountMsats,
+      comment: comment,
+    );
+    return _HttpsOperation(this, url, approvedInvoiceCallback: true);
+  }
+
   static Future<List<InternetAddress>> _systemResolve(String host) =>
       InternetAddress.lookup(host, type: InternetAddressType.any);
   static Future<ConnectionTask<Socket>> _systemConnect(
@@ -181,6 +196,48 @@ Uri buildZapInvoiceCallbackUri({
         ...existing,
         'amount': amountMsats.toString(),
         'nostr': requestJson,
+      },
+    );
+    if (url.toString().length > 65536) {
+      throw const FormatException('Invoice callback request is too large.');
+    }
+    return url;
+  } on FormatException {
+    rethrow;
+  } catch (_) {
+    throw const FormatException('Invalid invoice callback request.');
+  }
+}
+
+/// Builds a bounded standard LUD-06 / LUD-16 callback request URL (`amount` +
+/// optional `comment` without `nostr`).
+Uri buildStandardLnurlCallbackUri({
+  required Uri callback,
+  required int amountMsats,
+  String? comment,
+}) {
+  try {
+    final trimmedComment = comment?.trim() ?? '';
+    if (!isSafeZapInvoiceCallbackUri(callback) ||
+        amountMsats <= 0 ||
+        amountMsats > 2100000000000000000 ||
+        trimmedComment.length > 560) {
+      throw const FormatException('Invalid invoice callback request.');
+    }
+    final existing = callback.queryParametersAll;
+    if (existing.keys.any(
+      (key) =>
+          key.toLowerCase() == 'amount' ||
+          key.toLowerCase() == 'nostr' ||
+          key.toLowerCase() == 'comment',
+    )) {
+      throw const FormatException('Conflicting invoice callback parameters.');
+    }
+    final url = callback.replace(
+      queryParameters: <String, dynamic>{
+        ...existing,
+        'amount': amountMsats.toString(),
+        if (trimmedComment.isNotEmpty) 'comment': trimmedComment,
       },
     );
     if (url.toString().length > 65536) {

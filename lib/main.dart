@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/navigation/molstr_tab.dart';
 import 'core/notifications/system_notifier.dart';
+import 'core/nostr/feed_curation.dart';
 import 'core/nostr/identity_service.dart';
 import 'core/nostr/interactions.dart';
 import 'core/nostr/relay_service.dart';
@@ -24,6 +25,7 @@ import 'features/tools/tools_page.dart';
 import 'features/wallet/wallet_page.dart';
 import 'ui/shell/adaptive_shell.dart';
 import 'ui/theme/app_theme.dart';
+import 'ui/theme/system_font_resolver.dart';
 import 'ui/widgets/account_switcher_sheet.dart';
 import 'features/discover/discover_page.dart';
 
@@ -32,6 +34,7 @@ const _fontKey = 'appearance.font';
 const _fontScaleKey = 'appearance.fontScale';
 const _imagesKey = 'privacy.loadImages';
 const _introDoneKey = 'onboarding.introDone';
+const _homeConnectedKey = 'molstr.home.connected';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -61,10 +64,16 @@ class MolStrApp extends StatefulWidget {
     super.key,
     required this.preferences,
     required this.torProxyService,
+    @visibleForTesting this.relayServiceOverride,
+    @visibleForTesting this.identityServiceOverride,
   });
 
   final SharedPreferences preferences;
   final TorProxyService torProxyService;
+  @visibleForTesting
+  final RelayService? relayServiceOverride;
+  @visibleForTesting
+  final IdentityService? identityServiceOverride;
 
   @override
   State<MolStrApp> createState() => _MolStrAppState();
@@ -83,7 +92,8 @@ class _MolStrAppState extends State<MolStrApp> {
   @override
   void initState() {
     super.initState();
-    _relayService = RelayService(preferences: widget.preferences);
+    _relayService =
+        widget.relayServiceOverride ?? RelayService(preferences: widget.preferences);
     // Beta day-2 request: fresh installs follow the OS light/dark theme;
     // existing users keep their saved choice.
     _preset = _readEnum(
@@ -117,6 +127,18 @@ class _MolStrAppState extends State<MolStrApp> {
     _loadImages = widget.preferences.getBool(_imagesKey) ?? false;
     _introDone = widget.preferences.getBool(_introDoneKey) ?? false;
     _relays = _relayService.loadRelays();
+    unawaited(_detectSystemFont());
+  }
+
+  Future<void> _detectSystemFont() async {
+    final family = await SystemFontResolver.detect();
+    if (family == null || family == MolStrTheme.detectedSystemFontFamily) {
+      return;
+    }
+    MolStrTheme.detectedSystemFontFamily = family;
+    if (mounted && _font == MolStrFont.system) {
+      setState(() {});
+    }
   }
 
   /// First-run intro finished: never show it again on this device.
@@ -213,6 +235,7 @@ class _MolStrAppState extends State<MolStrApp> {
         onMergeRelays: _mergeRelays,
         preferences: widget.preferences,
         torProxyService: widget.torProxyService,
+        identityServiceOverride: widget.identityServiceOverride,
       );
 
   @override
@@ -265,6 +288,7 @@ class MolStrShell extends StatefulWidget {
     required this.onMergeRelays,
     required this.preferences,
     required this.torProxyService,
+    @visibleForTesting this.identityServiceOverride,
   });
 
   final MolStrPreset preset;
@@ -283,13 +307,15 @@ class MolStrShell extends StatefulWidget {
   final Future<int> Function(List<String>) onMergeRelays;
   final SharedPreferences preferences;
   final TorProxyService torProxyService;
+  @visibleForTesting
+  final IdentityService? identityServiceOverride;
 
   @override
   State<MolStrShell> createState() => _MolStrShellState();
 }
 
 class _MolStrShellState extends State<MolStrShell> {
-  final _identityService = IdentityService();
+  late final IdentityService _identityService;
 
   int _index = 0;
   // Bottom-bar highlight: last primary tab shown (Games/Settings don't
@@ -298,12 +324,18 @@ class _MolStrShellState extends State<MolStrShell> {
   int _feedRefreshToken = 0;
   int _profileRefreshToken = 0;
   Identity? _identity;
+  WebOfTrustSnapshot? _wotSnapshot;
+  int _wotGeneration = 0;
   bool _identityLoading = true;
   String? _identityError;
 
   @override
   void initState() {
     super.initState();
+    _identityService = widget.identityServiceOverride ?? IdentityService();
+    if (widget.preferences.getBool(_homeConnectedKey) ?? false) {
+      _feedRefreshToken = 1;
+    }
     UnreadInbox.instance.addListener(_handleUnread);
     UnreadInbox.instance.activeDestination = _index;
     _loadIdentity();
@@ -453,6 +485,34 @@ class _MolStrShellState extends State<MolStrShell> {
     );
   }
 
+  void _markHomeConnected() {
+    if (!(widget.preferences.getBool(_homeConnectedKey) ?? false)) {
+      unawaited(widget.preferences.setBool(_homeConnectedKey, true));
+    }
+  }
+
+  void _updateWotSnapshot(WebOfTrustSnapshot snapshot) {
+    if (!mounted) return;
+    if (_identity?.pubkey.toLowerCase() != snapshot.viewerPubkey) return;
+    setState(() => _wotSnapshot = snapshot);
+  }
+
+  Future<void> _syncWotFor(String pubkey) async {
+    final generation = ++_wotGeneration;
+    try {
+      final loaded = await loadWebOfTrustSnapshot(
+        relayService: widget.relayService,
+        viewer: pubkey,
+        relays: widget.relays,
+        preferences: widget.preferences,
+        includeDirectoryRelays: true,
+      );
+      if (!mounted || generation != _wotGeneration || loaded == null) return;
+      if (_identity?.pubkey.toLowerCase() != loaded.viewerPubkey) return;
+      setState(() => _wotSnapshot = loaded);
+    } catch (_) {}
+  }
+
   Future<void> _loadIdentity() async {
     setState(() {
       _identityLoading = true;
@@ -464,17 +524,38 @@ class _MolStrShellState extends State<MolStrShell> {
       if (!mounted) {
         return;
       }
+      final cachedWot = identity != null
+          ? WebOfTrustSnapshot.loadFromPreferences(
+              widget.preferences,
+              identity.pubkey,
+            )
+          : null;
+      if (identity != null) {
+        _markHomeConnected();
+      }
       setState(() {
         _identity = identity;
+        _wotSnapshot = cachedWot;
         _identityLoading = false;
+        // Ensure cold start with an active account or prior session connects
+        // automatically instead of returning to the initial connect prompt.
+        if ((identity != null ||
+                (widget.preferences.getBool(_homeConnectedKey) ?? false)) &&
+            _feedRefreshToken == 0) {
+          _feedRefreshToken = 1;
+        }
       });
       UnreadInbox.instance.activeDestination = _index;
+      if (identity != null) {
+        unawaited(_syncWotFor(identity.pubkey));
+      }
     } catch (_) {
       if (!mounted) {
         return;
       }
       setState(() {
         _identity = null;
+        _wotSnapshot = null;
         _identityLoading = false;
         _identityError = 'Could not read identity from secure storage.';
       });
@@ -498,6 +579,7 @@ class _MolStrShellState extends State<MolStrShell> {
     }
     if (saved == true) {
       await _loadIdentity();
+      if (mounted) _refreshAfterAction();
     }
   }
 
@@ -665,6 +747,8 @@ class _MolStrShellState extends State<MolStrShell> {
       preferences: widget.preferences,
       canSign: _identity != null,
       torProxyService: widget.torProxyService,
+      wotSnapshot: _wotSnapshot,
+      onWotUpdated: _updateWotSnapshot,
       // Interactions update their own controls; don't replace the feed while
       // the user is reading a thread or returning from a signer.
       onPublished: () => _refreshAfterAction(refreshFeed: false),
@@ -682,6 +766,7 @@ class _MolStrShellState extends State<MolStrShell> {
           loadImages: widget.loadImages,
           refreshToken: _feedRefreshToken,
           viewerPubkey: _identity?.pubkey,
+          onConnected: _markHomeConnected,
         ),
         DiscoverPage(
           key: ValueKey(('discover', widget.relays.join('\n'))),

@@ -123,6 +123,16 @@ class _GlobalRelaysPageState extends State<_GlobalRelaysPage> {
     );
   }
 
+  Future<void> _resetDefaults() async {
+    final defaults = List<String>.from(UserRelayService.defaultGlobalRelays);
+    setState(() => _relays = defaults);
+    await widget.service.saveGlobalRelays(defaults);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Global relays reset to defaults.')),
+    );
+  }
+
   void _add() {
     final raw = _controller.text.trim();
     if (raw.isEmpty) return;
@@ -152,6 +162,15 @@ class _GlobalRelaysPageState extends State<_GlobalRelaysPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Text(
+                  'Directory and fallback relays used to discover NIP-65 relay '
+                  'lists, author profiles, and Web of Trust follow graphs.',
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: tokens.textMuted),
+                ),
+                const SizedBox(height: 12),
                 Row(
                   children: [
                     Expanded(
@@ -171,7 +190,7 @@ class _GlobalRelaysPageState extends State<_GlobalRelaysPage> {
                 ),
                 const SizedBox(height: 16),
                 if (_relays.isEmpty)
-                  const Text('No global relays yet.')
+                  const Text('No global relays configured.')
                 else
                   for (final relay in _relays)
                     Padding(
@@ -194,10 +213,21 @@ class _GlobalRelaysPageState extends State<_GlobalRelaysPage> {
                       ),
                     ),
                 const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: _save,
-                  icon: const Icon(Icons.save_outlined),
-                  label: const Text('Save'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _save,
+                      icon: const Icon(Icons.save_outlined),
+                      label: const Text('Save'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _resetDefaults,
+                      icon: const Icon(Icons.restore),
+                      label: const Text('Reset to defaults'),
+                    ),
+                  ],
                 ),
               ],
             ),

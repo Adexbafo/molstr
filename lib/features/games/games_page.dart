@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -507,6 +507,12 @@ class _GameCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final rawLink = game.linkFor(defaultTargetPlatform);
+    final hasPlayableLink = tryNormalizeRemoteHttpsUrl(
+          rawLink,
+          allowOnion: TorProxyService.isTorRoutingActive,
+        ) !=
+        null;
     final rating = engagement == null
         ? ''
         : engagement!.ratingCount > 0
@@ -567,9 +573,11 @@ class _GameCard extends StatelessWidget {
               runSpacing: 8,
               children: [
                 FilledButton.icon(
-                  onPressed: onTry,
-                  icon: const Icon(Icons.play_arrow),
-                  label: const Text('Try'),
+                  onPressed: hasPlayableLink ? onTry : null,
+                  icon: Icon(
+                    hasPlayableLink ? Icons.play_arrow : Icons.link_off,
+                  ),
+                  label: Text(hasPlayableLink ? 'Try' : 'No web link'),
                 ),
                 OutlinedButton.icon(
                   onPressed: onCommunity,
