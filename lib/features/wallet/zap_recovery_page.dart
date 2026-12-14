@@ -67,9 +67,10 @@ class _ZapRecoveryPageState extends State<ZapRecoveryPage> {
         }
       });
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() => _status =
             'Local journal unavailable. No requests were sent. Check original wallet history; do not retry an uncertain payment.');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

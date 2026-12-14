@@ -65,7 +65,9 @@ class ZapReceiptSession extends ChangeNotifier {
   ZapObservedAggregate? get aggregate {
     if (_disposed ||
         !_age.isRunning ||
-        _age.elapsed >= const Duration(minutes: 2)) return null;
+        _age.elapsed >= const Duration(minutes: 2)) {
+      return null;
+    }
     return _result?.currentAggregate();
   }
 
@@ -129,9 +131,12 @@ class ZapReceiptSession extends ChangeNotifier {
       );
       if (_disposed ||
           revision != _revision ||
-          generation != routing.routingGeneration) return;
-      if (snapshot == null || !snapshot.profiles.inputWithinLimits)
+          generation != routing.routingGeneration) {
+        return;
+      }
+      if (snapshot == null || !snapshot.profiles.inputWithinLimits) {
         throw const FormatException();
+      }
       _blocked.addAll(snapshot.profiles.blockedAuthors);
       _profile = snapshot.profiles.profiles[target.pubkey];
       if (_blocked.contains(target.pubkey) ||
@@ -151,7 +156,9 @@ class ZapReceiptSession extends ChangeNotifier {
       );
       if (_disposed ||
           revision != _revision ||
-          generation != routing.routingGeneration) return;
+          generation != routing.routingGeneration) {
+        return;
+      }
       _result = result;
       _observedAt = DateTime.now();
       _age
@@ -171,9 +178,10 @@ class ZapReceiptSession extends ChangeNotifier {
         });
       }
     } catch (_) {
-      if (!_disposed)
+      if (!_disposed) {
         _message =
             'Receipt check unavailable or incomplete. No subtotal is shown.';
+      }
     } finally {
       _globalBusy = false;
       if (!_disposed) {

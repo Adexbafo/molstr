@@ -60,7 +60,8 @@ class ArticleCard extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(
                   article.summary!,
-                  style: textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
+                  style:
+                      textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
                 ),
               ],
               const SizedBox(height: 12),

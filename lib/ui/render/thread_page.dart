@@ -149,7 +149,8 @@ class _ThreadPageState extends State<ThreadPage> {
           widget.interactions.relays,
           onPartial: (partial) {
             if (!mounted || generation != _engagementGeneration) return;
-            setState(() => _childEngagement = {..._childEngagement, ...partial});
+            setState(
+                () => _childEngagement = {..._childEngagement, ...partial});
           },
         );
         if (!mounted || generation != _engagementGeneration) return;

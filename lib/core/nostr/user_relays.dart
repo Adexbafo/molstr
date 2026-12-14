@@ -169,10 +169,10 @@ class UserRelayService {
     required String pubkey,
     required List<String> selectedRelays,
   }) async {
-    final globalRelays = selectedRelays.isEmpty &&
-            preferences.getStringList(_globalKey) == null
-        ? const <String>[]
-        : loadGlobalRelays();
+    final globalRelays =
+        selectedRelays.isEmpty && preferences.getStringList(_globalKey) == null
+            ? const <String>[]
+            : loadGlobalRelays();
     final queryRelays = <String>{...selectedRelays, ...globalRelays};
     if (queryRelays.isEmpty) return null;
 

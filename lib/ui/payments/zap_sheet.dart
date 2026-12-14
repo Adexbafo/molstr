@@ -222,7 +222,9 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
         target == null ||
         target.kind != 1 ||
         target.pubkey != widget.recipientPubkeyHex ||
-        routing == null) return;
+        routing == null) {
+      return;
+    }
     // An external invoice must never coexist with a connected-wallet attempt.
     _activeControl?.cancel();
     _handoff?.invalidate();

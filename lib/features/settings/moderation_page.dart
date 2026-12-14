@@ -68,9 +68,10 @@ class _ModerationPageState extends State<ModerationPage> {
             : null;
       });
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() =>
             _status = 'Could not refresh lists. Cached entries are retained.');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -108,7 +109,7 @@ class _ModerationPageState extends State<ModerationPage> {
         if (result != ListUpdateResult.published) {
           throw StateError('List update not confirmed');
         }
-        if (mounted)
+        if (mounted) {
           setState(() {
             final values = type == 'person' ? _people : _notes;
             if (add) {
@@ -117,14 +118,17 @@ class _ModerationPageState extends State<ModerationPage> {
               values.remove(value);
             }
           });
+        }
       }
-      if (mounted)
+      if (mounted) {
         setState(() =>
             _status = 'List updated. Return to the feed to apply the change.');
+      }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() => _status =
             'Change not confirmed. Account, private-list permission, or relay access may have changed. Refresh before retrying.');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -169,8 +173,9 @@ class _ModerationPageState extends State<ModerationPage> {
       value = input.startsWith('npub') && type != 'note'
           ? Nip19.hexFromNpub(input)
           : input.toLowerCase();
-      if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(value))
+      if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
         throw const FormatException();
+      }
     } catch (_) {
       setState(() => _status = 'Enter a valid public key or note ID.');
       return;

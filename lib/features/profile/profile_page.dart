@@ -150,7 +150,9 @@ class _ProfilePageState extends State<ProfilePage>
       );
       if (!mounted ||
           generation != _pinGeneration ||
-          widget.identity.pubkey != pubkey) return;
+          widget.identity.pubkey != pubkey) {
+        return;
+      }
       if (pins != null) setState(() => _pinned = pins);
       final result = _result;
       if (result != null) unawaited(_loadEngagement(result));

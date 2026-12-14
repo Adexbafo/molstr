@@ -161,7 +161,8 @@ class _MoneroSheetState extends State<MoneroSheet> {
                   child: LayoutBuilder(
                     builder: (context, constraints) => MolStrQrBox(
                       data: uri,
-                      size: math.min(180.0, math.max(120.0, constraints.maxWidth - 24)),
+                      size: math.min(
+                          180.0, math.max(120.0, constraints.maxWidth - 24)),
                     ),
                   ),
                 ),

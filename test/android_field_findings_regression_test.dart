@@ -893,7 +893,8 @@ void main() {
   });
 
   group('Finding #7 — Note publish retry & cached signed-event reuse', () {
-    test('RelayService.publishEvent automatically retries transient socket drop',
+    test(
+        'RelayService.publishEvent automatically retries transient socket drop',
         () async {
       var connections = 0;
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

@@ -381,8 +381,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
                     child: Text(
                       'Notifications observed on your selected relays. '
                       'Zap notifications are temporarily unavailable.',
-                      style:
-                          textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                      style: textTheme.bodySmall
+                          ?.copyWith(color: tokens.textMuted),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -417,8 +417,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
                       _hideLikelySpam
                           ? '$spamCount hidden · tap to show all'
                           : 'Showing all ($spamCount flagged)',
-                      style:
-                          textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                      style: textTheme.bodySmall
+                          ?.copyWith(color: tokens.textMuted),
                     ),
                   ],
                 ),

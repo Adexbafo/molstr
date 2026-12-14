@@ -130,8 +130,7 @@ ExternalWalletZapInspection? inspectExternalWalletZapInvoice({
       kind = ExternalZapCommitmentKind.standardLnurlPay;
     } else {
       final requestHash = sha256.convert(utf8.encode(requestJson)).toString();
-      final directlyCommitted =
-          (parsed.descriptionHash != null &&
+      final directlyCommitted = (parsed.descriptionHash != null &&
               parsed.literalDescription == null &&
               parsed.descriptionHash == requestHash) ||
           (parsed.descriptionHash == null &&

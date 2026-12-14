@@ -61,12 +61,13 @@ class _HybridBackupPageState extends State<HybridBackupPage>
     _backup = null;
     _backupIdentityGeneration = null;
     _backupPubkey = null;
-    if (mounted)
+    if (mounted) {
       setState(() {
         _savedEnvelope = false;
         _savedRecovery = false;
         _status = message;
       });
+    }
   }
 
   Future<void> _create() async {
@@ -78,8 +79,9 @@ class _HybridBackupPageState extends State<HybridBackupPage>
     HybridBackup? backup;
     try {
       final initialMutation = widget.identityService.mutationGeneration;
-      if (widget.identityService.isMutatingCredentials)
+      if (widget.identityService.isMutatingCredentials) {
         throw StateError('credentials-changing');
+      }
       final before = await widget.identityService.currentIdentity();
       final hex = await widget.identityService.currentNsecHex();
       final after = await widget.identityService.currentIdentity();
@@ -107,7 +109,9 @@ class _HybridBackupPageState extends State<HybridBackupPage>
           generation != _generation ||
           current?.pubkey != before.pubkey ||
           widget.identityService.isMutatingCredentials ||
-          widget.identityService.mutationGeneration != initialMutation) return;
+          widget.identityService.mutationGeneration != initialMutation) {
+        return;
+      }
       setState(() {
         _backup = backup;
         _backupIdentityGeneration = initialMutation;
@@ -117,9 +121,10 @@ class _HybridBackupPageState extends State<HybridBackupPage>
       });
       backup = null;
     } catch (_) {
-      if (mounted && generation == _generation)
+      if (mounted && generation == _generation) {
         setState(() => _status =
             'Backup unavailable. Requires a local key and the bundled native module. No plaintext was exported.');
+      }
     } finally {
       secret?.fillRange(0, secret.length, 0);
       backup?.dispose();
@@ -159,8 +164,9 @@ class _HybridBackupPageState extends State<HybridBackupPage>
                         child: const Text('Choose separate storage'))
                   ],
                 ));
-        if (confirmed != true || !mounted || !identical(backup, _backup))
+        if (confirmed != true || !mounted || !identical(backup, _backup)) {
           return;
+        }
       }
       final active = await widget.identityService.currentIdentity();
       if (!mounted || !identical(backup, _backup)) return;
@@ -194,8 +200,9 @@ class _HybridBackupPageState extends State<HybridBackupPage>
         });
       }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() => _status = 'File export failed or was cancelled.');
+      }
     } finally {
       _fileDialog = false;
       if (mounted) setState(() => _busy = false);
@@ -241,8 +248,9 @@ class _HybridBackupPageState extends State<HybridBackupPage>
           ? 'Recovery failed: wrong files, tampering, or native module unavailable.'
           : 'Recovery authenticated successfully. No key was displayed, imported or sent.');
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() => _status = 'Recovery test failed. No key was imported.');
+      }
     } finally {
       recovery?.fillRange(0, recovery.length, 0);
       secret?.fillRange(0, secret.length, 0);

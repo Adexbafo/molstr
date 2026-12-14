@@ -32,8 +32,9 @@ class BlossomUpload {
       allowOnion: allowOnion,
       allowLoopbackHttp: true,
     );
-    final base =
-        normalizedServer.endsWith('/') ? normalizedServer : '$normalizedServer/';
+    final base = normalizedServer.endsWith('/')
+        ? normalizedServer
+        : '$normalizedServer/';
     final endpoint = Uri.parse(base).resolve('upload');
 
     final sha = sha256.convert(bytes).toString();

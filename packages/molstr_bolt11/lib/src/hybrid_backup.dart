@@ -42,8 +42,9 @@ HybridBackup? createHybridBackup(Uint8List secret) {
           recovery,
           hybridRecoveryKeyLength,
         ) !=
-        1)
+        1) {
       return null;
+    }
     return HybridBackup._(
       Uint8List.fromList(backup.asTypedList(hybridBackupLength)),
       Uint8List.fromList(recovery.asTypedList(hybridRecoveryKeyLength)),
@@ -71,8 +72,9 @@ HybridBackup? createHybridBackup(Uint8List secret) {
 /// Caller owns and must wipe the returned plaintext as soon as possible.
 Uint8List? restoreHybridBackup(Uint8List envelope, Uint8List recoveryKey) {
   if (envelope.length != hybridBackupLength ||
-      recoveryKey.length != hybridRecoveryKeyLength)
+      recoveryKey.length != hybridRecoveryKeyLength) {
     return null;
+  }
   Pointer<Uint8>? backup;
   Pointer<Uint8>? recovery;
   Pointer<Uint8>? output;
@@ -90,8 +92,9 @@ Uint8List? restoreHybridBackup(Uint8List envelope, Uint8List recoveryKey) {
           output,
           32,
         ) !=
-        1)
+        1) {
       return null;
+    }
     return Uint8List.fromList(output.asTypedList(32));
   } catch (_) {
     return null;

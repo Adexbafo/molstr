@@ -141,8 +141,7 @@ class _InspectorBody extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
 
     return Padding(
-      padding:
-          EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 520),
         child: SingleChildScrollView(
@@ -151,99 +150,99 @@ class _InspectorBody extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-          Row(
-            children: [
-              Icon(
-                torEnabled ? Icons.shield : Icons.shield_outlined,
-                size: 18,
-                color: torEnabled ? tokens.statusSecure : tokens.textMuted,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  torEnabled ? 'Routing through Tor' : 'Direct connection',
-                  style: textTheme.titleMedium,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            torEnabled
-                ? 'HTTP and WebSocket traffic go through your SOCKS5 proxy. '
-                    'If the proxy is unavailable, connections fail instead of '
-                    'falling back to a direct route.'
-                : 'Tor is off. Relays can see your IP address. Enable it in '
-                    'Settings → Privacy.',
-            style: textTheme.bodySmall?.copyWith(color: tokens.textMuted),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            'Relays (${relays.length})',
-            style: textTheme.titleSmall,
-          ),
-          const SizedBox(height: 8),
-          if (relays.isEmpty)
-            Text(
-              'No relays configured yet.',
-              style: textTheme.bodySmall?.copyWith(color: tokens.textMuted),
-            )
-          else
-            // Plain Column, NOT a ListView: AlertDialog sizes its content by
-            // intrinsic dimensions and RenderShrinkWrappingViewport throws on
-            // intrinsic queries — the dialog used to fail layout behind the
-            // modal barrier ("app dims and stops responding"). The outer
-            // SingleChildScrollView already handles overflow.
-            for (final relay in relays)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.dns_outlined,
-                      size: 14,
-                      color: tokens.textMuted,
+              Row(
+                children: [
+                  Icon(
+                    torEnabled ? Icons.shield : Icons.shield_outlined,
+                    size: 18,
+                    color: torEnabled ? tokens.statusSecure : tokens.textMuted,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      torEnabled ? 'Routing through Tor' : 'Direct connection',
+                      style: textTheme.titleMedium,
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        relay,
-                        style: tokens.mono.copyWith(
-                          fontSize: 12,
-                          color: textTheme.bodyMedium?.color,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                torEnabled
+                    ? 'HTTP and WebSocket traffic go through your SOCKS5 proxy. '
+                        'If the proxy is unavailable, connections fail instead of '
+                        'falling back to a direct route.'
+                    : 'Tor is off. Relays can see your IP address. Enable it in '
+                        'Settings → Privacy.',
+                style: textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Relays (${relays.length})',
+                style: textTheme.titleSmall,
+              ),
+              const SizedBox(height: 8),
+              if (relays.isEmpty)
+                Text(
+                  'No relays configured yet.',
+                  style: textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                )
+              else
+                // Plain Column, NOT a ListView: AlertDialog sizes its content by
+                // intrinsic dimensions and RenderShrinkWrappingViewport throws on
+                // intrinsic queries — the dialog used to fail layout behind the
+                // modal barrier ("app dims and stops responding"). The outer
+                // SingleChildScrollView already handles overflow.
+                for (final relay in relays)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.dns_outlined,
+                          size: 14,
+                          color: tokens.textMuted,
                         ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            relay,
+                            style: tokens.mono.copyWith(
+                              fontSize: 12,
+                              color: textTheme.bodyMedium?.color,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      onOpenRelaySettings();
+                    },
+                    icon: const Icon(Icons.tune, size: 16),
+                    label: const Text('Relay settings'),
+                  ),
+                  if (onOpenTorSettings != null)
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        onOpenTorSettings!();
+                      },
+                      icon: const Icon(Icons.shield_outlined, size: 16),
+                      label: const Text('Tor settings'),
+                    ),
+                ],
               ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton.tonalIcon(
-                onPressed: () {
-                  Navigator.of(context).pop();
-                  onOpenRelaySettings();
-                },
-                icon: const Icon(Icons.tune, size: 16),
-                label: const Text('Relay settings'),
-              ),
-              if (onOpenTorSettings != null)
-                OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                    onOpenTorSettings!();
-                  },
-                  icon: const Icon(Icons.shield_outlined, size: 16),
-                  label: const Text('Tor settings'),
-                ),
             ],
           ),
-        ],
-      ),
         ),
       ),
     );

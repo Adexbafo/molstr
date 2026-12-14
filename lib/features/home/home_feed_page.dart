@@ -163,8 +163,9 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
 
     var merged = current;
     final primaryBatch = authors.take(50).toList();
-    final secondaryBatch =
-        authors.length > 50 ? authors.skip(50).take(50).toList() : const <String>[];
+    final secondaryBatch = authors.length > 50
+        ? authors.skip(50).take(50).toList()
+        : const <String>[];
 
     try {
       final res1 = await widget.relayService.fetchFeed(
@@ -329,8 +330,8 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
     final muted = _wotSnapshot?.mutedAuthors ??
         InteractionsScope.of(context)?.wotSnapshot?.mutedAuthors;
     if (muted != null && muted.contains(lower)) return false;
-    final hasProfile =
-        result.profiles.containsKey(pubkey) || result.profiles.containsKey(lower);
+    final hasProfile = result.profiles.containsKey(pubkey) ||
+        result.profiles.containsKey(lower);
     if (_namedOnly && !hasProfile) return false;
     final trusted = _trustedAuthors;
     if (trusted != null && !trusted.contains(lower)) return false;

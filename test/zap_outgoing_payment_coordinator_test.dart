@@ -626,7 +626,9 @@ void main() {
           if ({
             'lib/core/payments/guarded_nwc_runtime.dart',
             'lib/ui/payments/connected_zap_sheet.dart',
-          }.contains(normalized)) continue;
+          }.contains(normalized)) {
+            continue;
+          }
           final content = entity.readAsStringSync();
           expect(
             content,

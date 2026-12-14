@@ -1,4 +1,3 @@
-
 import 'package:flutter/foundation.dart';
 
 import 'http_url_policy.dart';

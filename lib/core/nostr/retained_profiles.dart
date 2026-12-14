@@ -31,10 +31,13 @@ class RetainedProfiles {
   void _retain(NostrEvent event) {
     if (event.kind != 0 ||
         event.content.length > 8192 ||
-        ProfileMetadata.fromKind0(event) == null) return;
-    final previous = _events[event.pubkey];
-    if (previous != null && !isPreferredReplaceableEvent(event, previous))
+        ProfileMetadata.fromKind0(event) == null) {
       return;
+    }
+    final previous = _events[event.pubkey];
+    if (previous != null && !isPreferredReplaceableEvent(event, previous)) {
+      return;
+    }
     _events.remove(event.pubkey);
     _events[event.pubkey] = event;
     while (_events.length > maxProfiles) {
