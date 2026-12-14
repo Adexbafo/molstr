@@ -6,7 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../ui/theme/app_design_tokens.dart';
 import '../../ui/widgets/molstr_qr_box.dart';
 
-const molstrLightning = 'MolStr@rizful.com';
+const molstrLightning = 'molstrspt@rizful.com';
 const molstrMonero =
     '47MejNNfkM939AbAsaNMWX3Scf87G5LzLPoFfaDsV8oiLhyj3CrMxGDebVKN6JLz38aJJjucDr9fBUZAMtVknmGPGUZM6LX';
 const molstrGithub = 'https://github.com/Adexbafo/molstr';
@@ -42,7 +42,8 @@ class SupportMolStrPage extends StatelessWidget {
                   'MolStr is free and open source. Donations support project '
                   'development. MolStr adds no donation fee; wallet, provider, '
                   'or network fees may apply.',
-                  style: textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
+                  style:
+                      textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
                 ),
                 const SizedBox(height: 20),
 

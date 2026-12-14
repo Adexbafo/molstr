@@ -104,29 +104,25 @@ class _ProfilePageState extends State<ProfilePage>
         authors: [widget.identity.pubkey],
       );
 
-      // A failed pin lookup must not break the profile. Null keeps whatever
-      // pins were last seen.
-      List<NostrEvent>? pins;
-      try {
-        pins = await fetchPinnedNotes(
-          relayService: widget.relayService,
-          pubkey: widget.identity.pubkey,
-          relays: widget.relays,
-        );
-      } catch (_) {
-        pins = null;
-      }
-
       if (!mounted) return;
 
       setState(() {
-        _result = result;
-        _pinned = pins ?? _pinned;
-        _engagement = const {};
+        // A transient Tor outage is not an empty profile. Retain the last
+        // successful result and counts until a relay actually answers.
+        if (result.connectedRelays.isNotEmpty || _result == null) {
+          _result = result;
+          _engagement = const {};
+        }
+        _error = result.connectedRelays.isEmpty
+            ? 'No relay responded. Showing any previously loaded profile.'
+            : null;
         _loading = false;
       });
 
-      unawaited(_loadEngagement(result));
+      // Render the feed immediately; pin lookups must not add another Tor
+      // timeout to first paint. Retain engagement on a transient relay outage.
+      if (identical(_result, result)) unawaited(_loadEngagement(result));
+      unawaited(_loadPins());
     } catch (_) {
       if (!mounted) return;
 
@@ -140,6 +136,25 @@ class _ProfilePageState extends State<ProfilePage>
         unawaited(_load());
       }
     }
+  }
+
+  int _pinGeneration = 0;
+  Future<void> _loadPins() async {
+    final generation = ++_pinGeneration;
+    final pubkey = widget.identity.pubkey;
+    try {
+      final pins = await fetchPinnedNotes(
+        relayService: widget.relayService,
+        pubkey: pubkey,
+        relays: widget.relays,
+      );
+      if (!mounted ||
+          generation != _pinGeneration ||
+          widget.identity.pubkey != pubkey) return;
+      if (pins != null) setState(() => _pinned = pins);
+      final result = _result;
+      if (result != null) unawaited(_loadEngagement(result));
+    } catch (_) {/* Retain last successful pins during Tor outages. */}
   }
 
   Future<void> _loadEngagement(FeedResult result) async {
@@ -731,7 +746,8 @@ class _PinnedTabBarDelegate extends SliverPersistentHeaderDelegate {
   }
 
   @override
-  bool shouldRebuild(covariant _PinnedTabBarDelegate oldDelegate) => false;
+  bool shouldRebuild(covariant _PinnedTabBarDelegate oldDelegate) =>
+      oldDelegate.tabBar != tabBar;
 }
 
 /// Primary profile actions: icons only on compact (phone) widths —

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -65,15 +67,46 @@ String? parseGtkSettingsIniFont(String iniContents) {
 class SystemFontResolver {
   SystemFontResolver._();
 
+  static String? _registeredFamily;
+
+  /// Registers bytes selected by Android's native default text shaper. Never
+  /// accepts a filesystem path supplied by settings, relays or another app.
+  /// Older Android/OEMs and unsupported collection fonts return null safely.
+  @visibleForTesting
+  static Future<String?> loadAndroidSystemFont({
+    MethodChannel channel = _appearanceChannel,
+  }) async {
+    try {
+      final bytes = await channel
+          .invokeMethod<Uint8List>('getSystemFontBytes')
+          .timeout(const Duration(seconds: 5));
+      if (!isSupportedSystemFont(bytes)) return null;
+      final family = 'MolStrSystem_${sha256.convert(bytes!).toString()}';
+      if (_registeredFamily == family) return family;
+      final loader = FontLoader(family)
+        ..addFont(Future.value(ByteData.sublistView(bytes)));
+      await loader.load();
+      _registeredFamily = family;
+      return family;
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<String?> detect() async {
     if (kIsWeb) return null;
+
+    if (Platform.isAndroid) {
+      final loaded = await loadAndroidSystemFont();
+      if (loaded != null) return loaded;
+    }
 
     // 1. Query native platform channel first (GTK GtkSettings on Linux,
     //    OEM/system configuration on Android).
     if (Platform.isAndroid || Platform.isLinux) {
       try {
-        final raw =
-            await _appearanceChannel.invokeMethod<String>('getSystemFontFamily');
+        final raw = await _appearanceChannel
+            .invokeMethod<String>('getSystemFontFamily');
         final parsed = parseDesktopFontDescription(raw);
         if (parsed != null) return parsed;
       } catch (_) {
@@ -104,4 +137,18 @@ class SystemFontResolver {
 
     return null;
   }
+}
+
+/// Bounded SFNT/OpenType only. TTC/WOFF and malformed channel data fall back;
+/// final font parsing remains the engine's responsibility.
+@visibleForTesting
+bool isSupportedSystemFont(Uint8List? bytes) {
+  if (bytes == null || bytes.length < 12 || bytes.length > 8 * 1024 * 1024) {
+    return false;
+  }
+  return (bytes[0] == 0 && bytes[1] == 1 && bytes[2] == 0 && bytes[3] == 0) ||
+      (bytes[0] == 0x4f &&
+          bytes[1] == 0x54 &&
+          bytes[2] == 0x54 &&
+          bytes[3] == 0x4f);
 }

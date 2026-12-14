@@ -17,12 +17,14 @@ import '../../core/notifications/system_notifier.dart';
 import '../profile/user_profile_page.dart';
 import '../donate/support_molstr.dart';
 import 'export_key_page.dart';
+import 'hybrid_backup_page.dart';
+import 'moderation_page.dart';
 import 'tor_proxy_settings_card.dart';
 import 'zap_verification_privacy_notice.dart';
 
 /// Public profile supplied by the MolStr developer for private feedback.
 const molstrFeedbackNpub =
-    'npub1j6ema38etmt2dxyppllf2k9djxk2wq9024utqa0gwltsearg2zrq6jz8gn';
+    'npub1rl4wwdpx49fsxwy8u7j6vsa40jlk0n22j9da5ys5svrqjrmlpy2qggd78y';
 
 Future<String> _installedVersion() async {
   try {
@@ -853,6 +855,18 @@ class _SettingsPageState extends State<SettingsPage> {
           child: Column(
             children: [
               ListTile(
+                leading: const Icon(Icons.enhanced_encryption_outlined),
+                title: const Text('Hybrid encrypted backup'),
+                subtitle: const Text(
+                    'Experimental offline local-key backup and recovery test'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) =>
+                      HybridBackupPage(identityService: widget.identityService),
+                )),
+              ),
+              const Divider(height: 1),
+              ListTile(
                 leading: const Icon(Icons.vpn_key_outlined),
                 title: const Text('Export private key'),
                 subtitle:
@@ -912,6 +926,25 @@ class _SettingsPageState extends State<SettingsPage> {
               : 'Not supported on this platform.',
         ),
         const SizedBox(height: 24),
+        ListTile(
+          leading: const Icon(Icons.block),
+          title: const Text('Muted & blocked'),
+          subtitle:
+              const Text('Manage muted users, notes and local user blocks'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => ModerationPage(
+              interactions: InteractionsScope.of(context) ??
+                  Interactions(
+                    identityService: widget.identityService,
+                    relayService: widget.relayService,
+                    relays: widget.relays,
+                    preferences: widget.preferences,
+                    canSign: true,
+                  ),
+            ),
+          )),
+        ),
         Text('Privacy', style: textTheme.headlineSmall),
         const SizedBox(height: 10),
         _SettingsToggleCard(

@@ -1,3 +1,67 @@
+# Current checkpoint: explicit, expiring receipt checks
+
+The current integration is `ZapReceiptSession` and the per-note
+`VerifiedZapButton`. It requires a second explicit **Check receipts now** action
+after a privacy notice. It uses the strict relay adapter, latest observed signed
+profile selection, pinned provider resolver, native BOLT11/NIP-57 workflow and
+single-snapshot deduplication. Provider assertions are not settlement proof or
+complete global totals. Conflicts are excluded; refreshing replaces the previous
+subtotal. There is no persisted running total, automatic provider enrollment,
+notification authority or payment authority.
+
+Capacity is shared and held through cancellation until underlying work settles.
+Routing/background/cancellation/disposal invalidates evidence, and badges expire
+within two minutes or sooner on resolver invalidation. No receipt-supplied URL
+is followed. Legacy `validateZapReceipt` still returns null; old tally/watch paths
+must not be revived to bypass this manual verification boundary.
+
+External-wallet invoices have account/route/expiry handoff guards and explicit
+acknowledgment before exposing provider-proxied, non-request-committed invoices.
+No automatic wallet launch retry or spending fallback is added.
+
+## Explicit connected-wallet integration
+
+`ConnectedZapSheet` is the only spending UI. It is separate from external invoice
+display, collects explicit privacy/no-retry consent, opens the existing permanent
+journal (or offers confirmed first-install provisioning), and fetches a signed
+recipient profile before final amount/address/wallet confirmation. It passes the
+exact expected profile and sender to the coordinator; the coordinator must
+reconfirm that profile on its own bounded relay snapshot before paying.
+
+`GuardedNwcRuntime` retains one process-wide coordinator/capacity domain. Reopening
+a sheet does not free unsettled capacity or reset retained profile observations.
+`IdentityService` and **all** `NwcStore` instances now bump process-wide credential
+fences synchronously before mutation and on completion/failure. The coordinator
+checks both pending mutations and generations, including after signing and at the
+publication boundary. A→B→A cannot resurrect authority. Replacing the runtime's
+identity/routing objects fails closed until restart.
+
+Only exact-request-committed invoices pass the connected path. Rizful's upstream
+provider-proxied invoices may work in the acknowledged manual flow while being
+intentionally rejected here. A permanent journal reservation precedes attempted
+wallet publication. No retry, missing-store recreation or reset UI is provided.
+Cancellation/closing after reservation is classified conservatively as unknown;
+backgrounding during an already-confirmed signer prompt may still complete the
+single confirmed attempt. A matching authenticated wallet preimage is an observed
+wallet assertion, not an automatic badge or independent settlement proof.
+
+`ZapRecoveryPage` performs local journal lookup only, with no wallet request or
+payment action. Found and absent rows never authorize retries. Android SQLite,
+secure storage, Amber/Orbot lifecycle and hardware behavior must still pass
+physical-device acceptance before release. Local continuity anchors cannot detect
+rollback of both stores or an older valid same-anchor journal.
+
+See [field-hardening-patch-status.md](field-hardening-patch-status.md) for validation
+and remaining device/release gates. This is not an independent security audit.
+
+---
+
+## Historical slice notes (not current release claims)
+
+All sections below are retained implementation history. Statements that the
+receipt UI/coordinator are unwired or NWC payments are disabled are superseded
+by the current integration above; automatic totals/notifications stay disabled.
+
 # Zap safety: temporary fail-closed mitigation
 
 This is not the planned final zap verification implementation. The current

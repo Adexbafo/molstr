@@ -49,10 +49,10 @@ enum MolStrFont {
       };
 
   /// Family name must match the `family:` in pubspec.yaml for bundled fonts.
-  /// For [system], resolves to the active OS UI font family alias so Android
-  /// OEM/custom fonts (`sans-serif`) and Linux Fontconfig/GTK fonts
-  /// (`system-ui` / detected GTK family) are inherited instead of bundled
-  /// Inter or stock Material Roboto.
+  /// For [system], prefers the concrete family detected at startup. On
+  /// Android API 31+ this can be an actual native-selected font registered
+  /// with FontLoader. Generic aliases alone do not guarantee OEM/custom font
+  /// inheritance; they remain best-effort fallback on unsupported devices.
   String? get family => switch (this) {
         system => MolStrTheme.systemFontFamilyFor(defaultTargetPlatform),
         atkinson => 'Atkinson Hyperlegible',
@@ -107,7 +107,8 @@ class MolStrTheme {
 
   /// Beta day-2 request: 'Follow system' maps to Night Ink in dark mode and
   /// Paper in light mode. Concrete presets pass through unchanged.
-  static MolStrPreset resolvePreset(MolStrPreset preset, Brightness brightness) {
+  static MolStrPreset resolvePreset(
+      MolStrPreset preset, Brightness brightness) {
     if (preset != MolStrPreset.system) return preset;
     return brightness == Brightness.dark
         ? MolStrPreset.nightInk

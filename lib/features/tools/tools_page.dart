@@ -38,6 +38,7 @@ class _ToolsPageState extends State<ToolsPage> {
   bool _probingSecurityRuntime = false;
   Bolt11NativeRuntimeStatus? _bolt11RuntimeStatus;
   ZapSqliteRuntimeStatus? _sqliteRuntimeStatus;
+  bool? _hybridRuntimeReady;
   final Map<String, String> _relayLatency = {};
 
   @override
@@ -154,10 +155,12 @@ class _ToolsPageState extends State<ToolsPage> {
     try {
       final bolt11 = probeBolt11NativeRuntime();
       final sqlite = probeZapSqliteRuntime();
+      final hybrid = probeHybridBackupRuntime();
       if (!mounted) return;
       setState(() {
         _bolt11RuntimeStatus = bolt11;
         _sqliteRuntimeStatus = sqlite;
+        _hybridRuntimeReady = hybrid;
       });
       if (bolt11 == Bolt11NativeRuntimeStatus.ready) {
         _message('Native BOLT11 secp256k1 verifier passed self-test.');
@@ -326,6 +329,14 @@ class _ToolsPageState extends State<ToolsPage> {
                             ),
                           ],
                         ),
+                        const SizedBox(height: 8),
+                        Text(
+                            _hybridRuntimeReady == null
+                                ? 'Hybrid backup: Tap Run Self-Test (experimental, not audited)'
+                                : _hybridRuntimeReady!
+                                    ? 'Hybrid backup FFI: Round-trip and tamper rejection passed (not an audit)'
+                                    : 'Hybrid backup FFI: Unavailable — backup fails closed',
+                            style: textTheme.bodySmall),
                         const SizedBox(height: 8),
                         Row(
                           children: [

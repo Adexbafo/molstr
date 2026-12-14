@@ -9,3 +9,12 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
 lightning-invoice = { version = "=0.34.2", features = ["std"] }
+# Isolated, opt-in hybrid backup module. Never alters Nostr signing or NIP-44.
+ml-kem = { version = "=0.3.8", features = ["zeroize"] }
+x25519-dalek = { version = "=2.0.1", features = ["static_secrets"] }
+aes-gcm = "=0.10.3"
+hkdf = "=0.12.4"
+sha2 = "=0.10.9"
+getrandom = "=0.2.17"
+zeroize = "=1.8.2"
+aes = { version = "=0.8.4", features = ["zeroize"] }

@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/nostr/interactions.dart';
+import '../../core/nostr/identity_service.dart';
+import '../../core/nostr/nostr_lists.dart';
 import '../../core/nostr/nip19.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/note_engagement.dart';
@@ -235,7 +237,7 @@ class NoteCard extends StatelessWidget {
     final wotScore =
         InteractionsScope.of(context)?.wotSnapshot?.scoreFor(event.pubkey);
 
-    return GestureDetector(
+    final card = GestureDetector(
       onSecondaryTapUp: (details) =>
           _showContextMenu(context, details.globalPosition),
       child: Card(
@@ -418,6 +420,52 @@ class NoteCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+    return _ModerationGate(event: event, child: card);
+  }
+}
+
+class _ModerationGate extends StatelessWidget {
+  const _ModerationGate({required this.event, required this.child});
+  final NostrEvent event;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final interactions = InteractionsScope.of(context);
+    if (interactions == null) return child;
+    final prefs = interactions.preferences;
+    final hasModeration = prefs.getKeys().any((key) =>
+        (key.startsWith('molstr.blocks.v1.') ||
+            key.startsWith('molstr.lists.v1.10000.')) &&
+        (prefs.getStringList(key)?.isNotEmpty ?? false));
+    if (!hasModeration) return child;
+    return FutureBuilder<Identity?>(
+      future: interactions.identityService.currentIdentity(),
+      builder: (context, snapshot) {
+        // Avoid a flash of blocked content while the account is being read.
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const SizedBox.shrink();
+        }
+        final me = snapshot.data;
+        if (me == null) return child;
+        final lists = NostrListService(
+          identityService: interactions.identityService,
+          relayService: interactions.relayService,
+          preferences: interactions.preferences,
+        );
+        final blocked = interactions.preferences
+                .getStringList('molstr.blocks.v1.${me.pubkey}') ??
+            const <String>[];
+        if (blocked.contains(event.pubkey) ||
+            lists
+                .cachedIds(me.pubkey, kMuteListKind, tagName: 'p')
+                .contains(event.pubkey) ||
+            lists.cachedIds(me.pubkey, kMuteListKind).contains(event.id)) {
+          return const SizedBox.shrink();
+        }
+        return child;
+      },
     );
   }
 }

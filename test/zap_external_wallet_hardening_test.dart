@@ -14,6 +14,7 @@ import 'package:molstr/core/payments/zap_provider_https.dart';
 import 'package:molstr/core/payments/zap_provider_resolver.dart';
 import 'package:molstr/core/payments/zap_service.dart';
 import 'package:molstr/ui/payments/zap_sheet.dart';
+import 'package:molstr/ui/widgets/molstr_qr_box.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _fixtureDir = 'test/fixtures/zap_validation';
@@ -640,8 +641,135 @@ void main() {
     },
   );
 
+  for (final invalidation in ['routing', 'identity', 'expiry', 'background']) {
+    testWidgets('ZapSheet removes stale invoice QR after $invalidation change',
+        (tester) async {
+      var generation = 0;
+      var clock = wallNow;
+      final identity = _FixtureIdentityService(
+        activePubkey: _senderPubkey,
+        onSign: ({required kind, required content, required tags}) async =>
+            fixtureRequest,
+      );
+      final stub = _StubLookup(
+        onDiscovery: (_) => _immediateResponse(200, {
+          'callback': 'https://callback.example.net/lnurlp/alice/pay',
+          'minSendable': 1000,
+          'maxSendable': 1000000,
+          'metadata': '[]',
+          'allowsNostr': true,
+          'nostrPubkey': 'ab' * 32,
+        }),
+        onCallback: (
+                {required callback,
+                required amountMsats,
+                required requestJson}) =>
+            _immediateResponse(200, {'pr': validInvoice}),
+      );
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: ZapSheet(
+        recipientName: 'Alice',
+        recipientLud16: 'alice@zaptest.example.org',
+        recipientPubkeyHex: _recipientPubkey,
+        noteEvent: targetNote,
+        relays: const ['wss://relay.example.com'],
+        identityService: identity,
+        relayService: RelayService(),
+        discoveryLookupOverride: stub,
+        callbackLookupOverride: stub,
+        routingGenerationOverride: () => generation,
+        isRouteReadyOverride: () => true,
+        clockOverride: () => clock,
+      ))));
+      await tester.tap(find.text('21'));
+      await tester.pump();
+      await tester.tap(find.text('Get Lightning invoice'));
+      await tester.pumpAndSettle();
+      expect(find.byType(MolStrQrBox), findsOneWidget);
+      if (invalidation == 'routing') generation++;
+      if (invalidation == 'identity') identity.activePubkey = 'ab' * 32;
+      if (invalidation == 'expiry') clock = clock.add(const Duration(days: 1));
+      if (invalidation == 'background') {
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        // Flutter does not schedule rendering while paused. Inspect the first
+        // resumed frame, where a stale QR must no longer be present.
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      }
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(find.byType(MolStrQrBox), findsNothing);
+      expect(find.textContaining('Invoice expired or payment context changed'),
+          findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets(
-    'ZapSheet renders verified external-wallet invoice, keeps NWC disabled, supports Cancel, and cancels socket on dispose',
+      'proxied description requires explicit acknowledgment before exposing any invoice',
+      (tester) async {
+    final identity = _FixtureIdentityService(
+      activePubkey: _senderPubkey,
+      onSign: ({required kind, required content, required tags}) async =>
+          fixtureRequest,
+    );
+    final stub = _StubLookup(
+      onDiscovery: (_) => _immediateResponse(200, {
+        'callback': 'https://callback.example.net/lnurlp/alice/pay',
+        'minSendable': 1000,
+        'maxSendable': 1000000,
+        'metadata': '[]',
+        'allowsNostr': true,
+        'nostrPubkey': 'ab' * 32,
+      }),
+      onCallback: (
+              {required callback,
+              required amountMsats,
+              required requestJson}) =>
+          _immediateResponse(200, {'pr': wrongDescInvoice}),
+    );
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: ZapSheet(
+      recipientName: 'Alice',
+      recipientLud16: 'alice@zaptest.example.org',
+      recipientPubkeyHex: _recipientPubkey,
+      noteEvent: targetNote,
+      relays: const ['wss://relay.example.com'],
+      identityService: identity,
+      relayService: RelayService(),
+      discoveryLookupOverride: stub,
+      callbackLookupOverride: stub,
+      routingGenerationOverride: () => 0,
+      isRouteReadyOverride: () => true,
+      clockOverride: () => wallNow,
+    ))));
+    await tester.tap(find.text('21'));
+    await tester.pump();
+    await tester.tap(find.text('Get Lightning invoice'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MolStrQrBox), findsNothing);
+    expect(find.text(wrongDescInvoice), findsNothing);
+    final copy = tester
+        .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Copy'));
+    expect(copy.onPressed, isNull);
+    await tester.ensureVisible(find.byType(Checkbox));
+    await tester.tap(find.byType(Checkbox));
+    await tester.pump();
+    expect(find.byType(MolStrQrBox), findsOneWidget);
+    expect(find.text(wrongDescInvoice), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'ZapSheet renders verified external-wallet invoice, does not pay through NWC, supports Cancel, and cancels socket on dispose',
     (tester) async {
       final identity = _FixtureIdentityService(
         activePubkey: _senderPubkey,
@@ -695,7 +823,8 @@ void main() {
       expect(find.text('Copy'), findsOneWidget);
       expect(find.text('Open wallet'), findsOneWidget);
       expect(
-        find.textContaining('Connected-wallet zap payments remain disabled'),
+        find.textContaining(
+            'Connected-wallet payments use a separate explicit review flow'),
         findsOneWidget,
       );
 

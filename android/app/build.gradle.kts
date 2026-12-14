@@ -94,8 +94,16 @@ android {
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
         // flag during build.
-        versionCode = flutter.versionCode
-        versionName = flutter.versionName
+        val code = flutter.versionCode
+        val name = flutter.versionName
+        require(code in 101..2099999999) {
+            "versionCode must be at least 101 and within Android limits."
+        }
+        require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?").matches(name)) {
+            "versionName must be a semantic version."
+        }
+        versionCode = code
+        versionName = name
     }
 
     signingConfigs {
@@ -127,5 +135,7 @@ flutter {
 }
 
 dependencies {
+    // Exact native AAR, compatible with the pinned sqlite3 2.x Dart binding.
+    implementation("eu.simonbinder:sqlite3-native-library:3.52.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

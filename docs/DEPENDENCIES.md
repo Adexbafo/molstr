@@ -82,3 +82,19 @@ not establish security or reproducibility.
   asset smoke verification (`probeBolt11NativeRuntime()` and
   `probeZapSqliteRuntime()`) remain release-gate prerequisites before enabling
   production SQLite NWC journals. See [zap security status](zap-security-status.md).
+
+## Field-hardening additions (not covered by the historical audit)
+
+- `path_provider: ^2.1.5` is now direct (locked 2.1.6, previously transitive),
+  solely for the app-owned support directory for the permanent NWC journal.
+- The existing Rust native asset adds exact `ml-kem 0.3.8` (zeroization),
+  `x25519-dalek 2.0.1`, `aes-gcm 0.10.3`, `aes 0.8.4` (zeroization),
+  `hkdf 0.12.4`, `sha2 0.10.9`, `getrandom 0.2.17`, `zeroize 1.8.2`.
+  `rust/Cargo.lock` records all transitive versions/checksums. This new graph is
+  not covered by the historical audit; release advisory/license review and
+  independent review of the experimental format are still required.
+- `ml-kem 0.2.3` was researched but **not shipped**. The integrated code uses
+  the current seed-based 0.3 API, does not parse external expanded private keys,
+  and never imports relay-supplied PQ public keys. Self-tests are not an audit.
+- The public Wycheproof vector in `backup_kat.rs` is Apache-2.0 test data;
+  its source JSON hash is recorded next to the bytes. It is not user data.

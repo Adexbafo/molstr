@@ -7,6 +7,7 @@ import '../../core/payments/nwc_cipher.dart';
 import '../../core/payments/nwc_store.dart';
 import '../../ui/theme/app_design_tokens.dart';
 import 'monero_wallet_section.dart';
+import 'zap_recovery_page.dart';
 
 class WalletPage extends StatefulWidget {
   const WalletPage({
@@ -345,6 +346,16 @@ class _WalletPageState extends State<WalletPage> {
     return '${hex.substring(0, 10)}…${hex.substring(hex.length - 6)}';
   }
 
+  Widget _recoveryButton(BuildContext context) => TextButton.icon(
+        icon: const Icon(Icons.history),
+        label: const Text('Read-only wallet-zap recovery'),
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => ZapRecoveryPage(
+              identityService: widget.identityService,
+              relayService: widget.relayService),
+        )),
+      );
+
   Widget _buildLightning(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = context.tokens;
@@ -357,6 +368,7 @@ class _WalletPageState extends State<WalletPage> {
       return ListView(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
         children: [
+          _recoveryButton(context),
           ResponsiveCenter(
             maxWidth: MolStrWidths.formMax,
             child: Column(
@@ -374,7 +386,7 @@ class _WalletPageState extends State<WalletPage> {
                   'Paste the connection string from your Lightning wallet for '
                   'read-only connection status and balance checks. MolStr '
                   'stores the secret only in secure storage; connected-wallet '
-                  'zap payments remain disabled.',
+                  'zaps require separate explicit review and payment confirmation.',
                   style: theme.textTheme.bodyMedium
                       ?.copyWith(color: tokens.textMuted),
                   textAlign: TextAlign.center,
@@ -432,6 +444,7 @@ class _WalletPageState extends State<WalletPage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
       children: [
+        _recoveryButton(context),
         ResponsiveCenter(
           maxWidth: MolStrWidths.formMax,
           child: Column(
@@ -554,10 +567,9 @@ class _WalletPageState extends State<WalletPage> {
               ),
               const SizedBox(height: 12),
               Text(
-                'Connected-wallet zap payments remain disabled while safety '
-                'checks are under review. MolStr contacts your wallet only for '
-                'read-only status and balance checks when you press Check '
-                'wallet status. For external-wallet zaps, verify the amount '
+                'Guarded connected-wallet zaps require explicit per-payment review, '
+                'confirmation and a permanent attempt journal. Wallet status uses '
+                'read-only status and balance checks. For external-wallet zaps, verify the amount '
                 'and recipient in your wallet and check wallet history before '
                 'retrying an uncertain payment.',
                 style: theme.textTheme.bodySmall,

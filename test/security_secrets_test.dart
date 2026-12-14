@@ -64,8 +64,7 @@ void main() {
     expect(offenders, isEmpty, reason: offenders.join('\n'));
   });
 
-  test('no hardcoded Lightning/Monero destination outside donate + README',
-      () {
+  test('no hardcoded Lightning/Monero destination outside donate + README', () {
     // Addresses may only appear in the support/donate surfaces, where the
     // user is *sending* money deliberately. Elsewhere a hardcoded address
     // would be a swap-scam risk.
@@ -75,7 +74,8 @@ void main() {
       final normalized = file.path.replaceAll('\\', '/');
       if (allowed.any(normalized.contains)) continue;
       final content = file.readAsStringSync();
-      if (content.contains('MolStr@rizful.com') ||
+      if ((content.contains('MolStr@rizful.com') ||
+              content.contains('molstrspt@rizful.com')) ||
           RegExp(r'4[0-9A-HJ-NP-Za-km-z]{94}').hasMatch(content)) {
         offenders.add(file.path);
       }

@@ -92,8 +92,8 @@ class _MolStrAppState extends State<MolStrApp> {
   @override
   void initState() {
     super.initState();
-    _relayService =
-        widget.relayServiceOverride ?? RelayService(preferences: widget.preferences);
+    _relayService = widget.relayServiceOverride ??
+        RelayService(preferences: widget.preferences);
     // Beta day-2 request: fresh installs follow the OS light/dark theme;
     // existing users keep their saved choice.
     _preset = _readEnum(
@@ -132,7 +132,7 @@ class _MolStrAppState extends State<MolStrApp> {
 
   Future<void> _detectSystemFont() async {
     final family = await SystemFontResolver.detect();
-    if (family == null || family == MolStrTheme.detectedSystemFontFamily) {
+    if (family == MolStrTheme.detectedSystemFontFamily) {
       return;
     }
     MolStrTheme.detectedSystemFontFamily = family;
@@ -164,6 +164,7 @@ class _MolStrAppState extends State<MolStrApp> {
   Future<void> _changeFont(MolStrFont f) async {
     setState(() => _font = f);
     await _savePreference(_fontKey, f.name);
+    if (f == MolStrFont.system) await _detectSystemFont();
   }
 
   Future<void> _changeFontScale(MolStrFontScale s) async {
@@ -327,6 +328,7 @@ class _MolStrShellState extends State<MolStrShell> {
   WebOfTrustSnapshot? _wotSnapshot;
   int _wotGeneration = 0;
   bool _identityLoading = true;
+  int _identityLoadGeneration = 0;
   String? _identityError;
 
   @override
@@ -514,6 +516,7 @@ class _MolStrShellState extends State<MolStrShell> {
   }
 
   Future<void> _loadIdentity() async {
+    final generation = ++_identityLoadGeneration;
     setState(() {
       _identityLoading = true;
       _identityError = null;
@@ -521,7 +524,7 @@ class _MolStrShellState extends State<MolStrShell> {
 
     try {
       final identity = await _identityService.currentIdentity();
-      if (!mounted) {
+      if (!mounted || generation != _identityLoadGeneration) {
         return;
       }
       final cachedWot = identity != null
@@ -550,7 +553,7 @@ class _MolStrShellState extends State<MolStrShell> {
         unawaited(_syncWotFor(identity.pubkey));
       }
     } catch (_) {
-      if (!mounted) {
+      if (!mounted || generation != _identityLoadGeneration) {
         return;
       }
       setState(() {

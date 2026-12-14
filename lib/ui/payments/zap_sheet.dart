@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -9,14 +11,14 @@ import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../core/payments/lnurl.dart';
+import '../../core/payments/zap_external_handoff.dart';
 import '../../core/payments/zap_outgoing_invoice_inspection.dart';
 import '../../core/payments/zap_provider_https.dart';
 import '../../core/payments/zap_provider_resolver.dart';
 import '../../core/payments/zap_service.dart';
+import 'connected_zap_sheet.dart';
 import '../theme/app_design_tokens.dart';
 import '../widgets/molstr_qr_box.dart';
-
-final _strictMainnetBech32 = RegExp(r'^lnbc[0-9a-z]+$');
 
 Future<void> showZapSheet({
   required BuildContext context,
@@ -88,7 +90,7 @@ class ZapSheet extends StatefulWidget {
   State<ZapSheet> createState() => _ZapSheetState();
 }
 
-class _ZapSheetState extends State<ZapSheet> {
+class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
   final _amountController = TextEditingController(text: '100');
   final _commentController = TextEditingController();
 
@@ -102,9 +104,99 @@ class _ZapSheetState extends State<ZapSheet> {
   ExternalZapCommitmentKind _commitmentKind =
       ExternalZapCommitmentKind.nip57RequestCommitted;
   ZapExternalRequestControl? _activeControl;
+  ExternalZapHandoff? _handoff;
+  Timer? _invoiceTimer;
+  bool _handoffBusy = false;
+  bool _walletLaunchAttempted = false;
+  bool _acceptUnboundInvoice = false;
+  bool _checkingInvoiceAccount = false;
+
+  int _routingGeneration() =>
+      widget.routingGenerationOverride?.call() ??
+      widget.torProxyService?.routingGeneration ??
+      -1;
+
+  bool _routeReady() =>
+      widget.isRouteReadyOverride?.call() ??
+      (widget.torProxyService != null &&
+          widget.torProxyService!.isInstalled &&
+          (!widget.torProxyService!.config.enabled ||
+              widget.torProxyService!.isSupported));
+
+  bool get _manualInvoiceAllowed =>
+      _handoff?.isCurrent == true &&
+      (_commitmentKind != ExternalZapCommitmentKind.providerProxied ||
+          _acceptUnboundInvoice);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didUpdateWidget(covariant ZapSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.recipientLud16 != widget.recipientLud16 ||
+        oldWidget.recipientPubkeyHex != widget.recipientPubkeyHex ||
+        oldWidget.noteEvent?.id != widget.noteEvent?.id ||
+        oldWidget.relays.join('\n') != widget.relays.join('\n') ||
+        oldWidget.identityService != widget.identityService ||
+        oldWidget.torProxyService != widget.torProxyService) {
+      _activeControl?.cancel();
+      _activeControl = null;
+      _handoff?.invalidate();
+      _invoiceTimer?.cancel();
+      _invoice = '';
+      _phase = 'form';
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // A backgrounded QR cannot remain an indefinitely live payment prompt.
+    // This does not cancel or retry a payment in an external wallet.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      if (_phase == 'invoice') _invalidateInvoice();
+    }
+  }
+
+  void _invalidateInvoice() {
+    _handoff?.invalidate();
+    _invoiceTimer?.cancel();
+    _invoiceTimer = null;
+    if (!mounted || _phase != 'invoice') return;
+    setState(() {
+      _phase = 'error';
+      _invoice = '';
+      _error =
+          'Invoice expired or payment context changed. Check your wallet history before requesting another invoice. MolStr does not know whether a payment was made.';
+    });
+  }
+
+  Future<bool> _checkHandoff() async {
+    final handoff = _handoff;
+    if (!_manualInvoiceAllowed || handoff == null) return false;
+    try {
+      final sender = (await widget.identityService.currentIdentity())?.pubkey;
+      if (!mounted || !identical(handoff, _handoff)) return false;
+      if (!handoff.permitsSender(sender)) {
+        _invalidateInvoice();
+        return false;
+      }
+      return _manualInvoiceAllowed;
+    } catch (_) {
+      _invalidateInvoice();
+      return false;
+    }
+  }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _invoiceTimer?.cancel();
+    _handoff?.invalidate();
     _activeControl?.cancel();
     _activeControl = null;
     _amountController.dispose();
@@ -123,6 +215,35 @@ class _ZapSheetState extends State<ZapSheet> {
     });
   }
 
+  Future<void> _openConnected() async {
+    final target = widget.noteEvent;
+    final routing = widget.torProxyService;
+    if (_phase != 'form' ||
+        target == null ||
+        target.kind != 1 ||
+        target.pubkey != widget.recipientPubkeyHex ||
+        routing == null) return;
+    // An external invoice must never coexist with a connected-wallet attempt.
+    _activeControl?.cancel();
+    _handoff?.invalidate();
+    _invoiceTimer?.cancel();
+    setState(() {
+      _phase = 'connected';
+      _invoice = '';
+    });
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => ConnectedZapSheet(
+          target: target,
+          relays: List.of(widget.relays),
+          identityService: widget.identityService,
+          relayService: widget.relayService,
+          routing: routing),
+    );
+  }
+
   Future<void> _startZap() async {
     if (_phase == 'loading') return;
 
@@ -135,6 +256,11 @@ class _ZapSheetState extends State<ZapSheet> {
       return;
     }
 
+    _invoiceTimer?.cancel();
+    _handoff?.invalidate();
+    _handoff = null;
+    _acceptUnboundInvoice = false;
+    _walletLaunchAttempted = false;
     final comment = _commentController.text.trim();
     final control = ZapExternalRequestControl();
     _activeControl?.cancel();
@@ -148,6 +274,11 @@ class _ZapSheetState extends State<ZapSheet> {
     });
 
     try {
+      final sender = (await widget.identityService.currentIdentity())?.pubkey;
+      final generation = _routingGeneration();
+      if (sender == null) {
+        throw const FormatException('Connect a key in Profile to zap.');
+      }
       final quote = await acquireExternalWalletZapQuote(
         sats: sats,
         comment: comment,
@@ -185,7 +316,47 @@ class _ZapSheetState extends State<ZapSheet> {
       );
 
       if (!mounted || !identical(_activeControl, control)) return;
+      final handoff = ExternalZapHandoff(
+        invoice: quote.invoice,
+        amountMsats: satsToMsats(sats),
+        senderPubkey: sender,
+        routingGeneration: generation,
+        readRoutingGeneration: _routingGeneration,
+        isRouteReady: _routeReady,
+        clock: widget.clockOverride,
+      );
+      final currentSender =
+          (await widget.identityService.currentIdentity())?.pubkey;
+      if (!mounted || !identical(_activeControl, control)) return;
+      if (!handoff.permitsSender(currentSender)) {
+        throw const FormatException(
+            'Account or routing changed before invoice display.');
+      }
       _activeControl = null;
+      _handoff = handoff;
+      // Check the immutable invoice locally; never poll a provider for payment
+      // status or infer settlement from opening a wallet.
+      _invoiceTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
+        if (!handoff.isCurrent) {
+          _invalidateInvoice();
+          return;
+        }
+        if (_checkingInvoiceAccount) return;
+        _checkingInvoiceAccount = true;
+        try {
+          final current =
+              (await widget.identityService.currentIdentity())?.pubkey;
+          if (mounted &&
+              identical(handoff, _handoff) &&
+              !handoff.permitsSender(current)) {
+            _invalidateInvoice();
+          }
+        } catch (_) {
+          if (mounted && identical(handoff, _handoff)) _invalidateInvoice();
+        } finally {
+          _checkingInvoiceAccount = false;
+        }
+      });
       setState(() {
         _phase = 'invoice';
         _invoice = quote.invoice;
@@ -234,39 +405,48 @@ class _ZapSheetState extends State<ZapSheet> {
   }
 
   Future<void> _copyInvoice() async {
-    if (_invoice.isEmpty || !_strictMainnetBech32.hasMatch(_invoice)) return;
-    await Clipboard.setData(ClipboardData(text: _invoice));
-
-    if (!mounted) return;
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Invoice copied.')),
-    );
+    if (_handoffBusy) return;
+    setState(() => _handoffBusy = true);
+    try {
+      if (!await _checkHandoff()) return;
+      await Clipboard.setData(ClipboardData(text: _invoice));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text(
+            'Invoice copied. Other apps may read the clipboard; clear it after use.'),
+      ));
+    } finally {
+      if (mounted) setState(() => _handoffBusy = false);
+    }
   }
 
   Future<void> _openWallet() async {
-    if (_invoice.isEmpty || !_strictMainnetBech32.hasMatch(_invoice)) {
-      return;
-    }
+    if (_handoffBusy || _walletLaunchAttempted) return;
+    setState(() => _handoffBusy = true);
     try {
+      if (!await _checkHandoff()) return;
+      // Consume the launch action before the platform call. A thrown or
+      // interrupted launch is not evidence that the wallet never opened.
+      setState(() => _walletLaunchAttempted = true);
       final opened = await launchUrl(
         Uri(scheme: 'lightning', path: _invoice),
         mode: LaunchMode.externalApplication,
       );
-
       if (!opened && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No Lightning wallet found. Copy the invoice.'),
-          ),
-        );
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'No wallet launch confirmed. Check wallet history before retrying.'),
+        ));
       }
     } catch (_) {
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open a wallet.')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'Wallet launch outcome unknown. Check wallet history; MolStr will not retry.'),
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _handoffBusy = false);
     }
   }
 
@@ -289,6 +469,14 @@ class _ZapSheetState extends State<ZapSheet> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (_phase == 'connected') ...[
+                  const Text(
+                      'Connected-wallet flow opened. This external-wallet screen is now closed to further invoice requests. '
+                      'If a payment was attempted, check wallet history before doing anything else. Never retry an uncertain payment.'),
+                  TextButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('Close')),
+                ],
                 if (_phase == 'form') ...[
                   Text(
                     'Zap ${widget.recipientName}',
@@ -364,6 +552,14 @@ class _ZapSheetState extends State<ZapSheet> {
                       label: const Text('Get Lightning invoice'),
                     ),
                   ),
+                  if (widget.noteEvent?.kind == 1 &&
+                      widget.noteEvent?.pubkey == widget.recipientPubkeyHex &&
+                      widget.torProxyService != null)
+                    TextButton.icon(
+                        onPressed: _openConnected,
+                        icon: const Icon(Icons.account_balance_wallet_outlined),
+                        label:
+                            const Text('Use guarded connected wallet instead')),
                 ],
                 if (_phase == 'loading') ...[
                   const Center(child: CircularProgressIndicator()),
@@ -383,37 +579,59 @@ class _ZapSheetState extends State<ZapSheet> {
                     style: tabularStyle(textTheme.titleLarge),
                   ),
                   const SizedBox(height: 12),
-                  Center(
-                    child: LayoutBuilder(
-                      builder: (context, constraints) => MolStrQrBox(
-                        data: _invoice,
-                        size: math.min(
-                          200.0,
-                          math.max(120.0, constraints.maxWidth - 24),
+                  Text('Provider: ${widget.recipientLud16.split('@').last}',
+                      style: textTheme.bodySmall),
+                  if (_commitmentKind ==
+                      ExternalZapCommitmentKind.providerProxied)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: _acceptUnboundInvoice,
+                      onChanged: _handoffBusy
+                          ? null
+                          : (value) => setState(
+                              () => _acceptUnboundInvoice = value ?? false),
+                      title: const Text(
+                          'I understand this invoice does not commit to the signed zap request. I will independently check the recipient in my wallet.'),
+                    ),
+                  if (_manualInvoiceAllowed)
+                    Center(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) => MolStrQrBox(
+                          data: _invoice,
+                          size: math.min(
+                            200.0,
+                            math.max(120.0, constraints.maxWidth - 24),
+                          ),
                         ),
                       ),
                     ),
-                  ),
                   const SizedBox(height: 12),
-                  SelectableText(
-                    _invoice,
-                    style: tokens.mono.copyWith(
-                      fontSize: 11.5,
-                      color: tokens.textMuted,
+                  if (_manualInvoiceAllowed)
+                    SelectableText(
+                      _invoice,
+                      style: tokens.mono.copyWith(
+                        fontSize: 11.5,
+                        color: tokens.textMuted,
+                      ),
                     ),
-                  ),
                   const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
                       OutlinedButton.icon(
-                        onPressed: _copyInvoice,
+                        onPressed: _handoffBusy || !_manualInvoiceAllowed
+                            ? null
+                            : _copyInvoice,
                         icon: const Icon(Icons.copy, size: 18),
                         label: const Text('Copy'),
                       ),
                       FilledButton.icon(
-                        onPressed: _openWallet,
+                        onPressed: _handoffBusy ||
+                                _walletLaunchAttempted ||
+                                !_manualInvoiceAllowed
+                            ? null
+                            : _openWallet,
                         icon: const Icon(Icons.open_in_new, size: 18),
                         label: const Text('Open wallet'),
                       ),
@@ -444,17 +662,18 @@ class _ZapSheetState extends State<ZapSheet> {
                     const SizedBox(height: 8),
                   ],
                   Text(
-                    'Connected-wallet zap payments remain disabled while automatic '
-                    'coordinator and device safety checks are under review. '
-                    'MolStr verified the BOLT11 signature, Bitcoin mainnet network, '
-                    'exact amount, expiry, and zap-request commitment, which still '
-                    'do not authenticate the human recipient. Check the amount and '
-                    'recipient details in your external wallet before paying.',
+                    'Connected-wallet payments use a separate explicit review flow; '
+                    'do not pay this external invoice in both wallets. '
+                    'Signature, mainnet, amount and expiry checks do not authenticate '
+                    'the human recipient. Only a request-committed invoice binds the '
+                    'signed zap request. Check amount and recipient in your wallet. '
+                    'Opening or copying an invoice is not proof of payment.',
                     style: textTheme.bodySmall,
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'Zap receipt totals and notifications are temporarily unavailable. '
+                    'Automatic zap totals and notifications remain unavailable. '
+                    'Use Verify zaps on a note for an optional observed subtotal. '
                     'Check your wallet for payment status.',
                     style: textTheme.bodySmall,
                   ),

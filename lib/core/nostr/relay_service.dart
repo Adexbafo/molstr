@@ -14,6 +14,7 @@ import 'ingress_limits.dart';
 import '../log.dart';
 import 'relay_url_policy.dart';
 import 'safe_json.dart';
+import 'retained_profiles.dart';
 
 class FeedResult {
   const FeedResult({
@@ -111,7 +112,19 @@ class RelayQueryResult {
 }
 
 class RelayService {
-  RelayService({SharedPreferences? preferences}) : _preferences = preferences;
+  RelayService({SharedPreferences? preferences})
+      : _preferences = preferences,
+        _retainedProfiles = RetainedProfiles(preferences);
+
+  final RetainedProfiles _retainedProfiles;
+  Map<String, ProfileMetadata> retainedDisplayProfiles(
+          Iterable<String> authors) =>
+      _retainedProfiles.read(authors);
+
+  /// Display-only fallback; never use for Lightning provider authorization.
+  Future<Map<String, ProfileMetadata>> fetchDisplayProfiles(
+          List<String> relays, List<String> authors) =>
+      _fetchProfiles(relays, authors);
 
   static const _relaysKey = 'nostr.relays';
 
@@ -359,6 +372,15 @@ class RelayService {
       return (raw: raw, connected: connected, failed: failed);
     }
 
+    if (TorProxyService.isTorRoutingActive) {
+      if (relayTimeout < const Duration(seconds: 12)) {
+        relayTimeout = const Duration(seconds: 12);
+      }
+      if (hardTimeout < const Duration(seconds: 26)) {
+        hardTimeout = const Duration(seconds: 26);
+      }
+      stragglerGrace = const Duration(seconds: 4);
+    }
     final singleLookupId = _extractSingleLookupId(filters);
     final cancelStragglers = Completer<void>();
     Timer? graceTimer;
@@ -509,28 +531,22 @@ class RelayService {
     List<String> relays,
     List<String> authors,
   ) async {
-    final profiles = <String, ProfileMetadata>{};
+    final profiles = _retainedProfiles.read(authors);
     if (relays.isEmpty || authors.isEmpty) return profiles;
 
-    final fanOut = await _fanOutRelayFilters(
-      relays,
-      [
-        {
-          'kinds': [0],
-          'authors': authors,
-        },
-      ],
-      relayTimeout: const Duration(seconds: 4),
-      hardTimeout: const Duration(seconds: 6),
-    );
-    final raw = fanOut.raw;
-
-    final verified = await compute(_verifyRawEvents, raw);
+    RelayQueryResult query;
+    try {
+      query = await queryEvents({
+        'kinds': [0],
+        'authors': authors
+      }, relays);
+    } catch (_) {
+      return profiles;
+    }
     final requestedAuthors =
         authors.map((author) => author.toLowerCase()).toSet();
     final latestEvents = <String, NostrEvent>{};
-    for (final item in verified) {
-      final event = item.event;
+    for (final event in query.events) {
       final pubkeyLower = event.pubkey.toLowerCase();
       if (!requestedAuthors.contains(pubkeyLower)) continue;
       final profile = ProfileMetadata.fromKind0(event);
@@ -543,11 +559,14 @@ class RelayService {
       }
     }
 
+    await _retainedProfiles.retain(latestEvents.values);
+    profiles.addAll(_retainedProfiles.read(authors));
+
     debugLog(
       'MolStr: ${profiles.length} verified profiles from '
-      '${raw.length} raw for ${authors.length} authors',
+      '${query.events.length} events for ${authors.length} authors',
     );
-    return profiles;
+    return _retainedProfiles.read(authors);
   }
 
   /// Fetches kind-1 replies that reference [eventId], oldest first.
@@ -565,8 +584,12 @@ class RelayService {
             '#e': [eventId],
             'limit': 100,
           },
-          timeout: const Duration(seconds: 4),
-        ).timeout(const Duration(seconds: 8));
+          timeout: TorProxyService.isTorRoutingActive
+              ? const Duration(seconds: 12)
+              : const Duration(seconds: 4),
+        ).timeout(TorProxyService.isTorRoutingActive
+            ? const Duration(seconds: 26)
+            : const Duration(seconds: 8));
         connected.add(relayUrl);
         raw.addAll(events.map((e) => _RawEvent(e, relayUrl)));
       } catch (error) {
@@ -787,8 +810,12 @@ class RelayService {
         final events = await _queryRelay(
           relayUrl,
           filter,
-          timeout: const Duration(seconds: 4),
-        ).timeout(const Duration(seconds: 8));
+          timeout: TorProxyService.isTorRoutingActive
+              ? const Duration(seconds: 12)
+              : const Duration(seconds: 4),
+        ).timeout(TorProxyService.isTorRoutingActive
+            ? const Duration(seconds: 26)
+            : const Duration(seconds: 8));
         raw.addAll(events.map((e) => _RawEvent(e, relayUrl)));
       } catch (error) {
         debugLog('MolStr: query on $relayUrl failed: $error');

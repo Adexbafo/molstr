@@ -12,6 +12,7 @@ import '../../core/nostr/note_engagement.dart';
 import '../../core/payments/monero.dart';
 import '../payments/monero_sheet.dart';
 import '../payments/zap_sheet.dart';
+import '../payments/verified_zap_button.dart';
 import '../theme/app_design_tokens.dart';
 import 'thread_page.dart';
 
@@ -451,7 +452,7 @@ class _NoteActionBarState extends State<NoteActionBar> {
         : (_quoteDelta > 0 ? _quoteDelta : null);
     final rawLikeCount = engagement != null
         ? engagement.likes + _likeDelta
-         : (_likeDelta > 0 ? _likeDelta : null);
+        : (_likeDelta > 0 ? _likeDelta : null);
     final likeCount = liked ? math.max(rawLikeCount ?? 0, 1) : rawLikeCount;
 
     return SingleChildScrollView(
@@ -492,11 +493,11 @@ class _NoteActionBarState extends State<NoteActionBar> {
             onTap: _busy ? null : _like,
           ),
           _ActionCountButton(
-            tooltip:
-                'Zap with Bitcoin Lightning (receipt verification unavailable)',
+            tooltip: 'Zap with Bitcoin Lightning (manual external wallet)',
             icon: Icons.bolt,
             onTap: _busy ? null : _openZap,
           ),
+          VerifiedZapButton(target: widget.event),
           IconButton(
             tooltip: 'Tip with Monero (private)',
             visualDensity: VisualDensity.compact,

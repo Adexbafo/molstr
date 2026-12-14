@@ -1,3 +1,4 @@
+import '../security/context_mutation_fence.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'nwc.dart';
@@ -56,15 +57,19 @@ class SecureNwcStorage implements NwcSecretStorage {
 }
 
 class NwcStore {
+  static final _credentialFence = ContextMutationFence();
+  int get mutationGeneration => _credentialFence.generation;
+  bool get isMutatingCredentials => _credentialFence.isMutating;
   NwcStore({NwcSecretStorage? secretStorage})
       : _secret = secretStorage ?? SecureNwcStorage();
 
   final NwcSecretStorage _secret;
 
-  Future<void> save(String pubkey, String uri) async {
-    NwcConnection.parse(uri);
-    await _secret.write(pubkey, uri.trim());
-  }
+  Future<void> save(String pubkey, String uri) =>
+      _credentialFence.mutate(() async {
+        NwcConnection.parse(uri);
+        await _secret.write(pubkey, uri.trim());
+      });
 
   Future<NwcConnection?> load(String pubkey) async {
     final uri = await _secret.read(pubkey);
@@ -72,7 +77,7 @@ class NwcStore {
     try {
       return NwcConnection.parse(uri);
     } catch (_) {
-      await _secret.delete(pubkey);
+      await _credentialFence.mutate(() => _secret.delete(pubkey));
       return null;
     }
   }
@@ -82,10 +87,10 @@ class NwcStore {
     return uri != null && uri.isEmpty == false;
   }
 
-  Future<void> clear(String pubkey) async {
-    await _secret.delete(pubkey);
-    await _secret.deleteMode(pubkey);
-  }
+  Future<void> clear(String pubkey) => _credentialFence.mutate(() async {
+        await _secret.delete(pubkey);
+        await _secret.deleteMode(pubkey);
+      });
 
   Future<NwcEncryption> loadEncryption(String pubkey) async {
     final v = await _secret.readMode(pubkey);
@@ -93,5 +98,6 @@ class NwcStore {
   }
 
   Future<void> saveEncryption(String pubkey, NwcEncryption mode) =>
-      _secret.writeMode(pubkey, mode.storageValue);
+      _credentialFence
+          .mutate(() => _secret.writeMode(pubkey, mode.storageValue));
 }

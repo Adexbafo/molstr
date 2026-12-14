@@ -25,3 +25,7 @@ pub unsafe extern "C" fn molstr_bolt11_validate(data: *const u8, len: usize) -> 
         std::str::from_utf8(bytes).map(valid_invoice).unwrap_or(false)
     }).unwrap_or(false) as i32
 }
+
+mod backup;
+
+mod backup_kat;
