@@ -54,8 +54,9 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
   void _routeChanged() {
     _generation++;
     _action?.cancel();
-    if (mounted)
+    if (mounted) {
       setState(() => _status = 'Routing changed. Close and review again.');
+    }
   }
 
   @override
@@ -114,8 +115,9 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
     try {
       if (!current() ||
           !widget.routing.isInstalled ||
-          (widget.routing.config.enabled && !widget.routing.isSupported))
+          (widget.routing.config.enabled && !widget.routing.isSupported)) {
         return;
+      }
       if (probeBolt11NativeRuntime() != Bolt11NativeRuntimeStatus.ready ||
           probeZapSqliteRuntime() != ZapSqliteRuntimeStatus.ready) {
         throw StateError(
@@ -125,8 +127,9 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
       if (!current() || identity == null) return;
       final wallet = await _store.load(identity.pubkey);
       if (!current()) return;
-      if (wallet == null)
+      if (wallet == null) {
         throw StateError('Connect an NWC wallet in Wallet first.');
+      }
       final runtime = await GuardedNwcRuntime.obtain(
           identityService: widget.identityService,
           routing: widget.routing,
@@ -136,6 +139,9 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
       if (!current()) return;
       if (opened.status == ZapNwcJournalContinuityStatus.uninitialized) {
         _provisioning = true;
+        if (!mounted) {
+          return;
+        }
         final yes = await showDialog<bool>(
             context: context,
             builder: (context) => AlertDialog(
@@ -170,8 +176,9 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
         'limit': 32,
       }, widget.relays).timeout(const Duration(seconds: 28));
       if (!current()) return;
-      if (!query.reachedRelay)
+      if (!query.reachedRelay) {
         throw StateError('No relay answered. Nothing was paid.');
+      }
       final selected = await selectObservedZapProfiles(
           authors: {widget.target.pubkey}, observed: query.events);
       final profileEvent = selected.profiles[widget.target.pubkey];
@@ -190,6 +197,10 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
             'Recipient Lightning address unavailable or profile changed. Nothing was paid.');
       }
       if (!current()) return;
+
+      if (!mounted) {
+        return;
+      }
       final confirmed = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
@@ -247,12 +258,13 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
               'This action was already consumed. No repeat was sent.',
           });
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() => _status = _spent
             ? 'Payment outcome unavailable. Treat as UNKNOWN. Do NOT retry; check wallet history.'
             : error is StateError
-                ? '${error.message}'
+                ? error.message
                 : 'Review unavailable. No wallet payment request was sent.');
+      }
     } finally {
       _provisioning = false;
       if (mounted) setState(() => _busy = false);
