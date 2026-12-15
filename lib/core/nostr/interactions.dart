@@ -17,6 +17,15 @@ class PublishOutcomeUnknown implements Exception {
   const PublishOutcomeUnknown();
 }
 
+class LikePublishResult {
+  const LikePublishResult({
+    required this.acceptedRelays,
+    required this.authorPubkey,
+  });
+  final int acceptedRelays;
+  final String authorPubkey;
+}
+
 class Interactions {
   Interactions({
     required this.identityService,
@@ -48,7 +57,28 @@ class Interactions {
   static const likedKey = 'interactions.liked';
   static const repostedKey = 'interactions.reposted';
 
-  bool isLiked(String id) => _list(likedKey).contains(id);
+  String? _lastLikeAuthor;
+  int? _lastLikeGeneration;
+
+  bool isLiked(String id, {String? pubkey}) {
+    final viewer = moderationViewer;
+    if (identityService.isMutatingCredentials) return false;
+    String? author;
+    if (viewer != null) {
+      if (viewer.loading || viewer.generation != identityService.mutationGeneration) {
+        return false;
+      }
+      author = viewer.pubkey;
+    } else {
+      author = pubkey ??
+          (_lastLikeGeneration == identityService.mutationGeneration
+              ? _lastLikeAuthor
+              : null);
+    }
+    // Legacy global markers cannot safely be attributed to any one account.
+    return author != null &&
+        _list('$likedKey.${author.toLowerCase()}').contains(id);
+  }
   bool isReposted(String id) => _list(repostedKey).contains(id);
 
   List<String> _list(String key) => preferences.getStringList(key) ?? const [];
@@ -95,7 +125,11 @@ class Interactions {
   }
 
   /// NIP-25 reaction.
-  Future<int> like(NostrEvent target) async {
+  Future<int> like(NostrEvent target) async =>
+      (await likeWithResult(target)).acceptedRelays;
+
+  Future<LikePublishResult> likeWithResult(NostrEvent target) async {
+    final generation = identityService.mutationGeneration;
     final event = await identityService.signEvent(
       kind: 7,
       content: '+',
@@ -106,8 +140,14 @@ class Interactions {
       ],
     );
     final ok = await _publish(event);
-    if (ok > 0) await _remember(likedKey, target.id);
-    return ok;
+    if (ok > 0) {
+      // Attribute the marker to the actual signed author, not a viewer that
+      // might have switched while relay publication was pending.
+      await _remember('$likedKey.${event.pubkey}', target.id);
+      _lastLikeAuthor = event.pubkey;
+      _lastLikeGeneration = generation;
+    }
+    return LikePublishResult(acceptedRelays: ok, authorPubkey: event.pubkey);
   }
 
   /// NIP-18 repost: kind 6 for text notes, kind 16 for other kinds.
@@ -218,7 +258,13 @@ class Interactions {
   }
 
   Future<void> clearLocalState() async {
-    await preferences.remove(likedKey);
+    for (final key in preferences.getKeys().where(
+      (key) => key == likedKey || key.startsWith('$likedKey.'),
+    ).toList()) {
+      await preferences.remove(key);
+    }
+    _lastLikeAuthor = null;
+    _lastLikeGeneration = null;
     await preferences.remove(repostedKey);
   }
 }

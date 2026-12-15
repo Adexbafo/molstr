@@ -197,6 +197,7 @@ class _NoteActionBarState extends State<NoteActionBar> {
     Future<int> Function(Interactions interactions) action,
     String success,
   ) async {
+    if (_busy) return false;
     final interactions = InteractionsScope.of(context);
     if (interactions == null || !interactions.canSign) {
       _message('Connect a key in Profile to interact.');
@@ -223,15 +224,41 @@ class _NoteActionBarState extends State<NoteActionBar> {
     }
   }
 
+  String? _likeViewer(Interactions? interactions) {
+    if (interactions == null) return null;
+    final viewer = interactions.moderationViewer;
+    if (viewer == null) return _myPubkey;
+    if (viewer.loading ||
+        interactions.identityService.isMutatingCredentials ||
+        viewer.generation != interactions.identityService.mutationGeneration) {
+      return null;
+    }
+    return viewer.pubkey;
+  }
+
   Future<void> _like() async {
+    if (_busy) return;
     final interactions = InteractionsScope.of(context);
-    if (interactions?.isLiked(widget.event.id) ?? false) {
+    final viewer = _likeViewer(interactions);
+    if ((interactions?.isLiked(widget.event.id, pubkey: viewer) ?? false) ||
+        (viewer != null &&
+            (widget.engagement?.likeAuthors?.contains(viewer) ?? false))) {
       _message('You already liked this note.');
       return;
     }
-    final ok = await _run((i) => i.like(widget.event), 'Liked');
-    if (ok && mounted) {
-      setState(() => _likeDelta++);
+    final target = widget.event;
+    final generation = interactions?.identityService.mutationGeneration;
+    LikePublishResult? publication;
+    final ok = await _run((i) async {
+      final result = await i.likeWithResult(target);
+      publication = result;
+      return result.acceptedRelays;
+    }, 'Liked');
+    if (ok && mounted &&
+        widget.event.id == target.id &&
+        interactions?.identityService.mutationGeneration == generation &&
+        publication?.authorPubkey == _likeViewer(interactions)) {
+      setState(() => _likeDelta = 1);
       widget.onInteractionPublished?.call();
     }
   }
@@ -434,7 +461,12 @@ class _NoteActionBarState extends State<NoteActionBar> {
   @override
   Widget build(BuildContext context) {
     final interactions = InteractionsScope.of(context);
-    final liked = interactions?.isLiked(widget.event.id) ?? false;
+    final viewer = _likeViewer(interactions);
+    final locallyLiked =
+        interactions?.isLiked(widget.event.id, pubkey: viewer) ?? false;
+    final authors = widget.engagement?.likeAuthors;
+    final liked = locallyLiked ||
+        (viewer != null && (authors?.contains(viewer) ?? false));
     final reposted = interactions?.isReposted(widget.event.id) ?? false;
     final accent = Theme.of(context).colorScheme.primary;
     final engagement = widget.engagement;
@@ -450,8 +482,13 @@ class _NoteActionBarState extends State<NoteActionBar> {
     final quoteCount = engagement != null
         ? engagement.quotes + _quoteDelta
         : (_quoteDelta > 0 ? _quoteDelta : null);
+    // Exact membership reconciles the local accepted like even on the FIRST
+    // count response, and does not mistake someone else's like for ours.
     final rawLikeCount = engagement != null
-        ? engagement.likes + _likeDelta
+        ? (authors != null
+            ? engagement.likes +
+                (locallyLiked && viewer != null && !authors.contains(viewer) ? 1 : 0)
+            : engagement.likes + _likeDelta)
         : (_likeDelta > 0 ? _likeDelta : null);
     final likeCount = liked ? math.max(rawLikeCount ?? 0, 1) : rawLikeCount;
 

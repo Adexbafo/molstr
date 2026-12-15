@@ -20,6 +20,7 @@ class NoteEngagement {
     required this.likes,
     required this.reposts,
     this.quotes = 0,
+    this.likeAuthors,
     this.zapSats = 0,
     this.zapSenderNames = const [],
     this.zapSenders = const [],
@@ -27,6 +28,10 @@ class NoteEngagement {
 
   final int replies;
   final int likes;
+
+  /// Unique positive-like authors in this bounded relay snapshot. Null means
+  /// the caller supplied numeric counts without membership information.
+  final Set<String>? likeAuthors;
   final int reposts;
   final int quotes;
   final int zapSats;
@@ -166,6 +171,7 @@ Map<String, NoteEngagement> tallyNoteEngagement({
       id: NoteEngagement(
         replies: replyIds[id]!.length,
         likes: likeAuthors[id]!.length,
+        likeAuthors: Set<String>.unmodifiable(likeAuthors[id]!),
         reposts: repostAuthors[id]!.length,
         quotes: quoteIds[id]!.length,
         zapSats: zapSatsTotal[id]!,

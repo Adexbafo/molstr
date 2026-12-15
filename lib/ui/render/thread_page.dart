@@ -474,6 +474,7 @@ class _ThreadPageState extends State<ThreadPage> {
         ? NoteEngagement(
             replies: replies.length,
             likes: likes.length,
+            likeAuthors: Set<String>.unmodifiable(likes.map((event) => event.pubkey)),
             reposts: reposts.length,
             quotes: quotes.length,
             zapSats: data.totalZapSats,

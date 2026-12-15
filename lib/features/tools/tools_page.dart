@@ -120,7 +120,11 @@ class _ToolsPageState extends State<ToolsPage> {
   }
 
   Future<void> _clearLocalInteractions() async {
-    await widget.preferences.remove('interactions.liked');
+    for (final key in widget.preferences.getKeys().where(
+      (key) => key == 'interactions.liked' || key.startsWith('interactions.liked.'),
+    ).toList()) {
+      await widget.preferences.remove(key);
+    }
     await widget.preferences.remove('interactions.reposted');
     _message('Local like and repost markers cleared.');
   }

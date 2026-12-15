@@ -27,6 +27,11 @@ class NoteText extends StatefulWidget {
 
 class _NoteTextState extends State<NoteText> {
   final List<TapGestureRecognizer> _links = [];
+  String? _parsedContent;
+  Color? _parsedAccent;
+  List<InlineSpan> _spans = const [];
+  List<String> _images = const [];
+  List<String> _videos = const [];
 
   @override
   void dispose() {
@@ -84,11 +89,13 @@ class _NoteTextState extends State<NoteText> {
   /// text and are shared with the composer chips (day-5 finding #4).
   static Widget? _hashtagIcon(String tag) => hashtagBrandMark(tag);
 
-  @override
-  Widget build(BuildContext context) {
-    final content = widget.content;
-    final base = widget.style ?? Theme.of(context).textTheme.bodyLarge!;
-    final accent = Theme.of(context).colorScheme.primary;
+  // Keep parsing and gesture recognizer allocation out of unrelated rebuilds
+  // (for example, incoming engagement counts). This cache is per widget state,
+  // never cross-account/global, and includes all inputs used by these spans.
+  void _parseIfNeeded(String content, Color accent) {
+    if (_parsedContent == content && _parsedAccent == accent) return;
+    _parsedContent = content;
+    _parsedAccent = accent;
     final tagStyle = TextStyle(color: accent, fontWeight: FontWeight.w700);
 
     for (final link in _links) {
@@ -153,25 +160,37 @@ class _NoteTextState extends State<NoteText> {
       spans.add(TextSpan(text: content.substring(last)));
     }
 
-    final images =
+    _spans = List<InlineSpan>.unmodifiable(spans);
+    _images =
         _imagePattern.allMatches(content).map((m) => m.group(0)!).toList();
-    final videos =
+    _videos =
         _videoPattern.allMatches(content).map((m) => m.group(0)!).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final base = widget.style ?? Theme.of(context).textTheme.bodyLarge!;
+    _parseIfNeeded(widget.content, Theme.of(context).colorScheme.primary);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         widget.selectable
-            ? SelectableText.rich(TextSpan(style: base, children: spans))
-            : Text.rich(TextSpan(style: base, children: spans)),
-        if (images.isNotEmpty) const SizedBox(height: 8),
-        for (final url in images) ...[
+            ? SelectableText.rich(
+                TextSpan(style: base, children: _spans),
+                // The surrounding feed/thread owns user scrolling. Preserve
+                // text selection without a competing inner drag scrollable.
+                scrollPhysics: const NeverScrollableScrollPhysics(),
+              )
+            : Text.rich(TextSpan(style: base, children: _spans)),
+        if (_images.isNotEmpty) const SizedBox(height: 8),
+        for (final url in _images) ...[
           _RemoteImage(url: url, autoLoad: widget.loadImages),
           const SizedBox(height: 8),
         ],
-        if (videos.isNotEmpty) ...[
+        if (_videos.isNotEmpty) ...[
           const SizedBox(height: 8),
-          for (final url in videos) ...[
+          for (final url in _videos) ...[
             _VideoTile(url: url),
             const SizedBox(height: 8),
           ],
