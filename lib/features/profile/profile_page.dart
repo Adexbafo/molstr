@@ -251,6 +251,7 @@ class _ProfilePageState extends State<ProfilePage>
     return [
       for (final note in notes)
         Padding(
+          key: ValueKey('note:${note.id}'),
           padding: const EdgeInsets.only(bottom: 10),
           child: _card(note, result, showReplyContext: showReplyContext),
         ),
@@ -278,6 +279,7 @@ class _ProfilePageState extends State<ProfilePage>
       ),
       for (final event in _pinned)
         Padding(
+          key: ValueKey('pinned:${event.id}'),
           padding: const EdgeInsets.only(bottom: 10),
           child: _card(event, result),
         ),
@@ -288,6 +290,7 @@ class _ProfilePageState extends State<ProfilePage>
         ),
       for (final note in notes)
         Padding(
+          key: ValueKey('note:${note.id}'),
           padding: const EdgeInsets.only(bottom: 10),
           child: _card(note, result),
         ),
@@ -312,6 +315,7 @@ class _ProfilePageState extends State<ProfilePage>
     return [
       for (final poll in parsed)
         Padding(
+          key: ValueKey('poll:${poll.event.id}'),
           padding: const EdgeInsets.only(bottom: 10),
           child: PollCard(
             key: ValueKey(poll.event.id),

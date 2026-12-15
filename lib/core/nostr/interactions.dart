@@ -28,6 +28,7 @@ class Interactions {
     this.onPublished,
     this.wotSnapshot,
     this.onWotUpdated,
+    this.moderationViewer,
   });
 
   final IdentityService identityService;
@@ -39,6 +40,10 @@ class Interactions {
   final VoidCallback? onPublished;
   final WebOfTrustSnapshot? wotSnapshot;
   final void Function(WebOfTrustSnapshot snapshot)? onWotUpdated;
+
+  /// Display-only account snapshot supplied by the shell. Never signing or
+  /// payment authority. Null preserves compatibility for standalone scopes.
+  final ({String? pubkey, bool loading, int generation})? moderationViewer;
 
   static const likedKey = 'interactions.liked';
   static const repostedKey = 'interactions.reposted';

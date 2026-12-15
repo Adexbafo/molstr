@@ -34,7 +34,6 @@ const _fontKey = 'appearance.font';
 const _fontScaleKey = 'appearance.fontScale';
 const _imagesKey = 'privacy.loadImages';
 const _introDoneKey = 'onboarding.introDone';
-const _homeConnectedKey = 'molstr.home.connected';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -323,6 +322,7 @@ class _MolStrShellState extends State<MolStrShell> {
   // occupy the bar, see MolStrTab.primary).
   int _barIndex = 0;
   int _feedRefreshToken = 0;
+  bool _homeConnectionRequested = false;
   int _profileRefreshToken = 0;
   Identity? _identity;
   WebOfTrustSnapshot? _wotSnapshot;
@@ -335,9 +335,6 @@ class _MolStrShellState extends State<MolStrShell> {
   void initState() {
     super.initState();
     _identityService = widget.identityServiceOverride ?? IdentityService();
-    if (widget.preferences.getBool(_homeConnectedKey) ?? false) {
-      _feedRefreshToken = 1;
-    }
     UnreadInbox.instance.addListener(_handleUnread);
     UnreadInbox.instance.activeDestination = _index;
     _loadIdentity();
@@ -396,7 +393,7 @@ class _MolStrShellState extends State<MolStrShell> {
       {bool refreshProfile = true, bool refreshFeed = true}) {
     if (!mounted) return;
     _pendingProfileRefresh |= refreshProfile;
-    _pendingFeedRefresh |= refreshFeed;
+    _pendingFeedRefresh |= refreshFeed && _homeConnectionRequested;
     final now = DateTime.now();
     final last = _lastActionRefresh;
     final wait = last == null
@@ -488,9 +485,8 @@ class _MolStrShellState extends State<MolStrShell> {
   }
 
   void _markHomeConnected() {
-    if (!(widget.preferences.getBool(_homeConnectedKey) ?? false)) {
-      unawaited(widget.preferences.setBool(_homeConnectedKey, true));
-    }
+    // Home requires an explicit connection request on each cold start.
+    _homeConnectionRequested = true;
   }
 
   void _updateWotSnapshot(WebOfTrustSnapshot snapshot) {
@@ -533,20 +529,10 @@ class _MolStrShellState extends State<MolStrShell> {
               identity.pubkey,
             )
           : null;
-      if (identity != null) {
-        _markHomeConnected();
-      }
       setState(() {
         _identity = identity;
         _wotSnapshot = cachedWot;
         _identityLoading = false;
-        // Ensure cold start with an active account or prior session connects
-        // automatically instead of returning to the initial connect prompt.
-        if ((identity != null ||
-                (widget.preferences.getBool(_homeConnectedKey) ?? false)) &&
-            _feedRefreshToken == 0) {
-          _feedRefreshToken = 1;
-        }
       });
       UnreadInbox.instance.activeDestination = _index;
       if (identity != null) {
@@ -751,10 +737,15 @@ class _MolStrShellState extends State<MolStrShell> {
       canSign: _identity != null,
       torProxyService: widget.torProxyService,
       wotSnapshot: _wotSnapshot,
+      moderationViewer: (
+        pubkey: _identity?.pubkey,
+        loading: _identityLoading,
+        generation: _identityService.mutationGeneration,
+      ),
       onWotUpdated: _updateWotSnapshot,
-      // Interactions update their own controls; don't replace the feed while
-      // the user is reading a thread or returning from a signer.
-      onPublished: () => _refreshAfterAction(refreshFeed: false),
+      // Reaction controls update locally. Do not reload Home OR Profile for
+      // every like/repost/reply; that rebuild can move the note being read.
+      // Composer publication and explicit refresh retain their own paths.
     );
 
     // Children are ordered exactly like MolStrTab.values.

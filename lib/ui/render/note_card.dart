@@ -440,31 +440,49 @@ class _ModerationGate extends StatelessWidget {
             key.startsWith('molstr.lists.v1.10000.')) &&
         (prefs.getStringList(key)?.isNotEmpty ?? false));
     if (!hasModeration) return child;
+    Widget forViewer(String? pubkey) {
+      if (pubkey == null) return child;
+      final lists = NostrListService(
+        identityService: interactions.identityService,
+        relayService: interactions.relayService,
+        preferences: prefs,
+      );
+      final blocked =
+          prefs.getStringList('molstr.blocks.v1.$pubkey') ?? const <String>[];
+      if (blocked.contains(event.pubkey) ||
+          lists
+              .cachedIds(pubkey, kMuteListKind, tagName: 'p')
+              .contains(event.pubkey) ||
+          lists.cachedIds(pubkey, kMuteListKind).contains(event.id)) {
+        return const SizedBox.shrink();
+      }
+      return child;
+    }
+
+    final viewer = interactions.moderationViewer;
+    if (viewer != null) {
+      // Never replace all cards with zero-height widgets for a fresh storage
+      // Future on every scope rebuild. The shell already resolved this identity.
+      // Fail closed during an account transition; never borrow another viewer.
+      if (viewer.loading ||
+          interactions.identityService.isMutatingCredentials ||
+          viewer.generation !=
+              interactions.identityService.mutationGeneration) {
+        return const SizedBox.shrink();
+      }
+      return forViewer(viewer.pubkey);
+    }
+
+    // Standalone/legacy scopes without a shell snapshot still fail closed
+    // while resolving identity. Production feed scopes use the sync path above.
     return FutureBuilder<Identity?>(
       future: interactions.identityService.currentIdentity(),
       builder: (context, snapshot) {
-        // Avoid a flash of blocked content while the account is being read.
-        if (snapshot.connectionState != ConnectionState.done) {
+        if (snapshot.connectionState != ConnectionState.done ||
+            snapshot.hasError) {
           return const SizedBox.shrink();
         }
-        final me = snapshot.data;
-        if (me == null) return child;
-        final lists = NostrListService(
-          identityService: interactions.identityService,
-          relayService: interactions.relayService,
-          preferences: interactions.preferences,
-        );
-        final blocked = interactions.preferences
-                .getStringList('molstr.blocks.v1.${me.pubkey}') ??
-            const <String>[];
-        if (blocked.contains(event.pubkey) ||
-            lists
-                .cachedIds(me.pubkey, kMuteListKind, tagName: 'p')
-                .contains(event.pubkey) ||
-            lists.cachedIds(me.pubkey, kMuteListKind).contains(event.id)) {
-          return const SizedBox.shrink();
-        }
-        return child;
+        return forViewer(snapshot.data?.pubkey);
       },
     );
   }

@@ -222,6 +222,8 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
 
     setState(() {
       _loading = true;
+      // Results from an older count request must not update a new refresh.
+      _engagementGeneration++;
       _status = 'Connecting to ${widget.relays.length} relay(s)…';
     });
 
@@ -239,6 +241,13 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
         result = await _fetchWotAuthorFeed(result, activeWot);
       }
       if (!mounted) return;
+      // A temporary relay failure must not replace a readable feed with
+      // the full-page connection error (or discard its scroll position).
+      if (result.connectedRelays.isEmpty && _result != null) {
+        setState(() => _loading = false);
+        _message('Refresh failed. Keeping the previously loaded feed.');
+        return;
+      }
       setState(() {
         _result = result;
         _loading = false;
@@ -356,8 +365,8 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
             const SizedBox(height: 12),
             Text(
               'Connect to your configured relays to load recent notes and '
-              'verify every signature. Once connected, MolStr restores your '
-              'relay session automatically on future launches.',
+              'verify every signature. Home waits for you to connect on each '
+              'app launch. Other features may connect independently.',
               style: textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
               textAlign: TextAlign.center,
             ),
@@ -540,7 +549,14 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
       ));
     }
 
-    feedItems.sort((a, b) => b.$1.compareTo(a.$1));
+    feedItems.sort((a, b) {
+      final timeOrder = b.$1.compareTo(a.$1);
+      if (timeOrder != 0) return timeOrder;
+      // Relays can return same-second events in different orders.
+      final aId = (a.$2.key! as ValueKey<String>).value;
+      final bId = (b.$2.key! as ValueKey<String>).value;
+      return aId.compareTo(bId);
+    });
 
     final copyWord = repeatsHidden == 1 ? 'copy' : 'copies';
     final repeatNote =
@@ -556,6 +572,7 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
     // Bottom clearance prevents the floating compose button on compact phones
     // from overlapping the final card's action bar or text.
     return ListView(
+      key: const PageStorageKey<String>('home-feed-scroll'),
       padding: const EdgeInsets.fromLTRB(
         16,
         12,
@@ -703,6 +720,9 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
         else ...[
           for (final item in feedItems)
             Padding(
+              // The key must be on the direct sliver child, not only on
+              // its nested card, to retain element state across reordering.
+              key: item.$2.key,
               padding: const EdgeInsets.only(bottom: 10),
               child: item.$2,
             ),
