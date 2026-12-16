@@ -85,6 +85,7 @@ class NoteCard extends StatelessWidget {
       MaterialPageRoute<void>(
         builder: (_) => ThreadPage(
           parent: event,
+          initialEngagement: engagement,
           showReplyContext: showReplyContext,
           parentProfile: profile,
           interactions: interactions,

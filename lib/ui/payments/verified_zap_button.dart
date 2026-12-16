@@ -155,12 +155,21 @@ class _VerifiedZapButtonState extends State<VerifiedZapButton>
       animation: session,
       builder: (context, _) {
         final msats = session.aggregate?.msatsByTarget[widget.target.id];
-        return TextButton.icon(
-          onPressed: _open,
-          icon: Icon(msats == null ? Icons.verified_outlined : Icons.verified,
-              size: 17),
-          label: Text(
-              msats == null ? 'Verify zaps' : '${_sats(msats)} sats observed'),
+        final label = msats == null
+            ? 'Verify zaps'
+            : 'Verify zaps — ${_sats(msats)} sats observed';
+        return Tooltip(
+          message: label,
+          excludeFromSemantics: true,
+          child: Semantics(
+            label: label,
+            child: IconButton(
+              onPressed: _open,
+              icon: Icon(
+                  msats == null ? Icons.verified_outlined : Icons.verified,
+                  size: 19),
+            ),
+          ),
         );
       },
     );

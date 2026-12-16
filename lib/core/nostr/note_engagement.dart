@@ -21,12 +21,19 @@ class NoteEngagement {
     required this.reposts,
     this.quotes = 0,
     this.likeAuthors,
+    this.replyEventIds,
+    this.quoteEventIds,
+    this.repostAuthors,
     this.zapSats = 0,
     this.zapSenderNames = const [],
     this.zapSenders = const [],
   });
 
   final int replies;
+
+  /// Direct reply IDs behind this bounded relay count. Null for legacy callers
+  /// that supplied numeric counts only; never guess overlap from total changes.
+  final Set<String>? replyEventIds;
   final int likes;
 
   /// Unique positive-like authors in this bounded relay snapshot. Null means
@@ -34,6 +41,8 @@ class NoteEngagement {
   final Set<String>? likeAuthors;
   final int reposts;
   final int quotes;
+  final Set<String>? quoteEventIds;
+  final Set<String>? repostAuthors;
   final int zapSats;
 
   /// Display names of verified zap senders (day-3 beta #7: zap senders are
@@ -170,10 +179,13 @@ Map<String, NoteEngagement> tallyNoteEngagement({
     for (final id in ids)
       id: NoteEngagement(
         replies: replyIds[id]!.length,
+        replyEventIds: Set<String>.unmodifiable(replyIds[id]!),
         likes: likeAuthors[id]!.length,
         likeAuthors: Set<String>.unmodifiable(likeAuthors[id]!),
         reposts: repostAuthors[id]!.length,
         quotes: quoteIds[id]!.length,
+        quoteEventIds: Set<String>.unmodifiable(quoteIds[id]!),
+        repostAuthors: Set<String>.unmodifiable(repostAuthors[id]!),
         zapSats: zapSatsTotal[id]!,
         zapSenderNames: zapSenderNamesById[id]!.toList()..sort(),
         zapSenders: [

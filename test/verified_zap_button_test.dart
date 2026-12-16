@@ -25,6 +25,47 @@ class _Route extends TorProxyService {
 }
 
 void main() {
+  for (final platform in [TargetPlatform.android, TargetPlatform.linux]) {
+    testWidgets('Verify zaps is an accessible icon-only control on $platform',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final route = _Route(prefs);
+      final target = NostrEvent.sign(
+        privateKeyHex: '1' * 64,
+        kind: 1,
+        content: 'Icon-only verification control',
+        createdAt: 1700000000,
+      );
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(MaterialApp(
+          theme: ThemeData(platform: platform),
+          home: InteractionsScope(
+            interactions: Interactions(
+              identityService: IdentityService(),
+              relayService: RelayService(),
+              relays: const ['wss://relay.example'],
+              preferences: prefs,
+              canSign: false,
+              torProxyService: route,
+            ),
+            child: Scaffold(body: VerifiedZapButton(target: target)),
+          ),
+        ));
+        expect(find.byType(IconButton), findsOneWidget);
+        expect(find.byIcon(Icons.verified_outlined), findsOneWidget);
+        expect(find.byTooltip('Verify zaps'), findsOneWidget);
+        expect(find.bySemanticsLabel('Verify zaps'), findsOneWidget);
+        expect(find.text('Verify zaps'), findsNothing);
+        expect(route.connects, 0);
+        await tester.pumpWidget(const SizedBox.shrink());
+      } finally {
+        semantics.dispose();
+      }
+    });
+  }
+
   testWidgets(
       'opening a badge shows privacy notice; only explicit Check starts networking',
       (tester) async {
@@ -46,7 +87,7 @@ void main() {
       child: Scaffold(body: VerifiedZapButton(target: target)),
     )));
     expect(route.connects, 0);
-    await tester.tap(find.text('Verify zaps'));
+    await tester.tap(find.byTooltip('Verify zaps'));
     await tester.pumpAndSettle();
     expect(find.textContaining('provider sees'), findsOneWidget);
     expect(find.textContaining('not the human recipient'), findsOneWidget);
@@ -86,7 +127,7 @@ void main() {
               valueListenable: target,
               builder: (_, note, __) => VerifiedZapButton(target: note))),
     )));
-    await tester.tap(find.text('Verify zaps'));
+    await tester.tap(find.byTooltip('Verify zaps'));
     await tester.pumpAndSettle();
     expect(find.text('Verify observed zaps'), findsOneWidget);
     target.value = NostrEvent.sign(
@@ -96,7 +137,7 @@ void main() {
         createdAt: 1700000001);
     await tester.pumpAndSettle();
     expect(find.text('Verify observed zaps'), findsNothing);
-    expect(find.text('Verify zaps'), findsOneWidget);
+    expect(find.byTooltip('Verify zaps'), findsOneWidget);
     expect(route.connects, 0);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());

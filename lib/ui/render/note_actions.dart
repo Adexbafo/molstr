@@ -5,6 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/nostr/interactions.dart';
+import '../../core/nostr/accepted_reply_observations.dart';
+import '../../core/nostr/engagement_observations.dart';
+import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nip19.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/nostr_lists.dart';
@@ -42,10 +45,41 @@ class NoteActionBar extends StatefulWidget {
 
 class _NoteActionBarState extends State<NoteActionBar> {
   bool _busy = false;
-  int _replyDelta = 0;
-  int _likeDelta = 0;
-  int _repostDelta = 0;
-  int _quoteDelta = 0;
+
+  EngagementObservations? _observations;
+  Interactions? _observationInteractions;
+  EngagementScope? _observationScope;
+  NoteEngagement? _sharedEngagement;
+
+  void _observationsChanged() {
+    if (!mounted ||
+        _observationInteractions?.isEngagementScopeCurrent(_observationScope) !=
+            true) {
+      return;
+    }
+    final next = _observations?.read(_observationScope, widget.event.id);
+    if (identical(next, _sharedEngagement)) return;
+    setState(() => _sharedEngagement = next);
+  }
+
+  NoteEngagement? _engagementFor(Interactions? interactions) {
+    if (interactions == null) return widget.engagement;
+    return reconcileEngagement(
+        widget.engagement,
+        interactions.relayService.engagementObservations
+            .read(interactions.engagementScope, widget.event.id));
+  }
+
+  bool _hasObservedLike(Interactions? interactions, String? viewer) {
+    if (viewer == null) return false;
+    if (widget.engagement?.likeAuthors?.contains(viewer) ?? false) return true;
+    if (interactions == null) return false;
+    return interactions.relayService.engagementObservations
+            .read(interactions.engagementScope, widget.event.id)
+            ?.likeAuthors
+            ?.contains(viewer) ??
+        false;
+  }
 
   bool _listStateLoaded = false;
   bool _listBusy = false;
@@ -53,9 +87,54 @@ class _NoteActionBarState extends State<NoteActionBar> {
   bool _bookmarked = false;
   bool _pinned = false;
 
+  AcceptedReplyObservations? _acceptedReplies;
+  Set<String> _localReplyIds = const {};
+  String? _replyViewer;
+  IdentityService? _replyIdentity;
+  int? _replyIdentityGeneration;
+
+  void _acceptedRepliesChanged() {
+    if (!mounted ||
+        _replyViewer == null ||
+        _replyIdentity?.isMutatingCredentials == true ||
+        _replyIdentity?.mutationGeneration != _replyIdentityGeneration) {
+      return;
+    }
+
+    final ids = _acceptedReplies?.idsFor(_replyViewer!, widget.event.id) ??
+        const <String>{};
+
+    // Immutable sets retain identity for unrelated targets/accounts.
+    if (identical(ids, _localReplyIds)) {
+      return;
+    }
+
+    setState(() => _localReplyIds = ids);
+  }
+
+  @override
+  void dispose() {
+    _acceptedReplies?.removeListener(_acceptedRepliesChanged);
+    _observations?.removeListener(_observationsChanged);
+    super.dispose();
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final interactions = InteractionsScope.of(context);
+    final shared = interactions?.relayService.engagementObservations;
+    if (!identical(shared, _observations)) {
+      _observations?.removeListener(_observationsChanged);
+      _observations = shared;
+      _observations?.addListener(_observationsChanged);
+    }
+    final observations = interactions?.relayService.acceptedReplies;
+    if (!identical(observations, _acceptedReplies)) {
+      _acceptedReplies?.removeListener(_acceptedRepliesChanged);
+      _acceptedReplies = observations;
+      _acceptedReplies?.addListener(_acceptedRepliesChanged);
+    }
     if (_listStateLoaded) return;
     _listStateLoaded = true;
     _loadListState();
@@ -64,25 +143,6 @@ class _NoteActionBarState extends State<NoteActionBar> {
   @override
   void didUpdateWidget(covariant NoteActionBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.event.id != widget.event.id) {
-      _replyDelta = _likeDelta = _repostDelta = _quoteDelta = 0;
-    } else if (oldWidget.engagement != widget.engagement &&
-        oldWidget.engagement != null &&
-        widget.engagement != null) {
-      // A new snapshot may not yet contain our accepted event. Retire only
-      // the part of the local delta reflected by an increased relay count.
-      int remaining(int delta, int oldCount, int newCount) {
-        final increase = newCount > oldCount ? newCount - oldCount : 0;
-        return delta > increase ? delta - increase : 0;
-      }
-
-      final old = oldWidget.engagement!;
-      final next = widget.engagement!;
-      _replyDelta = remaining(_replyDelta, old.replies, next.replies);
-      _likeDelta = remaining(_likeDelta, old.likes, next.likes);
-      _repostDelta = remaining(_repostDelta, old.reposts, next.reposts);
-      _quoteDelta = remaining(_quoteDelta, old.quotes, next.quotes);
-    }
     if (oldWidget.event.id != widget.event.id) {
       _refreshListFlags();
     }
@@ -241,8 +301,7 @@ class _NoteActionBarState extends State<NoteActionBar> {
     final interactions = InteractionsScope.of(context);
     final viewer = _likeViewer(interactions);
     if ((interactions?.isLiked(widget.event.id, pubkey: viewer) ?? false) ||
-        (viewer != null &&
-            (widget.engagement?.likeAuthors?.contains(viewer) ?? false))) {
+        _hasObservedLike(interactions, viewer)) {
       _message('You already liked this note.');
       return;
     }
@@ -254,11 +313,11 @@ class _NoteActionBarState extends State<NoteActionBar> {
       publication = result;
       return result.acceptedRelays;
     }, 'Liked');
-    if (ok && mounted &&
+    if (ok &&
+        mounted &&
         widget.event.id == target.id &&
         interactions?.identityService.mutationGeneration == generation &&
         publication?.authorPubkey == _likeViewer(interactions)) {
-      setState(() => _likeDelta = 1);
       widget.onInteractionPublished?.call();
     }
   }
@@ -324,7 +383,6 @@ class _NoteActionBarState extends State<NoteActionBar> {
     if (confirmed == true) {
       final ok = await _run((i) => i.repost(widget.event), 'Reposted');
       if (ok && mounted) {
-        setState(() => _repostDelta++);
         widget.onInteractionPublished?.call();
       }
     }
@@ -380,7 +438,6 @@ class _NoteActionBarState extends State<NoteActionBar> {
     if (commentary == null || commentary.isEmpty || !mounted) return;
     final ok = await _run((i) => i.quote(widget.event, commentary), 'Quoted');
     if (ok && mounted) {
-      setState(() => _quoteDelta++);
       widget.onInteractionPublished?.call();
     }
   }
@@ -392,14 +449,15 @@ class _NoteActionBarState extends State<NoteActionBar> {
       MaterialPageRoute<void>(
         builder: (_) => ThreadPage(
           parent: widget.event,
+          initialEngagement: _engagementFor(interactions),
           initialTab: initialTab,
           showReplyContext: widget.showReplyContext,
           parentProfile: widget.profile,
           interactions: interactions,
           loadImages: widget.loadImages,
-          onReplySent: () {
-            if (mounted) setState(() => _replyDelta++);
-          },
+          // Accepted replies are shared by event ID through the relay service,
+          // including when this route was opened by tapping the note body.
+          onReplySent: widget.onInteractionPublished,
         ),
       ),
     );
@@ -464,32 +522,46 @@ class _NoteActionBarState extends State<NoteActionBar> {
     final viewer = _likeViewer(interactions);
     final locallyLiked =
         interactions?.isLiked(widget.event.id, pubkey: viewer) ?? false;
-    final authors = widget.engagement?.likeAuthors;
-    final liked = locallyLiked ||
-        (viewer != null && (authors?.contains(viewer) ?? false));
+    _observationInteractions = interactions;
+    _observationScope = interactions?.engagementScope;
+    _sharedEngagement = _observations?.read(_observationScope, widget.event.id);
+    final engagement =
+        reconcileEngagement(widget.engagement, _sharedEngagement);
+    final authors = engagement?.likeAuthors;
+    final liked = locallyLiked || _hasObservedLike(interactions, viewer);
     final reposted = interactions?.isReposted(widget.event.id) ?? false;
     final accent = Theme.of(context).colorScheme.primary;
-    final engagement = widget.engagement;
 
-    final replyCount = engagement != null
-        ? engagement.replies + _replyDelta
-        : (_replyDelta > 0 ? _replyDelta : null);
-    final rawRepostCount = engagement != null
-        ? engagement.reposts + _repostDelta
-        : (_repostDelta > 0 ? _repostDelta : null);
+    _replyViewer = viewer;
+    _replyIdentity = interactions?.identityService;
+    _replyIdentityGeneration = _replyIdentity?.mutationGeneration;
+    _localReplyIds = viewer == null
+        ? const <String>{}
+        : (_acceptedReplies?.idsFor(viewer, widget.event.id) ??
+            const <String>{});
+    final observedReplyIds = engagement?.replyEventIds;
+    final replyCount = engagement == null
+        ? (_localReplyIds.isEmpty ? null : _localReplyIds.length)
+        : (observedReplyIds != null
+            ? engagement.replies +
+                _localReplyIds.difference(observedReplyIds).length
+            // Numeric-only callers cannot prove overlap. Show a conservative
+            // lower bound rather than blindly adding a local scalar delta.
+            : math.max(engagement.replies, _localReplyIds.length));
+    final rawRepostCount = engagement?.reposts;
     final repostCount =
         reposted ? math.max(rawRepostCount ?? 0, 1) : rawRepostCount;
-    final quoteCount = engagement != null
-        ? engagement.quotes + _quoteDelta
-        : (_quoteDelta > 0 ? _quoteDelta : null);
+    final quoteCount = engagement?.quotes;
     // Exact membership reconciles the local accepted like even on the FIRST
     // count response, and does not mistake someone else's like for ours.
     final rawLikeCount = engagement != null
         ? (authors != null
             ? engagement.likes +
-                (locallyLiked && viewer != null && !authors.contains(viewer) ? 1 : 0)
-            : engagement.likes + _likeDelta)
-        : (_likeDelta > 0 ? _likeDelta : null);
+                (locallyLiked && viewer != null && !authors.contains(viewer)
+                    ? 1
+                    : 0)
+            : engagement.likes)
+        : null;
     final likeCount = liked ? math.max(rawLikeCount ?? 0, 1) : rawLikeCount;
 
     return SingleChildScrollView(

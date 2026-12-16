@@ -15,6 +15,8 @@ import '../log.dart';
 import 'relay_url_policy.dart';
 import 'safe_json.dart';
 import 'retained_profiles.dart';
+import 'accepted_reply_observations.dart';
+import 'engagement_observations.dart';
 
 class FeedResult {
   const FeedResult({
@@ -117,6 +119,10 @@ class RelayService {
         _retainedProfiles = RetainedProfiles(preferences);
 
   final RetainedProfiles _retainedProfiles;
+
+  /// Shared display-only observations survive navigation and card recycling.
+  final acceptedReplies = AcceptedReplyObservations();
+  final engagementObservations = EngagementObservations();
   Map<String, ProfileMetadata> retainedDisplayProfiles(
           Iterable<String> authors) =>
       _retainedProfiles.read(authors);
