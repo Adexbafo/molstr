@@ -422,12 +422,18 @@ class NoteCard extends StatelessWidget {
         ),
       ),
     );
-    return _ModerationGate(event: event, child: card);
+    return _ModerationGate(event: event, inThread: inThread, child: card);
   }
 }
 
 class _ModerationGate extends StatelessWidget {
-  const _ModerationGate({required this.event, required this.child});
+  const _ModerationGate(
+      {required this.event, required this.inThread, required this.child});
+  final bool inThread;
+
+  Widget hidden(String message) => inThread
+      ? Padding(padding: const EdgeInsets.all(16), child: Text(message))
+      : const SizedBox.shrink();
   final NostrEvent event;
   final Widget child;
 
@@ -455,7 +461,7 @@ class _ModerationGate extends StatelessWidget {
               .cachedIds(pubkey, kMuteListKind, tagName: 'p')
               .contains(event.pubkey) ||
           lists.cachedIds(pubkey, kMuteListKind).contains(event.id)) {
-        return const SizedBox.shrink();
+        return hidden('Note hidden by your moderation settings.');
       }
       return child;
     }
@@ -469,7 +475,8 @@ class _ModerationGate extends StatelessWidget {
           interactions.identityService.isMutatingCredentials ||
           viewer.generation !=
               interactions.identityService.mutationGeneration) {
-        return const SizedBox.shrink();
+        return hidden(
+            'Note hidden while the active account is being resolved.');
       }
       return forViewer(viewer.pubkey);
     }
@@ -481,7 +488,8 @@ class _ModerationGate extends StatelessWidget {
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done ||
             snapshot.hasError) {
-          return const SizedBox.shrink();
+          return hidden(
+              'Note hidden while the active account is being resolved.');
         }
         return forViewer(snapshot.data?.pubkey);
       },

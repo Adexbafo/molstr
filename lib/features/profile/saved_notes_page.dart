@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/nostr/interactions.dart';
+import '../../core/nostr/note_engagement.dart';
+import '../../core/nostr/engagement_observations.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/nostr_lists.dart';
 import '../../ui/render/note_card.dart';
@@ -27,6 +31,9 @@ class _SavedNotesPageState extends State<SavedNotesPage> {
   List<NostrEvent> _bookmarks = const [];
   List<NostrEvent> _pinned = const [];
   Map<String, ProfileMetadata> _profiles = const {};
+  Map<String, NoteEngagement> _engagement = const {};
+  int _loadGeneration = 0;
+  int _countGeneration = 0;
   bool _loading = true;
   String? _error;
 
@@ -41,7 +48,55 @@ class _SavedNotesPageState extends State<SavedNotesPage> {
     _load();
   }
 
+  bool _current(int generation, EngagementScope? scope) {
+    if (!mounted || generation != _loadGeneration) return false;
+    if (widget.interactions.isEngagementScopeCurrent(scope)) return true;
+    // Do not leave another account's saved content visible, or an endless
+    // spinner, after rejecting an in-flight account/routing completion.
+    setState(() {
+      _bookmarks = const [];
+      _pinned = const [];
+      _profiles = const {};
+      _engagement = const {};
+      _loading = false;
+      _error =
+          'Account or routing changed. Reopen Saved to load the current lists.';
+    });
+    return false;
+  }
+
+  Future<void> _loadCounts(
+      Iterable<String> targets, int generation, EngagementScope? scope) async {
+    final countGeneration = ++_countGeneration;
+    final ids = targets.toSet().take(100).toList();
+    bool current() =>
+        _current(generation, scope) && countGeneration == _countGeneration;
+    for (var start = 0; start < ids.length; start += 60) {
+      final end = start + 60 < ids.length ? start + 60 : ids.length;
+      void accept(Map<String, NoteEngagement> counts) {
+        if (!current()) return;
+        setState(() => _engagement = {..._engagement, ...counts});
+      }
+
+      try {
+        if (!current()) return;
+        final counts =
+            await widget.interactions.relayService.fetchNoteEngagement(
+          ids.sublist(start, end),
+          widget.interactions.relays,
+          onPartial: accept,
+        );
+        accept(counts);
+      } catch (_) {
+        // Unavailable is not zero. Leave cards and previous observations intact.
+      }
+    }
+  }
+
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
+    ++_countGeneration;
+    final scope = widget.interactions.engagementScope;
     setState(() {
       _loading = true;
       _error = null;
@@ -53,10 +108,12 @@ class _SavedNotesPageState extends State<SavedNotesPage> {
     try {
       final bookmarkIds =
           await _lists.sync(kind: kBookmarkListKind, relays: relays);
+      if (!_current(generation, scope)) return;
       final pinIds = await _lists.sync(kind: kPinListKind, relays: relays);
+      if (!_current(generation, scope)) return;
 
       if (bookmarkIds == null && pinIds == null) {
-        if (!mounted) return;
+        if (!_current(generation, scope)) return;
         setState(() {
           _loading = false;
           _error = 'Could not read your lists from your relays. Try again.';
@@ -71,7 +128,8 @@ class _SavedNotesPageState extends State<SavedNotesPage> {
           {'ids': ids.take(100).toList()},
           relays,
         );
-        events = query.events;
+        if (!_current(generation, scope)) return;
+        events = query.events.where((event) => ids.contains(event.id)).toList();
       }
 
       final profiles = <String, ProfileMetadata>{};
@@ -99,15 +157,17 @@ class _SavedNotesPageState extends State<SavedNotesPage> {
           .toList()
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
-      if (!mounted) return;
+      if (!_current(generation, scope)) return;
       setState(() {
         _bookmarks = pick(bookmarkIds);
         _pinned = pick(pinIds);
         _profiles = profiles;
         _loading = false;
       });
+      unawaited(
+          _loadCounts(events.map((event) => event.id), generation, scope));
     } catch (_) {
-      if (!mounted) return;
+      if (!_current(generation, scope)) return;
       setState(() {
         _loading = false;
         _error = 'Could not load saved notes.';
@@ -150,6 +210,11 @@ class _SavedNotesPageState extends State<SavedNotesPage> {
               profile: _profiles[note.pubkey],
               provenance: '',
               loadImages: widget.loadImages,
+              engagement: _engagement[note.id],
+              onInteractionPublished: () => unawaited(_loadCounts(
+                  [..._bookmarks, ..._pinned].map((event) => event.id),
+                  _loadGeneration,
+                  widget.interactions.engagementScope)),
             );
           },
         ),

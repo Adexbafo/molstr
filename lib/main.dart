@@ -763,6 +763,7 @@ class _MolStrShellState extends State<MolStrShell> {
           onConnected: _markHomeConnected,
         ),
         DiscoverPage(
+          active: _index == MolStrTab.discover.index,
           key: ValueKey(('discover', widget.relays.join('\n'))),
           relayService: widget.relayService,
           relays: widget.relays,

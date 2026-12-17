@@ -135,8 +135,7 @@ class _NoteTextState extends State<NoteText> {
           _links.add(recognizer);
           spans.add(TextSpan(
               text: url,
-              style: TextStyle(
-                  color: accent, decoration: TextDecoration.underline),
+              style: TextStyle(color: accent, decoration: TextDecoration.none),
               recognizer: recognizer));
         } else {
           spans.add(TextSpan(text: url));

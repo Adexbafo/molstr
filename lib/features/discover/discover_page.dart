@@ -1,6 +1,10 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show listEquals;
+
+import '../../core/text/hashtags.dart';
 
 import '../../core/nostr/feed_curation.dart';
 import '../../core/nostr/interactions.dart';
@@ -37,12 +41,16 @@ class DiscoverPage extends StatefulWidget {
     required this.relays,
     required this.loadImages,
     this.viewerPubkey,
+    this.active = true,
   });
 
   final RelayService relayService;
   final List<String> relays;
   final bool loadImages;
   final String? viewerPubkey;
+
+  /// The shell keeps tabs mounted; defer initial trending work until visible.
+  final bool active;
 
   @override
   State<DiscoverPage> createState() => _DiscoverPageState();
@@ -57,6 +65,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
   List<MapEntry<String, int>> _trending = const [];
   bool _trendingLoading = false;
   bool _trendingLoaded = false;
+  int _trendingGeneration = 0;
   String? _trendingError;
 
   String? _activeTag;
@@ -76,8 +85,33 @@ class _DiscoverPageState extends State<DiscoverPage> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _loadTrending();
+      if (mounted && widget.active) unawaited(_loadTrending());
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant DiscoverPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final changed = !listEquals(oldWidget.relays, widget.relays) ||
+        !identical(oldWidget.relayService, widget.relayService) ||
+        oldWidget.viewerPubkey != widget.viewerPubkey;
+    if (changed || !widget.active) {
+      ++_trendingGeneration;
+      _trendingLoading = false;
+    }
+    if (changed) {
+      _trending = const [];
+      _trendingLoaded = false;
+      _trendingError = null;
+    }
+    if (widget.active &&
+        (changed ||
+            (!oldWidget.active &&
+                (!_trendingLoaded ||
+                    _trending.isEmpty ||
+                    _trendingError != null)))) {
+      unawaited(_loadTrending());
+    }
   }
 
   @override
@@ -111,51 +145,90 @@ class _DiscoverPageState extends State<DiscoverPage> {
   }
 
   Future<void> _loadTrending() async {
-    if (widget.relays.isEmpty) {
+    final generation = ++_trendingGeneration;
+    final relays = List<String>.of(widget.relays);
+    final interactions = InteractionsScope.of(context);
+    final scope = interactions?.engagementScope;
+    bool current() =>
+        mounted &&
+        widget.active &&
+        generation == _trendingGeneration &&
+        (interactions == null || interactions.isEngagementScopeCurrent(scope));
+    if (!widget.active) return;
+    if (relays.isEmpty) {
       setState(() {
+        _trendingLoading = false;
         _trendingError = 'No relays are configured. Add one in Settings.';
         _trendingLoaded = true;
       });
       return;
     }
-
     setState(() {
       _trendingLoading = true;
       _trendingError = null;
     });
-
-    final query = await widget.relayService.queryEvents(
-      {
-        'kinds': [1],
-        'limit': 200
-      },
-      widget.relays,
-    );
-
-    final counts = <String, int>{};
-    for (final event in query.events) {
-      for (final tag in event.tags) {
-        if (tag.length < 2 || tag[0] != 't') continue;
-        final value = tag[1].trim().toLowerCase();
-        if (value.isEmpty || value.length > 30) continue;
-        counts[value] = (counts[value] ?? 0) + 1;
+    try {
+      final query = await widget.relayService.queryEvents(
+        {
+          'kinds': [1],
+          'limit': 200
+        },
+        relays,
+      ).timeout(const Duration(seconds: 10));
+      if (!current()) return;
+      if (!query.reachedRelay) {
+        setState(() {
+          _trendingError =
+              'No relay responded. Use Refresh trending to try again.';
+          _trendingLoaded = true;
+        });
+        return;
+      }
+      final counts = <String, int>{};
+      final seen = <String>{};
+      for (final event in query.events) {
+        if (event.kind != 1 || !seen.add(event.id)) continue;
+        final tags = <String>{
+          ...Hashtags.extract(event.content),
+          for (final tag in event.tags)
+            if (tag.length >= 2 && tag[0] == 't') tag[1].trim().toLowerCase(),
+        };
+        for (final tag in tags) {
+          if (tag.isEmpty || tag.length > 30 || tag.contains(RegExp(r'\s'))) {
+            continue;
+          }
+          counts[tag] = (counts[tag] ?? 0) + 1;
+        }
+      }
+      final top = counts.entries.toList()
+        ..sort((a, b) => b.value != a.value
+            ? b.value.compareTo(a.value)
+            : a.key.compareTo(b.key));
+      setState(() {
+        _trending = top.take(12).toList();
+        _trendingLoaded = true;
+      });
+    } on TimeoutException {
+      if (current()) {
+        setState(() {
+          _trendingError =
+              'Trending lookup timed out. Use Refresh trending to try again.';
+          _trendingLoaded = true;
+        });
+      }
+    } catch (_) {
+      if (current()) {
+        setState(() {
+          _trendingError =
+              'Could not load trending hashtags. Use Refresh trending to try again.';
+          _trendingLoaded = true;
+        });
+      }
+    } finally {
+      if (mounted && generation == _trendingGeneration) {
+        setState(() => _trendingLoading = false);
       }
     }
-
-    final top = counts.entries.toList()
-      ..sort((a, b) => b.value != a.value
-          ? b.value.compareTo(a.value)
-          : a.key.compareTo(b.key));
-
-    if (!mounted) return;
-    setState(() {
-      _trending = top.take(12).toList();
-      _trendingLoading = false;
-      _trendingLoaded = true;
-      if (!query.reachedRelay) {
-        _trendingError = 'No relay responded.';
-      }
-    });
   }
 
   Future<void> _loadTrust() async {

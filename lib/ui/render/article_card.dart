@@ -4,6 +4,7 @@ import '../../core/nostr/nostr_event.dart';
 import '../theme/app_design_tokens.dart';
 import '../widgets/molstr_avatar.dart';
 import 'note_card.dart' show formatTimestamp, shortNpub;
+import 'safe_article_body.dart';
 
 class ArticleCard extends StatelessWidget {
   const ArticleCard({
@@ -129,14 +130,8 @@ class ArticleDetailPage extends StatelessWidget {
                   ),
                 ),
                 const Divider(height: 32),
-                SelectableText(event.content,
-                    style: Theme.of(context).textTheme.bodyLarge),
-                const SizedBox(height: 16),
-                Text(
-                  'Markdown formatting and images render as plain text in this '
-                  'MolStr version.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+                SafeArticleBody(
+                    key: ValueKey(event.id), content: event.content),
               ],
             ),
           ),

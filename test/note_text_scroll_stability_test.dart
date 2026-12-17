@@ -39,6 +39,20 @@ TextSpan _link(TextSpan span) => span.children!
     .firstWhere((child) => child.recognizer != null);
 
 void main() {
+  testWidgets(
+      'clickable note links keep accent and explicitly suppress underlines',
+      (tester) async {
+    await tester.pumpWidget(_app('Read https://example.com/page.',
+        style: const TextStyle(decoration: TextDecoration.underline)));
+    final link = _link(_span(tester));
+    expect(link.text, 'https://example.com/page');
+    expect(link.style!.decoration, TextDecoration.none);
+    expect(link.style!.color, Colors.purple);
+    expect(link.recognizer, isNotNull);
+    expect(_span(tester).toPlainText(includeSemanticsLabels: true),
+        'Read https://example.com/page.');
+  });
+
   testWidgets('selectable note leaves drag scrolling to the surrounding list',
       (tester) async {
     await tester.pumpWidget(_app('Selectable body text'));

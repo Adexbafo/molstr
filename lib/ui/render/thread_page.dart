@@ -48,6 +48,7 @@ class _ThreadPageState extends State<ThreadPage> {
   static const _countBatchSize = 60;
 
   final _controller = TextEditingController();
+  final _threadScroll = ScrollController(keepScrollOffset: false);
   NoteInteractions? _interactions;
   Map<String, NoteEngagement> _childEngagement = const {};
   int _engagementGeneration = 0;
@@ -91,6 +92,7 @@ class _ThreadPageState extends State<ThreadPage> {
 
   @override
   void dispose() {
+    _threadScroll.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -513,6 +515,13 @@ class _ThreadPageState extends State<ThreadPage> {
           title: const Text('Thread & Interactions'),
           actions: [
             IconButton(
+              tooltip: 'Show original note',
+              icon: const Icon(Icons.vertical_align_top),
+              onPressed: () {
+                if (_threadScroll.hasClients) _threadScroll.jumpTo(0);
+              },
+            ),
+            IconButton(
               tooltip: 'Refresh',
               onPressed: _loading ? null : _load,
               icon: _loading
@@ -535,6 +544,7 @@ class _ThreadPageState extends State<ThreadPage> {
                 children: [
                   Expanded(
                     child: NestedScrollView(
+                      controller: _threadScroll,
                       headerSliverBuilder: (context, _) => [
                         SliverToBoxAdapter(
                           child: Padding(

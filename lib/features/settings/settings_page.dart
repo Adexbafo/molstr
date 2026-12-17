@@ -7,6 +7,8 @@ import '../../core/nostr/interactions.dart';
 import '../../core/nostr/nip19.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../core/nostr/user_relays.dart';
+import '../../core/nostr/account_relay_import.dart';
+import 'account_relay_import_dialog.dart';
 import '../../core/network/tor_proxy_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
@@ -501,36 +503,68 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _syncAccountRelays() async {
     if (_syncingRelays) return;
     setState(() => _syncingRelays = true);
+    final generation = widget.identityService.mutationGeneration;
+    final routingGeneration = widget.torProxyService.routingGeneration;
+    final configured = List<String>.of(widget.relays);
+    bool unchanged() =>
+        mounted &&
+        !widget.identityService.isMutatingCredentials &&
+        generation == widget.identityService.mutationGeneration &&
+        routingGeneration == widget.torProxyService.routingGeneration &&
+        configured.length == widget.relays.length &&
+        configured.every(widget.relays.contains);
     try {
       final identity = await widget.identityService.currentIdentity();
       if (identity == null) throw StateError('Connect an account first.');
+      if (!unchanged()) {
+        throw StateError('Account or routing changed. Try again.');
+      }
       final service = UserRelayService(
         relayService: widget.relayService,
         identityService: widget.identityService,
         preferences: widget.preferences,
       );
-      final list = await service.fetchRelayList(
+      final report = await inspectAccountRelayImport(
+        service: widget.relayService,
         pubkey: identity.pubkey,
-        selectedRelays: widget.relays,
+        selected: configured,
+        directories: service.loadGlobalRelays(),
       );
       final current = await widget.identityService.currentIdentity();
-      if (current?.pubkey != identity.pubkey) {
-        throw StateError('Account changed during relay sync. Try again.');
-      }
-      if (list == null || list.isEmpty) {
+      if (!unchanged() || current?.pubkey != identity.pubkey) {
         throw StateError(
-            'No published relay list was found on reachable relays.');
+            'Account, relay settings or routing changed. Try again.');
       }
       if (!mounted) return;
-      await _applyRelayAdditions(
-          list.relaysForReading(), 'Import account relays');
+      final additions = report.list == null
+          ? <String>[]
+          : accountRelayAdditions(report.list!, configured);
+      final approved =
+          await showAccountRelayImportDialog(context, report, additions);
+      if (!approved || !mounted) return;
+      final afterApproval = await widget.identityService.currentIdentity();
+      if (!unchanged() || afterApproval?.pubkey != identity.pubkey) {
+        throw StateError(
+            'Account, relay settings or routing changed. Nothing was added.');
+      }
+      final merge = widget.onMergeRelays;
+      if (merge == null) {
+        throw StateError('Relay import is unavailable in this view.');
+      }
+      final count = await merge(additions);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(
+                'Added $count relay(s) on this device. Existing relays kept.')),
+      );
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
               content: Text(error is StateError
                   ? error.message
-                  : 'Could not sync account relays.')),
+                  : 'Could not import account relays. No success confirmed.')),
         );
       }
     } finally {

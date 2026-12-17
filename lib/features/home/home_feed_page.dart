@@ -420,15 +420,16 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
           shrinkWrap: true,
           children: [
             Text(
-              'Connect to your relays',
+              'Connect MolStr to your relays',
               style: textTheme.headlineSmall,
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 12),
             Text(
-              'Connect to your configured relays to load recent notes and '
-              'verify every signature. Home waits for you to connect on each '
-              'app launch. Other features may connect independently.',
+              'MolStr does not connect your Home feed automatically. Choose '
+              'Connect & load recent notes to connect to your configured relays '
+              'and load signature-verified notes. You choose when Home connects '
+              'on each app launch. Other features may connect independently.',
               style: textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
               textAlign: TextAlign.center,
             ),

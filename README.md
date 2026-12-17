@@ -1,6 +1,14 @@
+<img src="branding/play_store_icon_512.png" alt="MolStr app icon" width="96">
+
 # MolStr
 
-A lightweight, privacy-focused, decentralized Nostr client built with Flutter for Android, iOS, macOS, Linux, and Windows.
+A lightweight, privacy-focused Nostr client built with Flutter, currently
+field-tested on Android and Linux. User-controlled relays, optional Tor routing,
+and support for local keys and external signers. Other platform targets remain
+in development.
+
+- [Android and Linux launcher setup](docs/launcher-setup.md)
+- [Repository About description](docs/repository-about.md)
 
 ## Core Pillars
 
@@ -83,7 +91,7 @@ MolStr is free and open source (MIT License). You can donate directly:
 
 - **⚡ Lightning Address:** `molstrspt@rizful.com`
 - **🔒 Monero Address:** `47MejNNfkM939AbAsaNMWX3Scf87G5LzLPoFfaDsV8oiLhyj3CrMxGDebVKN6JLz38aJJjucDr9fBUZAMtVknmGPGUZM6LX`
-- **Identity / NIP-05:** `MolStr@rizful.com`
+- **Identity / NIP-05:** `molstrspt@rizful.com`
 
 ## Development
 
