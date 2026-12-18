@@ -50,6 +50,39 @@ class _VerifiedEvent {
   final String relay;
 }
 
+/// Trending is a small, untrusted sample, not an exhaustive feed. Interleave
+/// relays before spending at most 48 signature checks, including invalid copies.
+List<_VerifiedEvent> _verifyTrendingSample(List<_RawEvent> raw) {
+  final groups = <String, List<_RawEvent>>{};
+  for (final event in raw) {
+    groups.putIfAbsent(event.relay, () => []).add(event);
+  }
+  final selected = <_RawEvent>[];
+  final copies = <String>{};
+  for (var index = 0; selected.length < 48; index++) {
+    var found = false;
+    for (final group in groups.values) {
+      if (index >= group.length) continue;
+      found = true;
+      final item = group[index];
+      final json = item.json;
+      final key = jsonEncode([
+        json['id'],
+        json['pubkey'],
+        json['created_at'],
+        json['kind'],
+        json['tags'],
+        json['content'],
+        json['sig']
+      ]);
+      if (copies.add(key)) selected.add(item);
+      if (selected.length == 48) break;
+    }
+    if (!found) break;
+  }
+  return _verifyRawEvents(selected);
+}
+
 /// Runs in a background isolate so slow pure-Dart verification
 /// never blocks the UI thread.
 List<_VerifiedEvent> _verifyRawEvents(List<_RawEvent> rawEvents) {
@@ -370,6 +403,7 @@ class RelayService {
     required Duration relayTimeout,
     required Duration hardTimeout,
     Duration stragglerGrace = const Duration(milliseconds: 1500),
+    int maxEventsPerRelay = IngressLimits.maxQueryLimit,
   }) async {
     final connected = <String>[];
     final failed = <String>[];
@@ -400,6 +434,7 @@ class RelayService {
             filters,
             timeout: relayTimeout,
             cancelSignal: cancelStragglers.future,
+            maxEvents: maxEventsPerRelay,
           ).timeout(hardTimeout);
 
           connected.add(relayUrl);
@@ -774,6 +809,33 @@ class RelayService {
     return result;
   }
 
+  /// Bounded verified observations for Discover. Kept separate from generic
+  /// queries so Home, lookups, lists and payment verification are unaffected.
+  Future<RelayQueryResult> queryTrendingEvents(List<String> relays) async {
+    final watch = Stopwatch()..start();
+    final sample = await _fanOutRelayFilters(
+      relays.take(12).toList(),
+      [
+        {
+          'kinds': [1],
+          'limit': 24
+        }
+      ],
+      relayTimeout: const Duration(seconds: 4),
+      hardTimeout: const Duration(seconds: 6),
+      maxEventsPerRelay: 24,
+    );
+    final verified = await compute(_verifyTrendingSample, sample.raw);
+    debugLog(
+        'MolStr: Trending sample ${sample.connected.length} responding relays, '
+        '${sample.raw.length} received, ${verified.length} verified, '
+        '${watch.elapsedMilliseconds} ms.');
+    return RelayQueryResult(
+      events: verified.map((item) => item.event).toList(),
+      respondingRelays: sample.connected.length,
+    );
+  }
+
   Future<RelayQueryResult> queryEvents(
     Map<String, dynamic> filter,
     List<String> relays,
@@ -876,6 +938,7 @@ class RelayService {
     List<Map<String, dynamic>> filters, {
     required Duration timeout,
     Future<void>? cancelSignal,
+    int maxEvents = IngressLimits.maxQueryLimit,
   }) async {
     final targetUrl = tryNormalizeConnectableRelayUrl(
       relayUrl,
@@ -964,7 +1027,7 @@ class RelayService {
                 events.add(rawEvent);
                 // Relays are untrusted and can ignore REQ limits. Bound the
                 // total events retained from each subscription, too.
-                if (events.length >= IngressLimits.maxQueryLimit) finish();
+                if (events.length >= maxEvents) finish();
               }
             } else if ((type == 'EOSE' || type == 'CLOSED') &&
                 message[1] == subId) {

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 class Bech32Value {
   const Bech32Value({
     required this.hrp,
@@ -30,6 +32,36 @@ class Nip19 {
 
   static String hexFromNpub(String npub) =>
       hexFromKey(npub, expectedHrp: 'npub');
+
+  /// NIP-19 address coordinate, without relay hints or external service URLs.
+  static String naddrFromCoordinate(
+      {required String pubkeyHex,
+      required int kind,
+      required String identifier}) {
+    final author = hexToBytes(pubkeyHex);
+    final d = utf8.encode(identifier);
+    if (author.length != 32 ||
+        kind < 0 ||
+        kind > 0xffffffff ||
+        d.length > 255) {
+      throw const FormatException('Invalid NIP-19 address coordinate.');
+    }
+    final bytes = [
+      0,
+      d.length,
+      ...d,
+      2,
+      32,
+      ...author,
+      3,
+      4,
+      (kind >> 24) & 255,
+      (kind >> 16) & 255,
+      (kind >> 8) & 255,
+      kind & 255
+    ];
+    return encode('naddr', convertBits(data: bytes, from: 8, to: 5, pad: true));
+  }
 
   static String encodeKey(String hrp, String hex) {
     final bytes = hexToBytes(hex);

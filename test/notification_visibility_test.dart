@@ -32,6 +32,7 @@ class _Identity extends IdentityService {
 
 class _Relay extends RelayService {
   bool failParent = false;
+  List<NostrEvent> replies = [];
   List<NostrEvent> returned = [];
   @override
   Future<RelayQueryResult> queryEvents(
@@ -51,7 +52,7 @@ class _Relay extends RelayService {
           String id, List<String> relays) async =>
       buildNoteInteractions(
           targetId: id,
-          verifiedEvents: const [],
+          verifiedEvents: replies,
           profiles: const {},
           eventRelays: const {},
           connectedRelays: const [],
@@ -165,6 +166,45 @@ void main() {
     await tester.tap(find.byTooltip('Show original note'));
     await tester.pumpAndSettle();
     expect(current.offset, 0);
+  });
+
+  testWidgets(
+      'Show original note resets both the scrolled interaction list and header',
+      (tester) async {
+    final relay = _Relay()
+      ..replies = [
+        for (var i = 0; i < 35; i++)
+          _note('2', 'Reply number $i with distinct content.', tags: [
+            ['e', _mention.id, '', 'root'],
+            ['e', _mention.id, '', 'reply']
+          ])
+      ];
+    final scope = await _scope(relay);
+    await tester.pumpWidget(MaterialApp(
+        home: ThreadPage(
+            parent: _mention,
+            parentProfile: null,
+            interactions: scope,
+            loadImages: false)));
+    await tester.pumpAndSettle();
+    final nested =
+        tester.state<NestedScrollViewState>(find.byType(NestedScrollView));
+    nested.outerController
+        .jumpTo(nested.outerController.position.maxScrollExtent);
+    await tester.pump();
+    for (final position in nested.innerController.positions) {
+      position.jumpTo(300);
+    }
+    await tester.pumpAndSettle();
+    expect(nested.innerController.positions.any((p) => p.pixels > 0), isTrue);
+    await tester.tap(find.byTooltip('Show original note'));
+    await tester.pumpAndSettle();
+    expect(nested.outerController.offset, 0);
+    expect(
+        nested.innerController.positions
+            .every((p) => p.pixels == p.minScrollExtent),
+        isTrue);
+    expect(tester.getRect(find.byType(NoteCard).first).top, lessThan(200));
   });
 
   testWidgets(

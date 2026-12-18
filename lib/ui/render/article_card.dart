@@ -5,6 +5,7 @@ import '../theme/app_design_tokens.dart';
 import '../widgets/molstr_avatar.dart';
 import 'note_card.dart' show formatTimestamp, shortNpub;
 import 'safe_article_body.dart';
+import 'article_copy_menu.dart';
 
 class ArticleCard extends StatelessWidget {
   const ArticleCard({
@@ -52,6 +53,8 @@ class ArticleCard extends StatelessWidget {
                     color: tokens.accentPrimary,
                   ),
                 ),
+                const Spacer(),
+                ArticleCopyMenu(article: article),
               ]),
               const SizedBox(height: 8),
               Text(article.title,
@@ -111,8 +114,9 @@ class ArticleDetailPage extends StatelessWidget {
 
     final tokens = context.tokens;
     return Scaffold(
-      appBar:
-          AppBar(title: Text(article.title, overflow: TextOverflow.ellipsis)),
+      appBar: AppBar(
+          title: Text(article.title, overflow: TextOverflow.ellipsis),
+          actions: [ArticleCopyMenu(article: article)]),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
         children: [

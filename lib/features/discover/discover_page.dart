@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 
 import '../../core/text/hashtags.dart';
+import '../../core/network/tor_proxy_service.dart';
 
 import '../../core/nostr/feed_curation.dart';
 import '../../core/nostr/interactions.dart';
@@ -168,13 +169,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
       _trendingError = null;
     });
     try {
-      final query = await widget.relayService.queryEvents(
-        {
-          'kinds': [1],
-          'limit': 200
-        },
-        relays,
-      ).timeout(const Duration(seconds: 10));
+      final query = await widget.relayService
+          .queryTrendingEvents(relays)
+          .timeout(
+              Duration(seconds: TorProxyService.isTorRoutingActive ? 60 : 30));
       if (!current()) return;
       if (!query.reachedRelay) {
         setState(() {
@@ -424,6 +422,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
                 ),
               ],
             ),
+            const SizedBox(height: 8),
+            Text(
+                'Small verified sample from up to 12 configured relays, not a global ranking.',
+                style: theme.textTheme.bodySmall),
             const SizedBox(height: 8),
             if (_trendingError != null)
               Text(_trendingError!,

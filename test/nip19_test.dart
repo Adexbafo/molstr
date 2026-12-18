@@ -1,8 +1,64 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:molstr/core/nostr/identity_service.dart';
 import 'package:molstr/core/nostr/nip19.dart';
 
 void main() {
+  test(
+      'naddr encodes UTF-8 identifier, author and big-endian kind without relays',
+      () {
+    const identifier = 'relay guide 🔒';
+    final encoded = Nip19.naddrFromCoordinate(
+        pubkeyHex: '12' * 32, kind: 30023, identifier: identifier);
+    final decoded = Nip19.decode(encoded);
+    expect(decoded.hrp, 'naddr');
+    final d = utf8.encode(identifier);
+    expect(Nip19.convertBits(data: decoded.words, from: 5, to: 8, pad: false), [
+      0,
+      d.length,
+      ...d,
+      2,
+      32,
+      ...List.filled(32, 0x12),
+      3,
+      4,
+      0,
+      0,
+      0x75,
+      0x47
+    ]);
+    expect(
+        Nip19.naddrFromCoordinate(
+            pubkeyHex: '12' * 32, kind: 30023, identifier: ''),
+        startsWith('naddr1'));
+  });
+  test(
+      'naddr rejects invalid coordinates and counts UTF-8 bytes, not characters',
+      () {
+    for (final kind in [-1, 0x100000000]) {
+      expect(
+          () => Nip19.naddrFromCoordinate(
+              pubkeyHex: '12' * 32, kind: kind, identifier: ''),
+          throwsFormatException);
+    }
+    expect(
+        () => Nip19.naddrFromCoordinate(
+            pubkeyHex: '12', kind: 30023, identifier: ''),
+        throwsFormatException);
+    expect(
+        () => Nip19.naddrFromCoordinate(
+            pubkeyHex: 'zz' * 32, kind: 30023, identifier: ''),
+        throwsFormatException);
+    expect(
+        () => Nip19.naddrFromCoordinate(
+            pubkeyHex: '12' * 32, kind: 30023, identifier: 'é' * 128),
+        throwsFormatException);
+    expect(
+        Nip19.naddrFromCoordinate(
+            pubkeyHex: '12' * 32, kind: 30023, identifier: 'x' * 255),
+        startsWith('naddr1'));
+  });
   test('nsec round trip works', () {
     final hex = List.filled(32, '11').join();
     final nsec = Nip19.nsecFromHex(hex);

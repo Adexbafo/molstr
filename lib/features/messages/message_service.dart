@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../../core/network/tor_proxy_service.dart';
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nip19.dart';
+import '../../core/nostr/encrypted_attachment.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/dm_relays.dart';
 import '../../core/nostr/private_messages.dart';
@@ -85,6 +86,8 @@ class MessageService {
   final Map<(String, String), String> _amberPlaintext = {};
   final Map<String, PrivateMessage> _amberMessages = {};
   String? _amberOwner;
+  int? _cacheGeneration;
+  IdentityType? _cacheType;
   String? amberLoadNotice;
 
   /// Fetch + decrypt gift wraps addressed to [pubkey], most recent first.
@@ -147,12 +150,15 @@ class MessageService {
     amberLoadNotice = null;
     if (wraps.isEmpty) return const [];
 
+    final initialGeneration = identityService.mutationGeneration;
     final identity = await identityService.currentIdentity();
     final myPrivateKey = identity?.type == IdentityType.localKey
         ? await identityService.currentNsecHex()
         : null;
     final afterKeyRead = await identityService.currentIdentity();
-    if (identity?.pubkey != afterKeyRead?.pubkey ||
+    if (identityService.mutationGeneration != initialGeneration ||
+        identityService.isMutatingCredentials ||
+        identity?.pubkey != afterKeyRead?.pubkey ||
         identity?.type != afterKeyRead?.type) {
       throw StateError('The active account changed.');
     }
@@ -161,6 +167,16 @@ class MessageService {
     if (expectedPubkey != null &&
         myPubkey.toLowerCase() != expectedPubkey.toLowerCase()) {
       throw StateError('The active account changed.');
+    }
+
+    if (_amberOwner != myPubkey ||
+        _cacheGeneration != identityService.mutationGeneration ||
+        _cacheType != identity?.type) {
+      _amberMessages.clear();
+      _amberPlaintext.clear();
+      _amberOwner = myPubkey;
+      _cacheGeneration = identityService.mutationGeneration;
+      _cacheType = identity?.type;
     }
 
     final List<PrivateMessage> messages;
@@ -268,23 +284,65 @@ class MessageService {
       }
       messages = decrypted;
     } else {
+      // A remote signer can prompt too. Never fan out a background decrypt
+      // storm or reload our own just-sent wraps. Each explicit load opens at
+      // most one previously unseen wrap (two NIP-44 layers).
       final decrypted = <PrivateMessage>[];
+      var available = allowAmberPrompt;
+      final generation = identityService.mutationGeneration;
+      bool active() =>
+          (shouldContinue?.call() ?? true) &&
+          !identityService.isMutatingCredentials &&
+          identityService.mutationGeneration == generation;
       for (final wrap in wraps) {
+        if (!active()) break;
+        final cached = _amberMessages[wrap.id];
+        if (cached != null) {
+          decrypted.add(cached);
+          continue;
+        }
+        if (!available) {
+          amberLoadNotice =
+              'Remote signer approval needed. Tap Load messages or Refresh to open the next message.';
+          continue;
+        }
+        available = false;
         final message = await unwrapPrivateMessageWithSigner(
-          giftWrap: wrap,
-          myPubkey: myPubkey,
-          decryptor: (ciphertext, senderPubkey) => identityService.decryptNip44(
-            ciphertext: ciphertext,
-            senderPubkey: senderPubkey,
-          ),
-        );
-        if (message != null) decrypted.add(message);
+            giftWrap: wrap,
+            myPubkey: myPubkey,
+            decryptor: (ciphertext, senderPubkey) async {
+              if (!active()) return null;
+              final key = (senderPubkey, ciphertext);
+              final cached = _amberPlaintext[key];
+              if (cached != null) return cached;
+              final plain = await identityService.decryptNip44(
+                  ciphertext: ciphertext, senderPubkey: senderPubkey);
+              if (!active()) return null;
+              if (plain != null) _amberPlaintext[key] = plain;
+              return plain;
+            });
+        if (message != null && active()) {
+          _amberMessages[wrap.id] = message;
+          decrypted.add(message);
+        } else {
+          amberLoadNotice =
+              'Remote signer did not complete decryption. Nothing else was requested.';
+          break;
+        }
       }
       messages = decrypted;
     }
 
+    while (_amberMessages.length > 200) {
+      _amberMessages.remove(_amberMessages.keys.first);
+    }
+    while (_amberPlaintext.length > 400) {
+      _amberPlaintext.remove(_amberPlaintext.keys.first);
+    }
     final finalIdentity = await identityService.currentIdentity();
-    if ((shouldContinue != null && !shouldContinue()) ||
+    if (identityService.mutationGeneration != initialGeneration ||
+        identityService.isMutatingCredentials ||
+        (shouldContinue != null && !shouldContinue()) ||
         finalIdentity?.pubkey != myPubkey ||
         finalIdentity?.type != identity?.type) {
       throw StateError('The active account changed.');
@@ -415,11 +473,30 @@ class MessageService {
     required String partnerPubkey,
     required String content,
     required List<String> relays,
+    EncryptedAttachment? attachment,
   }) async {
     if (relays.isEmpty) {
       throw StateError('No relays are configured.');
     }
 
+    if (attachment != null &&
+        (content != attachment.url ||
+            EncryptedAttachment.parse(attachment.url, attachment.tags) ==
+                null)) {
+      throw const FormatException('Invalid encrypted attachment.');
+    }
+    final generation = identityService.mutationGeneration;
+    Future<void> guard() async {
+      final current = await identityService.currentPublicKeyHex();
+      if (current?.toLowerCase() != senderPubkey.toLowerCase() ||
+          identityService.isMutatingCredentials ||
+          identityService.mutationGeneration != generation) {
+        throw StateError(
+            'The active identity changed. Nothing further was published.');
+      }
+    }
+
+    await guard();
     final currentPubkey = await identityService.currentPublicKeyHex();
     if (currentPubkey == null) {
       throw StateError('Connect an identity in Profile to send messages.');
@@ -436,32 +513,36 @@ class MessageService {
             senderPubkey: senderPubkey,
             recipients: [partnerPubkey],
             content: content,
+            attachment: attachment,
             nowSeconds: now,
           )
         : await wrapPrivateMessageWithSigner(
             senderPubkey: senderPubkey,
             recipients: [partnerPubkey],
             content: content,
+            attachment: attachment,
             nowSeconds: now,
-            encryptor: (plaintext, recipientPubkey) =>
-                identityService.encryptNip44(
-              plaintext: plaintext,
-              recipientPubkey: recipientPubkey,
-            ),
+            encryptor: (plaintext, recipientPubkey) async {
+              await guard();
+              return identityService.encryptNip44(
+                  plaintext: plaintext, recipientPubkey: recipientPubkey);
+            },
             signer: ({
               required int kind,
               required String content,
               required List<List<String>> tags,
               required int createdAt,
-            }) =>
-                identityService.signEvent(
-              kind: kind,
-              content: content,
-              tags: tags,
-              createdAt: createdAt,
-            ),
+            }) async {
+              await guard();
+              return identityService.signEvent(
+                  kind: kind,
+                  content: content,
+                  tags: tags,
+                  createdAt: createdAt);
+            },
           );
 
+    await guard();
     final me = senderPubkey.toLowerCase();
     final partner = partnerPubkey.toLowerCase();
 
@@ -477,7 +558,9 @@ class MessageService {
     var recipientAccepted = 0;
     var selfAccepted = 0;
 
+    await guard();
     for (final wrap in wraps) {
+      await guard();
       final addressedTo = _addressedPubkey(wrap);
       final targets = addressedTo == partner ? partnerDmRelays : ownDmRelays;
 
@@ -501,11 +584,13 @@ class MessageService {
                   senderPubkey: me,
                   recipients: [partner],
                   content: content.trim(),
+                  attachment: attachment,
                   createdAt: now)['id'] as String,
               senderPubkey: me,
               recipients: [partner],
               content: content.trim(),
               createdAt: now,
+              attachment: attachment,
               giftWrapId:
                   wraps.firstWhere((wrap) => _addressedPubkey(wrap) == me).id,
             )

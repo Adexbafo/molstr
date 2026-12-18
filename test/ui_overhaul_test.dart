@@ -83,6 +83,13 @@ class _FakeRelayService extends RelayService {
   final FeedResult? feedResult;
 
   @override
+  Future<RelayQueryResult> queryTrendingEvents(List<String> relays) =>
+      queryEvents({
+        'kinds': [1],
+        'limit': 24
+      }, relays);
+
+  @override
   Future<RelayQueryResult> queryEvents(
     Map<String, dynamic> filter,
     List<String> relays, {

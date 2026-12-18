@@ -78,7 +78,9 @@ class _MessagesPageState extends State<MessagesPage> {
   List<Conversation> _conversations = const [];
   List<PrivateMessage> _allMessages = const [];
   String? _notice;
-  bool get _usesAmber => widget.identityType == IdentityType.amber;
+  bool get _usesExternalSigner =>
+      widget.identityType != null &&
+      widget.identityType != IdentityType.localKey;
   Map<String, ProfileMetadata> _profiles = const {};
   String _status = '';
   String? _error;
@@ -101,7 +103,7 @@ class _MessagesPageState extends State<MessagesPage> {
     );
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !_usesAmber) {
+      if (mounted && !_usesExternalSigner) {
         _load();
       }
     });
@@ -127,7 +129,7 @@ class _MessagesPageState extends State<MessagesPage> {
       relays: widget.relays,
       filter: giftWrapLiveFilter(me),
       onEvent: (_, __) {
-        if (_usesAmber) {
+        if (_usesExternalSigner) {
           if (mounted) {
             setState(() =>
                 _notice = 'New message activity. Tap Load messages to check.');
@@ -291,7 +293,7 @@ class _MessagesPageState extends State<MessagesPage> {
         message.senderPubkey == myPubkey.toLowerCase() ? 'You' : 'Them';
     final text = message.content.replaceAll('\n', ' ');
     final trimmed = text.length > 60 ? '${text.substring(0, 60)}…' : text;
-    return '$sender: $trimmed';
+    return '$sender: ${message.attachment == null ? trimmed : 'Encrypted attachment'}';
   }
 
   void _openChat(String partnerPubkey) {
@@ -315,7 +317,7 @@ class _MessagesPageState extends State<MessagesPage> {
       ),
     )
         .then((_) {
-      if (mounted && !_usesAmber) {
+      if (mounted && !_usesExternalSigner) {
         _load();
       }
     });

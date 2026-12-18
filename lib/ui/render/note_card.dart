@@ -312,13 +312,20 @@ class NoteCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Copy author npub',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () =>
-                          _copy(context, npub, 'Author npub copied.'),
-                      icon: const Icon(Icons.copy, size: 16),
-                    ),
+                    if (event.kind == 1)
+                      NoteActionBar(
+                        event: event,
+                        profile: profile,
+                        loadImages: loadImages,
+                        overflowOnly: true,
+                      )
+                    else
+                      IconButton(
+                        tooltip: 'Copy author npub',
+                        onPressed: () =>
+                            _copy(context, npub, 'Author npub copied.'),
+                        icon: const Icon(Icons.copy, size: 16),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -408,6 +415,7 @@ class NoteCard extends StatelessWidget {
                 ),
                 if (event.kind == 1)
                   NoteActionBar(
+                    showOverflow: false,
                     event: event,
                     profile: profile,
                     loadImages: loadImages,

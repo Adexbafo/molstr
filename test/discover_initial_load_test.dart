@@ -20,6 +20,13 @@ class _Relay extends RelayService {
   final replies = <Future<RelayQueryResult> Function()>[];
   final calls = <List<String>>[];
   @override
+  Future<RelayQueryResult> queryTrendingEvents(List<String> relays) =>
+      queryEvents({
+        'kinds': [1],
+        'limit': 24
+      }, relays);
+
+  @override
   Future<RelayQueryResult> queryEvents(
       Map<String, dynamic> filter, List<String> relays) async {
     calls.add([...relays]);
@@ -114,7 +121,7 @@ void main() {
     final relay = _Relay()..replies.add(() => pending.future);
     await _show(tester, relay);
     await tester.pump();
-    await tester.pump(const Duration(seconds: 11));
+    await tester.pump(const Duration(seconds: 31));
     await tester.pumpAndSettle();
     expect(find.textContaining('Trending lookup timed out.'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);

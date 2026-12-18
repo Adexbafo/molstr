@@ -28,6 +28,8 @@ class NoteActionBar extends StatefulWidget {
     this.engagement,
     this.inThread = false,
     this.showReplyContext = false,
+    this.overflowOnly = false,
+    this.showOverflow = true,
     this.onInteractionPublished,
   });
 
@@ -37,6 +39,8 @@ class NoteActionBar extends StatefulWidget {
   final NoteEngagement? engagement;
   final bool inThread;
   final bool showReplyContext;
+  final bool overflowOnly;
+  final bool showOverflow;
   final VoidCallback? onInteractionPublished;
 
   @override
@@ -82,6 +86,7 @@ class _NoteActionBarState extends State<NoteActionBar> {
   }
 
   bool _listStateLoaded = false;
+  EngagementScope? _listScope;
   bool _listBusy = false;
   String? _myPubkey;
   bool _bookmarked = false;
@@ -135,7 +140,12 @@ class _NoteActionBarState extends State<NoteActionBar> {
       _acceptedReplies = observations;
       _acceptedReplies?.addListener(_acceptedRepliesChanged);
     }
-    if (_listStateLoaded) return;
+    final scope = interactions?.engagementScope;
+    if (_listStateLoaded && scope == _listScope) return;
+    _listScope = scope;
+    _myPubkey = null;
+    _bookmarked = false;
+    _pinned = false;
     _listStateLoaded = true;
     _loadListState();
   }
@@ -157,8 +167,14 @@ class _NoteActionBarState extends State<NoteActionBar> {
   Future<void> _loadListState() async {
     final interactions = InteractionsScope.of(context);
     if (interactions == null) return;
+    final scope = interactions.engagementScope;
     final me = await interactions.identityService.currentIdentity();
-    if (!mounted || me == null) return;
+    if (!mounted ||
+        me == null ||
+        !interactions.isEngagementScopeCurrent(scope) ||
+        scope != _listScope) {
+      return;
+    }
     _myPubkey = me.pubkey;
     _refreshListFlags();
   }
@@ -185,6 +201,11 @@ class _NoteActionBarState extends State<NoteActionBar> {
       return;
     }
     if (_listBusy) return;
+    final scope = interactions.engagementScope;
+    if (!interactions.isEngagementScopeCurrent(_listScope)) {
+      _message('Account changed. Reopen this note before changing a list.');
+      return;
+    }
 
     final isBookmark = kind == kBookmarkListKind;
     final add = isBookmark ? !_bookmarked : !_pinned;
@@ -214,6 +235,10 @@ class _NoteActionBarState extends State<NoteActionBar> {
       return;
     }
     if (!mounted) return;
+    if (!interactions.isEngagementScopeCurrent(scope)) {
+      setState(() => _listBusy = false);
+      return;
+    }
 
     setState(() {
       _listBusy = false;
@@ -516,8 +541,58 @@ class _NoteActionBarState extends State<NoteActionBar> {
     );
   }
 
+  Widget _overflowMenu() => PopupMenuButton<String>(
+        tooltip: 'More note actions',
+        icon: const Icon(Icons.more_horiz, size: 20),
+        onSelected: (action) async {
+          switch (action) {
+            case 'bookmark':
+              await _toggleList(kBookmarkListKind);
+            case 'pin':
+              await _toggleList(kPinListKind);
+            case 'npub':
+              await Clipboard.setData(
+                  ClipboardData(text: widget.event.authorNpub));
+              if (mounted) _message('Author npub copied.');
+            case 'note':
+              await _openNjump(Nip19.encodeKey('note', widget.event.id));
+          }
+        },
+        itemBuilder: (_) => [
+          PopupMenuItem(
+              value: 'bookmark',
+              enabled: !_listBusy,
+              child: ListTile(
+                  leading: Icon(
+                      _bookmarked ? Icons.bookmark : Icons.bookmark_border),
+                  title: Text(_bookmarked
+                      ? 'Remove bookmark'
+                      : 'Bookmark privately (only you can see it)'))),
+          const PopupMenuItem(
+              value: 'note',
+              child: ListTile(
+                  leading: Icon(Icons.open_in_new),
+                  title: Text('Open on njump.me'))),
+          const PopupMenuItem(
+              value: 'npub',
+              child: ListTile(
+                  leading: Icon(Icons.copy), title: Text('Copy author npub'))),
+          if (_isOwnNote)
+            PopupMenuItem(
+                value: 'pin',
+                enabled: !_listBusy,
+                child: ListTile(
+                    leading: Icon(
+                        _pinned ? Icons.push_pin : Icons.push_pin_outlined),
+                    title: Text(_pinned
+                        ? 'Unpin from profile'
+                        : 'Pin to profile (public)'))),
+        ],
+      );
+
   @override
   Widget build(BuildContext context) {
+    if (widget.overflowOnly) return _overflowMenu();
     final interactions = InteractionsScope.of(context);
     final viewer = _likeViewer(interactions);
     final locallyLiked =
@@ -615,60 +690,7 @@ class _NoteActionBarState extends State<NoteActionBar> {
             icon: const Icon(Icons.shield_outlined, size: 19),
             onPressed: _openMoneroTip,
           ),
-          IconButton(
-            tooltip: _bookmarked
-                ? 'Remove bookmark'
-                : 'Bookmark privately (only you can see it)',
-            visualDensity: VisualDensity.compact,
-            padding: const EdgeInsets.all(6),
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            icon: Icon(
-              _bookmarked ? Icons.bookmark : Icons.bookmark_border,
-              size: 19,
-              color: _bookmarked ? accent : null,
-            ),
-            onPressed: _listBusy ? null : () => _toggleList(kBookmarkListKind),
-          ),
-          if (_isOwnNote)
-            IconButton(
-              tooltip:
-                  _pinned ? 'Unpin from profile' : 'Pin to profile (public)',
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.all(6),
-              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-              icon: Icon(
-                _pinned ? Icons.push_pin : Icons.push_pin_outlined,
-                size: 19,
-                color: _pinned ? accent : null,
-              ),
-              onPressed: _listBusy ? null : () => _toggleList(kPinListKind),
-            ),
-          if (_busy || _listBusy)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 4),
-              child: SizedBox(
-                width: 14,
-                height: 14,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-            ),
-          PopupMenuButton<String>(
-            tooltip: 'Open on njump.me',
-            padding: const EdgeInsets.all(6),
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            icon: const Icon(Icons.open_in_new, size: 18),
-            onSelected: _openNjump,
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                value: Nip19.encodeKey('note', widget.event.id),
-                child: const Text('Open note on njump.me'),
-              ),
-              PopupMenuItem(
-                value: widget.event.authorNpub,
-                child: const Text('Open author profile on njump.me'),
-              ),
-            ],
-          ),
+          if (widget.showOverflow) _overflowMenu(),
         ],
       ),
     );

@@ -1,9 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-/// A deliberately small text-only reader, not an HTML sanitizer or browser.
+import '../../core/nostr/http_url_policy.dart';
+import 'html_article_text.dart';
+import 'article_remote_image.dart';
+import '../../core/network/tor_proxy_service.dart';
+
+/// A bounded Markdown reader, not an HTML sanitizer or browser.
 /// Recognizes Markdown headings and fenced code. Paragraphs containing HTML
-/// are folded as inert source; nothing here creates links, images or a WebView.
-/// Original signed content remains available unchanged via Show article source.
+/// are projected to inert text formatting. Links require confirmation; images require individual taps.
+/// Source is an explicit, separate inert-text view, never an inline HTML pane.
 class SafeArticleBody extends StatefulWidget {
   const SafeArticleBody({super.key, required this.content});
   final String content;
@@ -13,7 +20,7 @@ class SafeArticleBody extends StatefulWidget {
 }
 
 class _SafeArticleBodyState extends State<SafeArticleBody> {
-  bool _source = false;
+  int _readerGeneration = 0;
   late List<_Block> _blocks;
   late bool _limited;
 
@@ -27,7 +34,7 @@ class _SafeArticleBodyState extends State<SafeArticleBody> {
   void didUpdateWidget(covariant SafeArticleBody oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.content != widget.content) {
-      _source = false;
+      ++_readerGeneration;
       _parse();
     }
   }
@@ -44,6 +51,12 @@ class _SafeArticleBodyState extends State<SafeArticleBody> {
     String? fence;
     final markup = RegExp(r'<\s*(?:/?[a-zA-Z][\w:-]*(?:\s|/?>)|!--|!DOCTYPE)',
         caseSensitive: false);
+    // Keep an HTML-led article together: blank lines inside scripts/styles must
+    // not split their contents into apparent ordinary Markdown paragraphs.
+    if (markup.matchAsPrefix(text.trimLeft()) != null) {
+      _blocks = [_Block(text, 'markup', 0)];
+      return;
+    }
     void flush() {
       if (paragraph.isEmpty) return;
       final value = paragraph.join('\n');
@@ -87,50 +100,112 @@ class _SafeArticleBodyState extends State<SafeArticleBody> {
   Widget _text(String text, TextStyle? style) => SelectableText(text,
       style: style, scrollPhysics: const NeverScrollableScrollPhysics());
 
+  Future<void> _openLink(String? href) async {
+    final url = href == null
+        ? null
+        : tryNormalizeRemoteHttpsUrl(href,
+            allowOnion: TorProxyService.isTorRoutingActive);
+    if (url == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Only secure public HTTPS links can be opened.')));
+      return;
+    }
+    final allow = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+                title: const Text('Open article link externally?'),
+                content: Text(
+                    '$url\n\nYour browser may reveal your IP address and is not protected by MolStr’s Tor setting.'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('Cancel')),
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, true),
+                      child: const Text('Open browser'))
+                ]));
+    if (allow != true || !mounted) return;
+    try {
+      final opened =
+          await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      if (!opened) throw StateError('No browser');
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not open the browser.')));
+      }
+    }
+  }
+
+  Future<void> _showSource() async {
+    final original = widget.content;
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (context) => Scaffold(
+            appBar: AppBar(title: const Text('Original article source')),
+            body:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                      'Untrusted source shown as inert text only. Do not run embedded scripts or paste this into a browser console.')),
+              Expanded(
+                  child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: SelectableText(original,
+                          style: const TextStyle(fontFamily: 'monospace'),
+                          scrollPhysics:
+                              const NeverScrollableScrollPhysics()))),
+            ]))));
+  }
+
+  Widget _markdown(String data, int index) => MarkdownBody(
+        key: ValueKey((_readerGeneration, index)),
+        data: data,
+        selectable: false,
+        onTapLink: (_, href, __) => _openLink(href),
+        imageBuilder: (uri, title, alt) =>
+            ArticleRemoteImage(url: uri.toString(), alt: alt),
+        styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+            a: TextStyle(
+                color: Theme.of(context).colorScheme.primary,
+                decoration: TextDecoration.none)),
+      );
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context).textTheme;
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(
-          'Text-only reader. Embedded HTML is folded, not rendered. '
-          'Links and images are not loaded.',
-          style: theme.bodySmall),
-      TextButton.icon(
-        onPressed: () => setState(() => _source = !_source),
-        icon: Icon(_source ? Icons.article_outlined : Icons.code),
-        label: Text(_source ? 'Back to reader' : 'Show article source'),
-      ),
-      if (_source)
-        _text(
-            widget.content, theme.bodyMedium?.copyWith(fontFamily: 'monospace'))
-      else ...[
-        if (_limited)
-          const Text(
-              'Reader preview limited. Show article source for the complete content.'),
-        for (var i = 0; i < _blocks.length; i++)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: switch (_blocks[i].kind) {
-              'markup' => ExpansionTile(
-                  key: ValueKey('article-markup-$i'),
-                  title: const Text('Embedded markup (not rendered)'),
-                  subtitle: const Text('Expand to inspect as text only'),
-                  maintainState: false,
-                  children: [
-                    _text(_blocks[i].text,
-                        theme.bodySmall?.copyWith(fontFamily: 'monospace'))
-                  ],
-                ),
-              'heading' => _text(
-                  _blocks[i].text.substring(_blocks[i].headingEnd),
-                  theme.titleLarge),
-              'code' => _text(_blocks[i].text,
-                  theme.bodyMedium?.copyWith(fontFamily: 'monospace')),
-              _ => _text(_blocks[i].text, theme.bodyLarge),
-            },
-          ),
-      ],
-    ]);
+    return SelectionArea(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Expanded(
+            child:
+                Text('Images load only when tapped.', style: theme.bodySmall)),
+        PopupMenuButton<String>(
+            tooltip: 'More article options',
+            onSelected: (_) => _showSource(),
+            itemBuilder: (_) => const [
+                  PopupMenuItem(
+                      value: 'source',
+                      child: Text('View original source (text only)'))
+                ]),
+      ]),
+      if (_limited)
+        const Text(
+            'Reader preview limited. Use the article menu to view the complete original source.'),
+      for (var i = 0; i < _blocks.length; i++)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: switch (_blocks[i].kind) {
+            'markup' => _markdown(
+                htmlArticleText(_blocks[i].text, includeImages: true), i),
+            'heading' => _text(_blocks[i].text.substring(_blocks[i].headingEnd),
+                theme.titleLarge),
+            'code' => _text(_blocks[i].text,
+                theme.bodyMedium?.copyWith(fontFamily: 'monospace')),
+            _ => _markdown(_blocks[i].text, i),
+          },
+        ),
+    ]));
   }
 }
 

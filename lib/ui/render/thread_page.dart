@@ -48,6 +48,7 @@ class _ThreadPageState extends State<ThreadPage> {
   static const _countBatchSize = 60;
 
   final _controller = TextEditingController();
+  final _nestedScroll = GlobalKey<NestedScrollViewState>();
   final _threadScroll = ScrollController(keepScrollOffset: false);
   NoteInteractions? _interactions;
   Map<String, NoteEngagement> _childEngagement = const {};
@@ -518,7 +519,19 @@ class _ThreadPageState extends State<ThreadPage> {
               tooltip: 'Show original note',
               icon: const Icon(Icons.vertical_align_top),
               onPressed: () {
-                if (_threadScroll.hasClients) _threadScroll.jumpTo(0);
+                // NestedScrollView has independent outer/header and inner/tab
+                // positions. Reset both; a scrolled inner list otherwise keeps
+                // the original collapsed despite moving only the outer one.
+                final state = _nestedScroll.currentState;
+                if (state == null) return;
+                for (final position
+                    in state.innerController.positions.toList()) {
+                  position.jumpTo(position.minScrollExtent);
+                }
+                for (final position
+                    in state.outerController.positions.toList()) {
+                  position.jumpTo(position.minScrollExtent);
+                }
               },
             ),
             IconButton(
@@ -544,6 +557,7 @@ class _ThreadPageState extends State<ThreadPage> {
                 children: [
                   Expanded(
                     child: NestedScrollView(
+                      key: _nestedScroll,
                       controller: _threadScroll,
                       headerSliverBuilder: (context, _) => [
                         SliverToBoxAdapter(

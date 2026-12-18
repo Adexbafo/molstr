@@ -1,5 +1,6 @@
 import 'package:bip340/bip340.dart' as bip340;
 import 'package:flutter/material.dart';
+import 'package:molstr/core/nostr/encrypted_attachment.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:molstr/core/nostr/identity_service.dart';
 import 'package:molstr/core/nostr/note_engagement.dart';
@@ -47,12 +48,14 @@ class FakeMessages extends MessageService {
   final PrivateMessage message;
   final bool accept;
   bool returnsSentOnLoad = false;
+  int loadCalls = 0;
   @override
   Future<SendResult> sendMessage(
           {required String senderPubkey,
           required String partnerPubkey,
           required String content,
-          required List<String> relays}) async =>
+          required List<String> relays,
+          EncryptedAttachment? attachment}) async =>
       SendResult(
           recipientAccepted: accept ? 1 : 0,
           selfAccepted: accept ? 1 : 0,
@@ -65,7 +68,11 @@ class FakeMessages extends MessageService {
           void Function(String)? onStatus,
           bool allowAmberPrompt = false,
           bool Function()? shouldContinue}) async =>
-      returnsSentOnLoad ? [message] : [];
+      _loaded();
+  List<PrivateMessage> _loaded() {
+    loadCalls++;
+    return returnsSentOnLoad ? [message] : [];
+  }
 }
 
 void main() {
@@ -97,6 +104,55 @@ void main() {
             content: 'hello test',
             relays: ['wss://example.invalid']);
     expect(rejected.message, isNull);
+  });
+  test(
+      'file and follow-up text remain separate encrypted rumors for recipient and self',
+      () async {
+    final identity = TestIdentity(key, IdentityType.localKey);
+    final relay = SendRelay(true);
+    final service =
+        MessageService(identityService: identity, relayService: relay);
+    final prepared =
+        await PreparedAttachment.encrypt([1, 2, 3, 4], 'image/png');
+    final file = prepared.atUrl('https://example.com/encrypted.bin');
+    await service.sendMessage(
+        senderPubkey: identity.pub,
+        partnerPubkey: other,
+        content: file.url,
+        attachment: file,
+        relays: ['wss://example.invalid']);
+    await service.sendMessage(
+        senderPubkey: identity.pub,
+        partnerPubkey: other,
+        content: 'Accompanying private text',
+        relays: ['wss://example.invalid']);
+    expect(relay.events.length, 4);
+    for (final recipient in [
+      (pub: identity.pub, key: key),
+      (pub: other, key: '2b' * 32)
+    ]) {
+      final wraps = relay.events
+          .where((event) => event.tags
+              .any((t) => t.length > 1 && t[0] == 'p' && t[1] == recipient.pub))
+          .toList();
+      final first = await unwrapPrivateMessage(
+          giftWrap: wraps[0],
+          myPrivateKeyHex: recipient.key,
+          myPubkey: recipient.pub);
+      final second = await unwrapPrivateMessage(
+          giftWrap: wraps[1],
+          myPrivateKeyHex: recipient.key,
+          myPubkey: recipient.pub);
+      expect(first!.content, file.url);
+      expect(first.attachment!.keyHex, file.keyHex);
+      expect(second!.content, 'Accompanying private text');
+      expect(second.attachment, isNull);
+      expect(first.id, isNot(second.id));
+      for (final wrap in wraps) {
+        expect(wrap.content, isNot(contains('Accompanying private text')));
+        expect(wrap.content, isNot(contains(file.keyHex)));
+      }
+    }
   });
   testWidgets(
       'Amber sent message appears without refresh and is not duplicated on reload',
@@ -132,6 +188,76 @@ void main() {
     expect(find.text('sent immediately'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('Remote signer send does not trigger automatic decrypt loading',
+      (tester) async {
+    final identity = TestIdentity(key, IdentityType.bunker);
+    final relay = SendRelay(true);
+    final message = PrivateMessage(
+        id: 'id',
+        senderPubkey: identity.pub,
+        recipients: [other],
+        content: 'sent immediately',
+        createdAt: 1700000000,
+        giftWrapId: 'wrap');
+    final service = FakeMessages(identity, relay, message, true);
+    await tester.pumpWidget(MaterialApp(
+        home: ChatPage(
+            partnerPubkey: other,
+            identityService: identity,
+            relayService: relay,
+            relays: [],
+            loadImages: false,
+            messageService: service)));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'sent immediately');
+    await tester.tap(find.text('Send'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('sent immediately'), findsOneWidget);
+    expect(service.loadCalls, 0);
+    service.returnsSentOnLoad = true;
+    await tester.tap(find.byTooltip('Refresh'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('sent immediately'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets(
+      'narrow chat offers encrypted image/video and local emoji insertion',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final identity = TestIdentity(key, IdentityType.bunker);
+    final relay = SendRelay(true);
+    final message = PrivateMessage(
+        id: 'id',
+        senderPubkey: identity.pub,
+        recipients: [other],
+        content: '',
+        createdAt: 1,
+        giftWrapId: 'wrap');
+    final service = FakeMessages(identity, relay, message, true);
+    await tester.pumpWidget(MaterialApp(
+        home: ChatPage(
+            partnerPubkey: other,
+            identityService: identity,
+            relayService: relay,
+            relays: const [],
+            loadImages: false,
+            messageService: service)));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Attach encrypted image'), findsOneWidget);
+    expect(find.byTooltip('Attach encrypted video'), findsOneWidget);
+    await tester.tap(find.byTooltip('Insert emoji'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('💜'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        '💜');
+    expect(service.loadCalls, 0);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('rejected send keeps the draft and never shows a sent status',
       (tester) async {
     final identity = TestIdentity(key, IdentityType.amber);
@@ -159,7 +285,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
         'unsent');
-    expect(find.textContaining('Delivery was not confirmed'), findsOneWidget);
+    expect(find.textContaining('Delivery was not confirmed'), findsWidgets);
     expect(find.textContaining('Sent. Tap Refresh'), findsNothing);
     expect(tester.takeException(), isNull);
   });

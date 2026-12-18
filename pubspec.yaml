@@ -23,6 +23,9 @@ dependencies:
   url_launcher: ^6.3.3
   bip340: ^0.3.1
   crypto: ^3.0.8
+  cryptography: 2.9.0
+  flutter_markdown_plus: 1.0.7
+  html: 0.15.6
   file_picker: ^13.4.1
   ndk: ^0.10.1
   molstr_bolt11:

@@ -1,4 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show listEquals;
+import '../../core/network/tor_proxy_service.dart';
+import 'package:file_picker/file_picker.dart';
+
+import '../../core/nostr/blossom.dart';
+import '../../core/nostr/encrypted_attachment.dart';
+import '../../ui/render/private_attachment_card.dart';
 
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nip19.dart';
@@ -9,6 +16,9 @@ import '../../ui/render/note_card.dart' show formatTimestamp, shortNpub;
 import '../../ui/theme/app_design_tokens.dart';
 import '../../ui/widgets/molstr_avatar.dart';
 import 'message_service.dart';
+import 'attachment_failure_message.dart';
+import 'encrypted_upload_dialog.dart';
+import '../../core/nostr/http_url_policy.dart';
 import 'dart:async';
 import '../../core/nostr/live_subscription.dart';
 
@@ -51,8 +61,12 @@ class _ChatPageState extends State<ChatPage> {
   String? _myPubkey;
   bool _loading = true;
   bool _sending = false;
+  bool _attaching = false;
+  EncryptedAttachment? _attachment;
+  String? _attachmentOwner;
+  int? _attachmentGeneration;
   bool _loadInFlight = false;
-  bool _usesAmber = false;
+  bool _usesExternalSigner = false;
   String? _status;
 
   String get _partnerKey => widget.partnerPubkey.toLowerCase();
@@ -90,7 +104,7 @@ class _ChatPageState extends State<ChatPage> {
       relays: widget.relays,
       filter: giftWrapLiveFilter(me),
       onEvent: (_, __) {
-        if (_usesAmber) {
+        if (_usesExternalSigner) {
           if (mounted) {
             setState(
                 () => _status = 'New message activity. Tap Refresh to check.');
@@ -114,11 +128,11 @@ class _ChatPageState extends State<ChatPage> {
     if (!mounted) return;
     setState(() {
       _myPubkey = me?.pubkey;
-      _usesAmber = me?.type == IdentityType.amber;
-      if (_usesAmber || me == null) _loading = false;
+      _usesExternalSigner = me != null && me.type != IdentityType.localKey;
+      if (_usesExternalSigner || me == null) _loading = false;
     });
     if (me != null) {
-      if (!_usesAmber) await _load();
+      if (!_usesExternalSigner) await _load();
       if (mounted) _startLive();
     }
   }
@@ -206,37 +220,215 @@ class _ChatPageState extends State<ChatPage> {
     });
   }
 
-  Future<void> _send() async {
+  void _emoji() {
+    showModalBottomSheet<void>(
+        context: context,
+        builder: (context) => SafeArea(
+            child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Wrap(
+                  children: [
+                    for (final emoji in [
+                      '😀',
+                      '😂',
+                      '😊',
+                      '❤️',
+                      '👍',
+                      '🙏',
+                      '🤔',
+                      '🎉',
+                      '🔥',
+                      '💜',
+                      '👋',
+                      '✅'
+                    ])
+                      TextButton(
+                          onPressed: () {
+                            final selection = _controller.selection;
+                            final text = _controller.text;
+                            final start = selection.isValid
+                                ? selection.start
+                                : text.length;
+                            final end =
+                                selection.isValid ? selection.end : text.length;
+                            _controller.value = TextEditingValue(
+                                text: text.replaceRange(start, end, emoji),
+                                selection: TextSelection.collapsed(
+                                    offset: start + emoji.length));
+                            Navigator.pop(context);
+                          },
+                          child:
+                              Text(emoji, style: const TextStyle(fontSize: 26)))
+                  ],
+                ))));
+  }
+
+  Future<void> _attach(bool video) async {
+    if (_attaching || _sending || _attachment != null) return;
+    if (_controller.text.trim().isNotEmpty) {
+      _message(
+          'Send your text first. Encrypted files are sent as separate messages.');
+      return;
+    }
     final me = _myPubkey;
-    final text = _controller.text.trim();
+    final generation = widget.identityService.mutationGeneration;
+    if (me == null) return;
+    bool current() =>
+        mounted &&
+        !widget.identityService.isMutatingCredentials &&
+        widget.identityService.mutationGeneration == generation &&
+        _myPubkey == me;
+    var stage = 'choosing the file';
+    setState(() => _attaching = true);
+    try {
+      final files = await FilePicker.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: video
+              ? ['mp4', 'webm', 'mov']
+              : ['jpg', 'jpeg', 'png', 'gif', 'webp']);
+      if (files.isEmpty || !current()) return;
+      final file = files.single;
+      final length = await file.length();
+      if (length == null || length > EncryptedAttachment.maxPlainBytes) {
+        _message('Choose a file of at most 20 MB.');
+        return;
+      }
+      if (!mounted || !current()) return;
+      final selected = await showEncryptedUploadDialog(context);
+      if (selected == null || !current()) return;
+      final ext = file.name.toLowerCase().split('.').last;
+      final mime = {
+        'jpg': 'image/jpeg',
+        'jpeg': 'image/jpeg',
+        'png': 'image/png',
+        'gif': 'image/gif',
+        'webp': 'image/webp',
+        'mp4': 'video/mp4',
+        'webm': 'video/webm',
+        'mov': 'video/quicktime'
+      }[ext];
+      if (mime == null) throw const FormatException('Unsupported attachment.');
+      stage = 'reading the file';
+      final bytes = await file.readAsBytes();
+      stage = 'encrypting the file';
+      final prepared = await PreparedAttachment.encrypt(bytes, mime);
+      if (!current()) return;
+      final url = await BlossomUpload.upload(
+          bytes: prepared.encrypted,
+          filename: 'encrypted.bin',
+          mimeType: 'application/octet-stream',
+          server: selected,
+          expectedPubkey: me,
+          onStage: (step) => stage = switch (step) {
+                BlossomUploadStage.authorization => 'authorizing the upload',
+                BlossomUploadStage.transfer => 'uploading encrypted bytes',
+                BlossomUploadStage.response => 'validating the upload response',
+              },
+          onTransportPhase: (phase) => stage = switch (phase) {
+                BoundedHttpPhase.openingRequest =>
+                  'opening the upload connection',
+                BoundedHttpPhase.sendingRequest =>
+                  'sending encrypted bytes / waiting for response headers',
+                BoundedHttpPhase.readingResponse =>
+                  'reading the upload response',
+              },
+          identityService: widget.identityService);
+      if (!current()) return;
+      final identity = await widget.identityService.currentIdentity();
+      if (!current() || identity?.pubkey != me) return;
+      stage = 'validating attachment metadata';
+      setState(() {
+        _attachment = prepared.atUrl(url);
+        _attachmentOwner = me;
+        _attachmentGeneration = generation;
+      });
+    } catch (error) {
+      final reason = attachmentFailureReason(error);
+      _message('Attachment failed while $stage. $reason '
+          'No message was sent. Any completed upload remains encrypted; no public-upload fallback was used.');
+    } finally {
+      if (mounted) setState(() => _attaching = false);
+    }
+  }
+
+  Future<void> _send() async {
+    if (_sending || _attaching) return;
+    final attachment = _attachment;
+    if (attachment != null &&
+        (_attachmentOwner != _myPubkey ||
+            _attachmentGeneration !=
+                widget.identityService.mutationGeneration ||
+            widget.identityService.isMutatingCredentials)) {
+      setState(() => _attachment = null);
+      _message(
+          'Account changed. Attach the file again for the active account.');
+      return;
+    }
+    final me = _myPubkey;
+    final originalDraft = _controller.text;
+    final text = originalDraft.trim();
     if (me == null) {
       _message('Connect a key in Profile to send messages.');
       return;
     }
-    if (text.isEmpty) return;
+    if (attachment == null && text.isEmpty) return;
 
-    setState(() {
-      _sending = true;
-      _status = null;
-    });
-    try {
-      final result = await _service.sendMessage(
-        senderPubkey: me,
-        partnerPubkey: _partnerKey,
-        content: text,
-        relays: widget.relays,
-      );
+    final generation = widget.identityService.mutationGeneration;
+    final partner = _partnerKey;
+    final relays = List<String>.of(widget.relays);
+    final routing = TorProxyService.activeInstalledService;
+    final routeGeneration = routing?.routingGeneration;
+    var attachmentAccepted = false;
+    var textAccepted = false;
+    var selfCopyRejected = false;
+    var scopeChanged = false;
 
-      if (!mounted) return;
-      final current = await widget.identityService.currentIdentity();
-      if (!mounted) return;
-      if (current?.pubkey.toLowerCase() != me.toLowerCase()) {
-        _message(
-            'The account changed while sending. Check the original account.');
-        return;
+    Future<void> guard() async {
+      final active = await widget.identityService.currentIdentity();
+      if (!mounted ||
+          active?.pubkey.toLowerCase() != me.toLowerCase() ||
+          widget.identityService.isMutatingCredentials ||
+          widget.identityService.mutationGeneration != generation ||
+          _partnerKey != partner ||
+          !listEquals(widget.relays, relays) ||
+          !identical(routing, TorProxyService.activeInstalledService) ||
+          routing?.routingGeneration != routeGeneration) {
+        scopeChanged = true;
+        throw StateError('Message send scope changed.');
       }
-      if (result.message != null) {
-        final sent = result.message!;
+    }
+
+    void status(String message) {
+      if (!mounted) return;
+      setState(() => _status = message);
+      _message(message);
+    }
+
+    Future<SendResult> sendPart(
+        String content, EncryptedAttachment? file) async {
+      await guard();
+      final result = await _service.sendMessage(
+          senderPubkey: me,
+          partnerPubkey: partner,
+          content: content,
+          attachment: file,
+          relays: relays);
+      // Consume a confirmed part before checking whether another part may send.
+      // A subsequent scope change must not leave an acknowledged file queued.
+      if (result.deliveredToPartner) {
+        selfCopyRejected |= !result.savedForSelf;
+        if (file != null) {
+          attachmentAccepted = true;
+          if (mounted && identical(_attachment, file)) {
+            setState(() => _attachment = null);
+          }
+        } else {
+          textAccepted = true;
+          if (mounted && _controller.text == originalDraft) _controller.clear();
+        }
+      }
+      await guard();
+      if (result.message case final sent?) {
         _sentThisSession[sent.id] = sent;
         setState(() {
           _messages = [..._messages.where((m) => m.id != sent.id), sent]
@@ -244,37 +436,68 @@ class _ChatPageState extends State<ChatPage> {
         });
         _scrollToBottom();
       }
-      if (result.deliveredToPartner) _controller.clear();
+      return result;
+    }
 
-      if (!result.deliveredToPartner) {
-        _message(
-          'No relay accepted the copy for your partner. '
-          'Delivery was not confirmed.',
-        );
-      } else if (!result.savedForSelf) {
-        _message(
-          'Delivered to ${result.recipientAccepted} relay(s), but the copy '
-          'to yourself was rejected. This device may not see the message '
-          'after a restart.',
-        );
+    setState(() {
+      _sending = true;
+      _status = null;
+    });
+    try {
+      if (attachment != null) {
+        final result = await sendPart(attachment.url, attachment);
+        if (!result.deliveredToPartner) {
+          status(
+              'Attachment delivery was not confirmed. File and any private text remain drafted; the text was not sent.');
+          return;
+        }
+      }
+      if (text.isNotEmpty) {
+        final result = await sendPart(text, null);
+        if (!result.deliveredToPartner) {
+          status(attachmentAccepted
+              ? 'Attachment sent. Private text delivery was not confirmed; text kept for retry. The attachment will not be resent.'
+              : 'No relay accepted the copy for your partner. Delivery was not confirmed.');
+          return;
+        }
+      }
+      final summary = attachmentAccepted && textAccepted
+          ? 'Attachment and private text sent as two encrypted messages.'
+          : 'Sent.';
+      if (selfCopyRejected) {
+        status(
+            '$summary One or more backup copies to yourself were rejected. This device may not recover those messages after a restart.');
       } else {
-        _message(
-          'Sent to ${result.recipientAccepted} '
-          'relay${result.recipientAccepted == 1 ? '' : 's'}.',
-        );
+        status(summary);
       }
-
-      if (!_usesAmber) {
+      // No automatic incoming-decryption prompts for Amber or remote signers.
+      if (!_usesExternalSigner) {
         await _load();
-      } else if (mounted && result.deliveredToPartner) {
-        setState(
-            () => _status = 'Sent. Tap Refresh to check for new messages.');
+      } else if (mounted) {
+        setState(() => _status = selfCopyRejected
+            ? '$summary A backup copy was rejected. Tap Refresh to check for new messages.'
+            : '$summary Tap Refresh to check for new messages.');
       }
-    } catch (error) {
-      _message(
-        'Could not send: '
-        '${error.toString().replaceFirst('Exception: ', '')}',
-      );
+    } catch (_) {
+      // A signer/service may throw before returning an acknowledgement.
+      // Recheck scope without asking it to sign or publish anything further.
+      try {
+        await guard();
+      } catch (_) {}
+      if (!mounted) return;
+      if (scopeChanged) {
+        // Never carry an old upload into a changed account/credential scope.
+        setState(() => _attachment = null);
+        status(attachmentAccepted
+            ? 'Attachment was accepted before account, credentials, conversation or routing changed. No further message was sent; any unsent text remains drafted.'
+            : 'Account, credentials, conversation or routing changed. Sending stopped; check the original account before retrying.');
+      } else if (attachmentAccepted) {
+        status(
+            'Attachment sent. Private text could not be confirmed; any unsent text remains drafted. The attachment will not be resent. Check delivery before retrying.');
+      } else {
+        status(
+            'Could not confirm sending. The draft is retained. Check delivery before retrying.');
+      }
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -331,6 +554,11 @@ class _ChatPageState extends State<ChatPage> {
               child: _buildList(theme, me),
             ),
           ),
+          if (_usesExternalSigner)
+            const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                child: Text(
+                    'Sending needs encryption and seal approvals for your partner and your own backup copy. Incoming decryption runs only when you choose Refresh.')),
           const Divider(height: 1),
           SafeArea(
             top: false,
@@ -338,36 +566,85 @@ class _ChatPageState extends State<ChatPage> {
               maxWidth: MolStrWidths.feedMax,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _controller,
-                        enabled: !_sending && me != null,
-                        minLines: 1,
-                        maxLines: 4,
-                        decoration: InputDecoration(
-                          hintText: me == null
-                              ? 'Connect a key to send messages'
-                              : 'Write a private message…',
-                          isDense: true,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Row(children: [
+                    IconButton(
+                        tooltip: 'Attach encrypted image',
+                        icon: const Icon(Icons.image_outlined),
+                        onPressed: me == null ||
+                                _sending ||
+                                _attaching ||
+                                _attachment != null
+                            ? null
+                            : () => _attach(false)),
+                    IconButton(
+                        tooltip: 'Attach encrypted video',
+                        icon: const Icon(Icons.videocam_outlined),
+                        onPressed: me == null ||
+                                _sending ||
+                                _attaching ||
+                                _attachment != null
+                            ? null
+                            : () => _attach(true)),
+                    IconButton(
+                        tooltip: 'Insert emoji',
+                        icon: const Icon(Icons.emoji_emotions_outlined),
+                        onPressed: me == null || _sending || _attaching
+                            ? null
+                            : _emoji),
+                    if (_attaching)
+                      const Expanded(child: Text('Encrypting/uploading…')),
+                  ]),
+                  if (_attachment != null)
+                    Row(children: [
+                      Expanded(
+                          child: Text(
+                              'Encrypted ${_attachment!.mimeType.startsWith('image/') ? 'image' : 'video'} ready to send')),
+                      IconButton(
+                          tooltip: 'Remove attachment draft',
+                          onPressed: _sending
+                              ? null
+                              : () => setState(() => _attachment = null),
+                          icon: const Icon(Icons.close))
+                    ]),
+                  if (_attachment != null)
+                    const Padding(
+                        padding: EdgeInsets.only(bottom: 8),
+                        child: Text(
+                            'Optional private text is sent after the file as a separate encrypted message. Additional signer approvals may be needed.')),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _controller,
+                          enabled: !_sending && !_attaching && me != null,
+                          minLines: 1,
+                          maxLines: 4,
+                          decoration: InputDecoration(
+                            hintText: me == null
+                                ? 'Connect a key to send messages'
+                                : 'Write a private message…',
+                            isDense: true,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.icon(
-                      onPressed: _sending || me == null ? null : _send,
-                      icon: _sending
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.send, size: 18),
-                      label: Text(_sending ? 'Sending…' : 'Send'),
-                    ),
-                  ],
-                ),
+                      const SizedBox(width: 8),
+                      FilledButton.icon(
+                        onPressed:
+                            _sending || _attaching || me == null ? null : _send,
+                        icon: _sending
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.send, size: 18),
+                        label: Text(_sending ? 'Sending…' : 'Send'),
+                      ),
+                    ],
+                  )
+                ]),
               ),
             ),
           ),
@@ -377,6 +654,7 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Widget _buildList(ThemeData theme, String? me) {
+    final accountGeneration = widget.identityService.mutationGeneration;
     if (me == null) {
       return const Center(
         child: Text('Connect a key in Profile to read messages.'),
@@ -397,7 +675,7 @@ class _ChatPageState extends State<ChatPage> {
     if (_messages.isEmpty && _status != null) {
       return const SizedBox.shrink();
     }
-    if (_messages.isEmpty && _usesAmber) {
+    if (_messages.isEmpty && _usesExternalSigner) {
       return const Center(child: Text('Tap Refresh to load messages.'));
     }
     if (_messages.isEmpty) {
@@ -436,10 +714,23 @@ class _ChatPageState extends State<ChatPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SelectableText(
-                      message.content,
-                      style: theme.textTheme.bodyMedium,
-                    ),
+                    if (message.attachment case final attachment?)
+                      PrivateAttachmentCard(
+                          key: ValueKey(message.id),
+                          attachment: attachment,
+                          isAccountCurrent: () async {
+                            final identity =
+                                await widget.identityService.currentIdentity();
+                            return mounted &&
+                                !widget.identityService.isMutatingCredentials &&
+                                widget.identityService.mutationGeneration ==
+                                    accountGeneration &&
+                                identity?.pubkey.toLowerCase() ==
+                                    me.toLowerCase();
+                          })
+                    else
+                      SelectableText(message.content,
+                          style: theme.textTheme.bodyMedium),
                     const SizedBox(height: 6),
                     Text(
                       isMine
