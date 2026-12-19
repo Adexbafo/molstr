@@ -63,13 +63,17 @@ keytool -list -v -keystore "$HOME/molstr-release-key.jks" -alias molstr-release
 
 Compare the APK signing certificate's SHA-256 fingerprint with the certificate
 from the keystore. The fingerprint is public; the keystore and passwords are
-not. Test a release-signed APK on a device before distribution. A debug-signed
-beta and release-signed APK generally cannot update one another; an uninstall
-may be necessary. Securely back up any necessary account keys and app data
-before uninstalling. Never delete a user's only copy of their keys, and never
-uninstall an on-device build holding unbacked-up Nostr keys or payment-journal
-continuity state (`ZapNwcJournalContinuity`) merely to bypass a debug/release
-signature mismatch.
+not. Test a release-signed APK on a device before distribution. New debug/profile builds have distinct package IDs and labels; see
+[Android build channels](android-build-channels.md) for verified artifact export
+and the **legacy-debug transition gate**. Do not use the debug key for release.
+The existing legacy debug app may still occupy `com.rizful.molstr`; a differently
+signed release cannot ordinarily replace it. Keep it and its data untouched.
+Installing MolStr Dev creates a separate empty sandbox, not a migration.
+Identity export/reimport is not a complete backup of chats, attachment keys,
+settings or payment journals. Never uninstall an on-device build holding
+unbacked-up keys or payment-journal continuity (`ZapNwcJournalContinuity`) merely
+to bypass a signature mismatch. Full migration/restore and pending-payment
+reconciliation require a separate verified procedure before any removal.
 
 ## Native assets and SQLite packaging
 

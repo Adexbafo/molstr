@@ -9,7 +9,7 @@ void main() {
       () {
     final manifest =
         File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
-    expect(manifest, contains('android:label="MolStr"'));
+    expect(manifest, contains(r'android:label="${appLabel}"'));
     expect(manifest, contains('android:roundIcon="@mipmap/ic_launcher"'));
     for (final entry in {
       'mdpi': 48,

@@ -7,9 +7,12 @@ The existing purple M artwork is reused; no new brand identity is introduced.
 Legacy density-specific launcher PNGs remain in place. Adaptive icons use the
 already-padded foreground without a second inset. Android 13+ also receives a
 monochrome vector for launchers that support themed icons. Both regular and
-round launcher references use MolStr's icon, and the application label is MolStr.
+round launcher references use MolStr's icon, and labels identify the build channel: MolStr Dev (debug), MolStr Profile
+(profile), and MolStr (release). See [Android build channels](android-build-channels.md).
 
-Install the rebuilt APK over the current app. Some launchers retain an old icon
+Update only an installation with the matching package ID and compatible
+certificate. New debug builds install alongside the legacy app, not over it;
+never uninstall the legacy app or clear its data to bypass a signing conflict. Some launchers retain an old icon
 until the launcher or device restarts. Do not uninstall or clear app data to
 refresh an icon. Themed icons are controlled by the launcher, not MolStr.
 
@@ -28,7 +31,7 @@ location from which you want to run it. For example, from the repository:
 
 ```fish
 mkdir -p ~/Applications/MolStr
-cp -a build/linux/x64/profile/bundle/. ~/Applications/MolStr/
+cp -a build/linux/x64/release/bundle/. ~/Applications/MolStr/
 bash ~/Applications/MolStr/install-launcher.sh
 ```
 

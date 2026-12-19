@@ -3,7 +3,7 @@
     <!-- Runtime permission (Android 13+): system notifications for unread activity. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
-        android:label="MolStr"
+        android:label="${appLabel}"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
@@ -12,7 +12,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:networkSecurityConfig="@xml/network_security_config">
         <activity
-            android:name=".MainActivity"
+            android:name="com.rizful.molstr.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:taskAffinity=""

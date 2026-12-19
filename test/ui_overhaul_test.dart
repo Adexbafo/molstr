@@ -401,7 +401,8 @@ void main() {
         scrollable: find.byType(Scrollable).first);
     await tester.ensureVisible(find.text('Version'));
     await tester.pumpAndSettle();
-    expect(find.text('4.2.3 (build 45)'), findsOneWidget);
+    expect(find.text('4.2.3 (build 45)\nDebug · MolStr\ncom.example.molstr'),
+        findsOneWidget);
     expect(find.text('Contributors'), findsOneWidget);
     expect(find.text('Source code'), findsOneWidget);
     expect(find.text('Adexbafo\nMolStr Agent Mode'), findsOneWidget);

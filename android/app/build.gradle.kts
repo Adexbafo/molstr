@@ -84,8 +84,9 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+        // Stable distribution identity: never use this ID for new development installs.
         applicationId = "com.rizful.molstr"
+        manifestPlaceholders["appLabel"] = "MolStr"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -118,7 +119,17 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "MolStr Dev"
+        }
+        // Flutter creates profile from debug; set an explicit, distinct suffix.
+        getByName("profile") {
+            applicationIdSuffix = ".profile"
+            manifestPlaceholders["appLabel"] = "MolStr Profile"
+        }
         release {
+            isDebuggable = false
             signingConfig = signingConfigs.findByName("release")
         }
     }

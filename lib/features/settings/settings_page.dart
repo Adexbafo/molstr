@@ -1,5 +1,6 @@
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:flutter/foundation.dart' show kReleaseMode, kProfileMode;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/nostr/identity_service.dart';
@@ -33,9 +34,16 @@ Future<String> _installedVersion() async {
   try {
     final info = await PackageInfo.fromPlatform();
     if (info.version.isEmpty) return 'Version unavailable';
-    return info.buildNumber.isEmpty
+    final version = info.buildNumber.isEmpty
         ? info.version
         : '${info.version} (build ${info.buildNumber})';
+    final mode = kReleaseMode
+        ? 'Release'
+        : kProfileMode
+            ? 'Profile'
+            : 'Debug';
+    // Installed metadata, not a compile-time claim about certificate trust.
+    return '$version\n$mode · ${info.appName}\n${info.packageName}';
   } catch (_) {
     return 'Version unavailable';
   }
