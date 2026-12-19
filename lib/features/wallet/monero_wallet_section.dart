@@ -176,7 +176,8 @@ class _MoneroWalletSectionState extends State<MoneroWalletSection> {
               decoration: const InputDecoration(
                 labelText: 'Monero address',
                 hintText: '4... or 8...',
-                helperText: '95 or 106 characters, starts with 4 or 8',
+                helperText:
+                    'Mainnet only. Address type, encoding and checksum are checked.',
                 helperMaxLines: 2,
               ),
             ),
@@ -201,8 +202,8 @@ class _MoneroWalletSectionState extends State<MoneroWalletSection> {
 
     if (!isValidMoneroAddress(newAddress)) {
       _message(
-        'Invalid Monero address. Must be 95 or 106 characters, '
-        'starting with 4 or 8.',
+        'Invalid Monero mainnet address: check the full address and checksum. '
+        'Testnet and stagenet are not supported.',
       );
       return;
     }
@@ -255,6 +256,9 @@ class _MoneroWalletSectionState extends State<MoneroWalletSection> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = context.tokens;
+    final receivingAddress = _address?.trim();
+    final addressValid =
+        receivingAddress != null && isValidMoneroAddress(receivingAddress);
 
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
@@ -299,16 +303,22 @@ class _MoneroWalletSectionState extends State<MoneroWalletSection> {
                           style: theme.textTheme.titleSmall,
                         ),
                         const SizedBox(height: 16),
-                        LayoutBuilder(
-                          builder: (context, constraints) {
-                            final qrSize = math.min(
-                              180.0,
-                              math.max(120.0, constraints.maxWidth - 24),
-                            );
-                            return MolStrQrBox(data: _address!, size: qrSize);
-                          },
-                        ),
+                        if (addressValid)
+                          LayoutBuilder(
+                            builder: (context, constraints) {
+                              final qrSize = math.min(
+                                180.0,
+                                math.max(120.0, constraints.maxWidth - 24),
+                              );
+                              return MolStrQrBox(
+                                  data: receivingAddress, size: qrSize);
+                            },
+                          ),
                         const SizedBox(height: 16),
+                        if (!addressValid)
+                          const Text(
+                              'Saved address failed mainnet encoding/checksum validation. '
+                              'No receiving QR is offered. Edit or remove the address; saved data was not changed.'),
                         SelectableText(
                           _address!,
                           textAlign: TextAlign.center,
@@ -324,12 +334,14 @@ class _MoneroWalletSectionState extends State<MoneroWalletSection> {
                           runSpacing: 8,
                           children: [
                             OutlinedButton.icon(
-                              onPressed: () async {
-                                await Clipboard.setData(
-                                  ClipboardData(text: _address!),
-                                );
-                                _message('Address copied.');
-                              },
+                              onPressed: addressValid
+                                  ? () async {
+                                      await Clipboard.setData(
+                                        ClipboardData(text: receivingAddress),
+                                      );
+                                      _message('Address copied.');
+                                    }
+                                  : null,
                               icon: const Icon(Icons.copy, size: 18),
                               label: const Text('Copy'),
                             ),

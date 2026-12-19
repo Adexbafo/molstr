@@ -13,6 +13,7 @@ Future<void> showMoneroSheet({
   required String recipientName,
   required String moneroAddress,
   String? notePreview,
+  String? initialDescription,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -22,6 +23,7 @@ Future<void> showMoneroSheet({
       recipientName: recipientName,
       moneroAddress: moneroAddress,
       notePreview: notePreview,
+      initialDescription: initialDescription,
     ),
   );
 }
@@ -32,12 +34,14 @@ class MoneroSheet extends StatefulWidget {
     required this.recipientName,
     required this.moneroAddress,
     this.notePreview,
+    this.initialDescription,
     this.openWallet,
   });
 
   final String recipientName;
   final String moneroAddress;
   final String? notePreview;
+  final String? initialDescription;
   @visibleForTesting
   final Future<bool> Function(Uri uri)? openWallet;
 
@@ -54,6 +58,7 @@ class _MoneroSheetState extends State<MoneroSheet> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _descController.text = widget.initialDescription ?? '';
   }
 
   @override
@@ -68,7 +73,8 @@ class _MoneroSheetState extends State<MoneroSheet> with WidgetsBindingObserver {
   void didUpdateWidget(covariant MoneroSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.moneroAddress != widget.moneroAddress ||
-        oldWidget.recipientName != widget.recipientName) {
+        oldWidget.recipientName != widget.recipientName ||
+        oldWidget.initialDescription != widget.initialDescription) {
       ++_revision;
       _consumed = false;
     }
@@ -292,8 +298,8 @@ class _MoneroSheetState extends State<MoneroSheet> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Private on-chain. MolStr only builds the link; it does not '
-                  'track payment.',
+                  'Only mainnet addresses with valid encoding/checksum are accepted; '
+                  'this does not prove ownership. Your external wallet checks fees and sends payment.',
                   style: textTheme.bodySmall,
                 ),
               ],
