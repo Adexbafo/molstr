@@ -63,6 +63,58 @@ amount, network and fees there before authorizing anything.
   completion notices are suppressed. Launching is not settlement, and MolStr
   never automatically retries the handoff.
 
+## Receiving-address profile updates
+
+Nostr kind 0 replaces a whole profile; an address-only or empty fallback can
+silently drop unrelated metadata. Wallet Add/Edit/Remove now requires a fetched,
+signature-valid kind-0 event belonging to the displayed account, with metadata
+that decodes to a JSON object. An unreachable relay, empty response, malformed
+metadata, wrong author/kind or invalid signature stops the update. A new account
+must first create its profile through Profile; this wallet editor does not infer
+that a missing relay response means an empty profile is safe to publish.
+
+Among fetched events, the newest timestamp is selected, with lowest event ID as
+the deterministic tie-breaker. Only `monero_address` is changed/removed in the
+parsed metadata map. Other parsed JSON values and existing event tags are
+preserved, not the original JSON whitespace/key formatting. A future-dated
+source profile stops a write for clock/profile review. The replacement timestamp
+is current local seconds, or one second later than the source when both share
+that same current second.
+
+The update captures the displayed account, identity-service credential mutation
+generation, view revision, service instances and a snapshot of configured relays
+before consent. It rechecks after asynchronous account/profile/signing work and
+before handing the event to RelayService. Account changes, credential changes
+including A→B→A, disposal or changed view configuration stop unsubmitted work.
+The returned signature/event must match the expected account, kind, content,
+tags and timestamp and pass normal event verification. The busy guard is acquired
+before any await, so repeated callbacks cannot start overlapping dialogs/updates.
+The edit dialog owns its controller until route disposal, including animation.
+
+The address view has explicit **Reload profile** recovery. Initial-load errors
+end the spinner with a warning rather than an unhandled asynchronous error. The
+receiving QR and dedicated copy action are unavailable during an update or when
+view/profile context needs reloading. Copy rechecks the account before writing;
+queued stale callbacks and stale completion notices are suppressed. As elsewhere,
+a platform clipboard write already started cannot be recalled. This is not
+continuous monitoring of every other screen: reload this view after account or
+profile changes made elsewhere before relying on its receiving presentation.
+
+The displayed address changes after publication only when a configured relay
+acknowledges the event and the local context is still current. A thrown publish,
+missing acknowledgment or context change after submission leaves the prior
+address text available, marks the result uncertain and requires an explicit
+reload before another edit/removal. No new profile update/signature is started
+automatically. The existing RelayService transport may resend the **same signed
+event** on transient failures; that transport behavior is unchanged.
+
+This is **not** an atomic compare-and-swap, proof of globally freshest metadata,
+or a guarantee that another device cannot publish a concurrent replacement. An
+acknowledgment does not establish global convergence, and an already submitted
+event cannot be withdrawn if context later changes. Review the full profile on
+uncertainty. The separate full Profile editor is not changed by this increment.
+There are no new Monero keys, payment requests, settlement claims or migrations.
+
 ## Regression fixtures
 
 `test/fixtures/monero_addresses.json` includes public documentation examples and
@@ -87,7 +139,7 @@ exercises the mainnet/type policy rather than merely failing the checksum.
 Run:
 
 ```sh
-flutter test --concurrency=1 test/monero_hardening_test.dart test/monero_handoff_context_test.dart test/payments_test.dart test/ui_overhaul_test.dart
+flutter test --concurrency=1 test/monero_hardening_test.dart test/monero_handoff_context_test.dart test/monero_profile_update_test.dart test/payments_test.dart test/ui_overhaul_test.dart
 ```
 
 These tests cover known examples, unsupported networks/types, malformed inputs,
