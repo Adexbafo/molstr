@@ -19,6 +19,36 @@ External-wallet invoices have account/route/expiry handoff guards and explicit
 acknowledgment before exposing provider-proxied, non-request-committed invoices.
 No automatic wallet launch retry or spending fallback is added.
 
+## External Lightning acquisition context
+
+`ZapSheet` snapshots the identity service, credential mutation generation,
+recipient, note, relay list and transport context before its first account read.
+It checks that context after asynchronous account reads and at acquisition
+stages. Discovery from an obsolete context cannot open a new signer; a signed
+result completed after credential mutation (including A→B→A), sender, recipient,
+relay or routing changes is not sent to the invoice provider. Account reads and
+signing stay bound to the captured identity service, not a replacement widget's
+service. The shared acquisition helper also rechecks cancellation/routing after
+its post-sign account read, before entering the callback stage.
+
+No automatic retry is added. When these guards detect obsolete context, the
+sheet requires a deliberate fresh request. Parent replacement/disposal still
+retires the request using the existing cancellation path. Signing already
+started may finish, and network requests already sent cannot be recalled; late
+results are discarded rather than reused. This is not a transaction across
+account, signer and provider, or a payment/settlement or duplicate-payment
+proof. Sender reads without an identity mutation notification cannot observe an
+unreported change away and back between reads; credential generation guards
+cover mutations reported by `IdentityService`.
+
+Focus loss alone does not cancel loading/signing: Amber activity transitions
+remain supported, with the existing foreground-only invoice display gate.
+Support's Lightning address remains QR/copy-only; no launch action is added.
+Connected-wallet payments, receipt rules, invoice validation and cryptographic
+implementations are unchanged. Regression coverage uses fixture identities,
+loopback/mock providers and injected launches, not live payments or hardware
+signer acceptance.
+
 ## External Lightning wallet handoff
 
 `ZapSheet` now requires a separate **Open external Lightning wallet?** confirmation

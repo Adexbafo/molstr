@@ -143,6 +143,8 @@ class _HandoffHarness {
   final _FixtureIdentityService identity;
   final _StubLookup lookup;
   final launches = <Uri>[];
+  final relays = <String>['wss://relay.example.com'];
+  int signs = 0;
   int generation = 0;
   bool routeReady = true;
   DateTime clock =
@@ -155,6 +157,10 @@ Future<_HandoffHarness> _mountHandoff(
   ValueNotifier<String>? name,
   bool proxied = false,
   Future<void> Function()? signingInterruption,
+  void Function(_HandoffHarness)? configure,
+  void Function(_HandoffHarness)? discoveryResult,
+  void Function(_HandoffHarness)? signingResult,
+  void Function(_HandoffHarness)? callbackResult,
   Size size = const Size(1200, 1800),
   double textScale = 1,
 }) async {
@@ -166,36 +172,45 @@ Future<_HandoffHarness> _mountHandoff(
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     tester.view.reset();
   });
+  late final _HandoffHarness harness;
   final identity = _FixtureIdentityService(
       activePubkey: _senderPubkey,
       onSign: ({required kind, required content, required tags}) async {
+        harness.signs++;
         await signingInterruption?.call();
+        signingResult?.call(harness);
         return _fixtureEvent('request.json');
       });
   final lookup = _StubLookup(
-    onDiscovery: (_) => _immediateResponse(200, {
-      'callback': 'https://callback.example.net/lnurlp/alice/pay',
-      'minSendable': 1000,
-      'maxSendable': 1000000,
-      'metadata': '[]',
-      'allowsNostr': true,
-      'nostrPubkey': 'ab' * 32,
-    }),
+    onDiscovery: (_) {
+      discoveryResult?.call(harness);
+      return _immediateResponse(200, {
+        'callback': 'https://callback.example.net/lnurlp/alice/pay',
+        'minSendable': 1000,
+        'maxSendable': 1000000,
+        'metadata': '[]',
+        'allowsNostr': true,
+        'nostrPubkey': 'ab' * 32,
+      });
+    },
     onCallback: (
-            {required callback, required amountMsats, required requestJson}) =>
-        _immediateResponse(200, {
-      'pr':
-          _readFixture(proxied ? 'wrong-description.txt' : 'invoice.txt').trim()
-    }),
+        {required callback, required amountMsats, required requestJson}) {
+      callbackResult?.call(harness);
+      return _immediateResponse(200, {
+        'pr': _readFixture(proxied ? 'wrong-description.txt' : 'invoice.txt')
+            .trim()
+      });
+    },
   );
-  final harness = _HandoffHarness(identity, lookup);
+  harness = _HandoffHarness(identity, lookup);
+  configure?.call(harness);
   final relay = RelayService();
   Widget sheet(String recipient) => ZapSheet(
         recipientName: recipient,
         recipientLud16: 'alice@zaptest.example.org',
         recipientPubkeyHex: _recipientPubkey,
         noteEvent: _fixtureEvent('target.json'),
-        relays: const ['wss://relay.example.com'],
+        relays: harness.relays,
         identityService: identity,
         relayService: relay,
         discoveryLookupOverride: lookup,
@@ -1365,6 +1380,171 @@ void main() {
     await tester.pumpAndSettle();
     expect(h.launches, isEmpty);
     expect(find.byType(MolStrQrBox), findsNothing);
+  });
+
+  for (final change in ['routing', 'cancellation']) {
+    test(
+        'acquisition service stops $change during post-sign sender read before callback',
+        () async {
+      final control = ZapExternalRequestControl();
+      var generation = 0;
+      var reads = 0;
+      final lookup = _StubLookup(
+        onDiscovery: (_) => _immediateResponse(200, {
+          'callback': 'https://callback.example.net/lnurlp/alice/pay',
+          'minSendable': 1000,
+          'maxSendable': 1000000,
+          'metadata': '[]',
+          'allowsNostr': true,
+          'nostrPubkey': 'ab' * 32,
+        }),
+        onCallback: (
+                {required callback,
+                required amountMsats,
+                required requestJson}) =>
+            _immediateResponse(200, {'pr': _readFixture('invoice.txt').trim()}),
+      );
+      var invoiceStageCalls = 0;
+      await expectLater(
+          acquireExternalWalletZapQuote(
+            sats: 21,
+            comment: 'Test zap',
+            recipientLud16: 'alice@zaptest.example.org',
+            recipientPubkeyHex: _recipientPubkey,
+            noteEvent: _fixtureEvent('target.json'),
+            relays: const ['wss://relay.example.com'],
+            readActiveSenderPubkey: () async {
+              if (++reads == 2) {
+                if (change == 'routing') {
+                  generation++;
+                } else {
+                  control.cancel();
+                }
+              }
+              return _senderPubkey;
+            },
+            signZapRequest: ({required content, required tags}) async =>
+                _fixtureEvent('request.json'),
+            discoveryLookupOverride: lookup,
+            callbackLookupOverride: lookup,
+            routingGenerationOverride: () => generation,
+            isRouteReadyOverride: () => true,
+            clock: () =>
+                DateTime.fromMillisecondsSinceEpoch(1700000100000, isUtc: true),
+            control: control,
+            onStageChanged: (stage) {
+              if (stage == ExternalZapProgressStage.requestingInvoice) {
+                invoiceStageCalls++;
+              }
+            },
+          ),
+          throwsFormatException);
+      expect(lookup.discoveryCalls, 1);
+      expect(lookup.callbackCalls, 0);
+      expect(invoiceStageCalls, 0);
+    });
+  }
+
+  void mutateRequest(_HandoffHarness h, String change) {
+    switch (change) {
+      case 'credential-ABA':
+        h.identity.credentialGeneration += 2;
+      case 'mutating':
+        h.identity.mutatingCredentials = true;
+      case 'account':
+        h.identity.activePubkey = 'ab' * 32;
+      case 'relays':
+        h.relays.add('wss://different.example.com');
+      case 'routing':
+        h.generation++;
+    }
+  }
+
+  for (final change in ['credential-ABA', 'mutating', 'routing']) {
+    testWidgets(
+        'obsolete acquisition stops $change during initial account read before discovery',
+        (tester) async {
+      final h = await _mountHandoff(tester, configure: (h) {
+        var reads = 0;
+        h.identity.beforeRead = () async {
+          if (++reads == 1) mutateRequest(h, change);
+        };
+      });
+      expect(h.lookup.discoveryCalls, 0);
+      expect(h.signs, 0);
+      expect(h.lookup.callbackCalls, 0);
+      expect(h.launches, isEmpty);
+      expect(find.byType(MolStrQrBox), findsNothing);
+    });
+  }
+  for (final change in ['credential-ABA', 'mutating', 'account', 'relays']) {
+    testWidgets(
+        'obsolete acquisition stops $change after discovery before signing',
+        (tester) async {
+      final h = await _mountHandoff(tester,
+          discoveryResult: (h) => mutateRequest(h, change));
+      expect(h.lookup.discoveryCalls, 1);
+      expect(h.signs, 0);
+      expect(h.lookup.callbackCalls, 0);
+      expect(h.launches, isEmpty);
+      expect(find.byType(MolStrQrBox), findsNothing);
+    });
+  }
+  for (final change in ['credential-ABA', 'mutating', 'relays']) {
+    testWidgets(
+        'obsolete acquisition withholds signed request after $change during signing',
+        (tester) async {
+      final h = await _mountHandoff(tester,
+          signingResult: (h) => mutateRequest(h, change));
+      expect(h.lookup.discoveryCalls, 1);
+      expect(h.signs, 1);
+      expect(h.lookup.callbackCalls, 0);
+      expect(h.launches, isEmpty);
+      expect(find.byType(MolStrQrBox), findsNothing);
+    });
+  }
+  testWidgets(
+      'obsolete acquisition stops credential mutation during post-sign account read',
+      (tester) async {
+    final h = await _mountHandoff(tester, signingResult: (h) {
+      var reads = 0;
+      h.identity.beforeRead = () async {
+        if (++reads == 1) h.identity.credentialGeneration += 2;
+      };
+    });
+    expect(h.signs, 1);
+    expect(h.lookup.callbackCalls, 0);
+    expect(h.launches, isEmpty);
+  });
+  testWidgets(
+      'obsolete acquisition discards a callback already sent without starting another request',
+      (tester) async {
+    final h = await _mountHandoff(tester,
+        callbackResult: (h) => h.identity.credentialGeneration++);
+    expect(h.signs, 1);
+    expect(h.lookup.callbackCalls, 1);
+    expect(find.byType(MolStrQrBox), findsNothing);
+    expect(h.launches, isEmpty);
+  });
+  testWidgets(
+      'obsolete acquisition requires explicit Retry to create a fresh request',
+      (tester) async {
+    var changed = false;
+    final h = await _mountHandoff(tester, discoveryResult: (h) {
+      if (!changed) {
+        changed = true;
+        h.identity.credentialGeneration += 2;
+      }
+    });
+    expect(h.signs, 0);
+    expect(h.lookup.callbackCalls, 0);
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(h.lookup.discoveryCalls, 2);
+    expect(h.signs, 1);
+    expect(h.lookup.callbackCalls, 1);
+    expect(find.byType(MolStrQrBox), findsOneWidget);
+    expect(h.launches, isEmpty);
   });
 }
 

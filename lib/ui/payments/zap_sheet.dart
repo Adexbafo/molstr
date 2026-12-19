@@ -295,46 +295,123 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
       _invoice = '';
     });
 
+    // Freeze consent context before the first account read. Stage callbacks
+    // below gate new provider/signing work, not only eventual invoice display.
+    final identity = widget.identityService;
+    final identityGeneration = identity.mutationGeneration;
+    final recipientName = widget.recipientName;
+    final recipientAddress = widget.recipientLud16;
+    final recipientPubkey = widget.recipientPubkeyHex;
+    final note = widget.noteEvent;
+    final relays = List<String>.unmodifiable(widget.relays);
+    final relayService = widget.relayService;
+    final routing = widget.torProxyService;
+    final discovery = widget.discoveryLookupOverride;
+    final callback = widget.callbackLookupOverride;
+    final routeGenerationReader = widget.routingGenerationOverride;
+    final routeReadyReader = widget.isRouteReadyOverride;
+    final clock = widget.clockOverride;
+    late final int generation;
+    var contextInvalidated = false;
+    String? expectedSender;
+    const contextError = 'Account, recipient or network context changed during '
+        'the invoice request. Review the details before explicitly trying again. '
+        'No new request is started automatically.';
+    Never stopObsoleteRequest() {
+      contextInvalidated = true;
+      control.cancel();
+      throw const FormatException(contextError);
+    }
+
+    void ensureRequestCurrent() {
+      if (!mounted ||
+          !identical(_activeControl, control) ||
+          control.isCancelled ||
+          identity != widget.identityService ||
+          identity.isMutatingCredentials ||
+          identity.mutationGeneration != identityGeneration ||
+          recipientName != widget.recipientName ||
+          recipientAddress != widget.recipientLud16 ||
+          recipientPubkey != widget.recipientPubkeyHex ||
+          note?.id != widget.noteEvent?.id ||
+          relays.join('\n') != widget.relays.join('\n') ||
+          relayService != widget.relayService ||
+          routing != widget.torProxyService ||
+          discovery != widget.discoveryLookupOverride ||
+          callback != widget.callbackLookupOverride ||
+          !_routeReady() ||
+          _routingGeneration() != generation) {
+        stopObsoleteRequest();
+      }
+    }
+
+    Future<String?> readSender() async {
+      ensureRequestCurrent();
+      final active = (await identity.currentIdentity())?.pubkey;
+      ensureRequestCurrent();
+      if (expectedSender != null && active != expectedSender) {
+        stopObsoleteRequest();
+      }
+      return active;
+    }
+
+    void finishCancelledRequest() {
+      setState(() {
+        _phase = contextInvalidated ? 'error' : 'form';
+        _status = '';
+        _error = contextInvalidated ? contextError : '';
+      });
+    }
+
     try {
-      final identity = widget.identityService;
-      final identityGeneration = identity.mutationGeneration;
+      generation = _routingGeneration();
+      if (!_routeReady()) {
+        throw const FormatException('Secure network routing is unavailable.');
+      }
       if (identity.isMutatingCredentials) {
         throw const FormatException(
             'Account credentials are changing. Review again.');
       }
-      final sender = (await identity.currentIdentity())?.pubkey;
-      final generation = _routingGeneration();
+      final sender = await readSender();
+      ensureRequestCurrent();
+      expectedSender = sender;
       if (sender == null) {
         throw const FormatException('Connect a key in Profile to zap.');
       }
       final quote = await acquireExternalWalletZapQuote(
         sats: sats,
         comment: comment,
-        recipientLud16: widget.recipientLud16,
-        recipientPubkeyHex: widget.recipientPubkeyHex,
-        noteEvent: widget.noteEvent,
-        relays: widget.relays,
-        readActiveSenderPubkey: () async =>
-            (await widget.identityService.currentIdentity())?.pubkey,
-        signZapRequest: ({required content, required tags}) =>
-            widget.identityService.signEvent(
-          kind: 9734,
-          content: content,
-          tags: tags,
-        ),
-        routing: widget.torProxyService,
-        discoveryLookupOverride: widget.discoveryLookupOverride,
-        callbackLookupOverride: widget.callbackLookupOverride,
-        routingGenerationOverride: widget.routingGenerationOverride,
-        isRouteReadyOverride: widget.isRouteReadyOverride,
-        clock: widget.clockOverride,
+        recipientLud16: recipientAddress,
+        recipientPubkeyHex: recipientPubkey,
+        noteEvent: note,
+        relays: relays,
+        readActiveSenderPubkey: readSender,
+        signZapRequest: ({required content, required tags}) async {
+          // Do not open a signer using the context of an obsolete discovery.
+          await readSender();
+          ensureRequestCurrent();
+          final event = await identity.signEvent(
+              kind: 9734, content: content, tags: tags);
+          // Signing may have opened Amber or waited on a remote signer. Never
+          // disclose its completed result to a provider after context changes.
+          ensureRequestCurrent();
+          await readSender();
+          ensureRequestCurrent();
+          return event;
+        },
+        routing: routing,
+        discoveryLookupOverride: discovery,
+        callbackLookupOverride: callback,
+        routingGenerationOverride: routeGenerationReader,
+        isRouteReadyOverride: routeReadyReader,
+        clock: clock,
         control: control,
         onStageChanged: (stage) {
-          if (!mounted || !identical(_activeControl, control)) return;
+          ensureRequestCurrent();
           setState(() {
             _status = switch (stage) {
               ExternalZapProgressStage.resolvingAddress =>
-                'Resolving ${widget.recipientLud16}…',
+                'Resolving $recipientAddress…',
               ExternalZapProgressStage.signingRequest => 'Signing zap request…',
               ExternalZapProgressStage.requestingInvoice =>
                 'Requesting invoice…',
@@ -342,6 +419,7 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
           });
         },
       );
+      ensureRequestCurrent();
 
       if (!mounted || !identical(_activeControl, control)) return;
       final handoff = ExternalZapHandoff(
@@ -351,10 +429,10 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
         routingGeneration: generation,
         readRoutingGeneration: _routingGeneration,
         isRouteReady: _routeReady,
-        clock: widget.clockOverride,
+        clock: clock,
       );
-      final currentSender =
-          (await widget.identityService.currentIdentity())?.pubkey;
+      final currentSender = await readSender();
+      ensureRequestCurrent();
       if (!mounted || !identical(_activeControl, control)) return;
       if (!_foreground ||
           identity != widget.identityService ||
@@ -379,8 +457,7 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
         if (_checkingInvoiceAccount) return;
         _checkingInvoiceAccount = true;
         try {
-          final current =
-              (await widget.identityService.currentIdentity())?.pubkey;
+          final current = (await identity.currentIdentity())?.pubkey;
           if (mounted &&
               identical(handoff, _handoff) &&
               !handoff.permitsSender(current)) {
@@ -402,10 +479,7 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
       if (!mounted || !identical(_activeControl, control)) return;
       _activeControl = null;
       if (control.isCancelled) {
-        setState(() {
-          _phase = 'form';
-          _status = '';
-        });
+        finishCancelledRequest();
         return;
       }
       setState(() {
@@ -425,10 +499,7 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
       if (!mounted || !identical(_activeControl, control)) return;
       _activeControl = null;
       if (control.isCancelled) {
-        setState(() {
-          _phase = 'form';
-          _status = '';
-        });
+        finishCancelledRequest();
         return;
       }
       setState(() {
