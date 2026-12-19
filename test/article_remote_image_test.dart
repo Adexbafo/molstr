@@ -23,6 +23,28 @@ Future<void> _show(
             body: ArticleRemoteImage(url: url, alt: 'Photo', fetch: fetch))));
 
 void main() {
+  testWidgets('late installed route is listened to after explicit image tap',
+      (tester) async {
+    final previous = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = previous);
+    await _show(tester,
+        fetch: (_) async =>
+            BoundedHttpResponse(statusCode: 200, bodyBytes: _png));
+    SharedPreferences.setMockInitialValues({});
+    final route =
+        TorProxyService(preferences: await SharedPreferences.getInstance())
+          ..install();
+    await tester.tap(find.text('Tap to load image'));
+    await tester.pump();
+    expect(find.byType(Image), findsOneWidget);
+    await route.save(enabled: true, host: '127.0.0.1', port: 9050);
+    await tester.pump();
+    expect(find.byType(Image), findsNothing);
+    expect(find.text('Tap to load image'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('no request before tap; raster stays in memory after consent',
       (tester) async {
     var calls = 0;

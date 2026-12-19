@@ -21,6 +21,62 @@ Future<void> _show(WidgetTester tester, String content) =>
 
 void main() {
   testWidgets(
+      'multiple raw elements on opening and closing lines retain context',
+      (tester) async {
+    await _show(tester,
+        '# Intro\n\n<script>first()</script><script>\n\nneverExposePayload();\n\n</script><style>\n\nneverExposeStyle\n\n</style>\n\nReadable ending.');
+    expect(
+        find.textContaining('neverExpose', findRichText: true), findsNothing);
+    expect(find.textContaining('Readable ending.', findRichText: true),
+        findsWidgets);
+  });
+
+  for (final tag in [
+    'script',
+    'style',
+    'iframe',
+    'object',
+    'template',
+    'noscript',
+    'textarea',
+    'svg',
+    'math'
+  ]) {
+    testWidgets('Markdown-led multiline $tag cannot leak across blank lines',
+        (tester) async {
+      final network = _NoNetwork();
+      final previous = HttpOverrides.current;
+      HttpOverrides.global = network;
+      addTearDown(() => HttpOverrides.global = previous);
+      await _show(tester,
+          '# Ordinary title\n\nBefore text.\n\n<$tag>\n\nneverExposePayload();\n\n</$tag>\n\nAfter text.');
+      expect(find.text('Ordinary title'), findsOneWidget);
+      expect(find.textContaining('Before text.', findRichText: true),
+          findsWidgets);
+      expect(
+          find.textContaining('After text.', findRichText: true), findsWidgets);
+      expect(find.textContaining('neverExposePayload', findRichText: true),
+          findsNothing);
+      expect(network.attempts, 0);
+    });
+  }
+  testWidgets('unclosed raw script stays inert through EOF', (tester) async {
+    await _show(tester,
+        '# Intro\n\n<script>\n\nneverExposePayload();\n\n# Fake heading');
+    expect(find.textContaining('neverExposePayload', findRichText: true),
+        findsNothing);
+    expect(find.text('Intro'), findsOneWidget);
+  });
+  testWidgets('fenced script examples remain readable literal code',
+      (tester) async {
+    await _show(tester,
+        '# Code guide\n\n```html\n<script>\n\nliteralExample();\n\n</script>\n```\n\nReadable ending.');
+    expect(find.textContaining('literalExample'), findsOneWidget);
+    expect(find.textContaining('Readable ending.', findRichText: true),
+        findsWidgets);
+  });
+
+  testWidgets(
       'HTML paragraphs, headings, lists and emphasis appear without expanding source',
       (tester) async {
     final network = _NoNetwork();

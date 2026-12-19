@@ -29,7 +29,14 @@ class _ArticleRemoteImageState extends State<ArticleRemoteImage> {
   @override
   void initState() {
     super.initState();
-    _route = TorProxyService.activeInstalledService;
+    _bindRoute();
+  }
+
+  void _bindRoute() {
+    final route = TorProxyService.activeInstalledService;
+    if (identical(route, _route)) return;
+    _route?.removeRoutingListener(_routingChanged);
+    _route = route;
     _route?.addRoutingListener(_routingChanged);
   }
 
@@ -66,6 +73,7 @@ class _ArticleRemoteImageState extends State<ArticleRemoteImage> {
       allowOnion: TorProxyService.isTorRoutingActive);
 
   Future<void> _load() async {
+    _bindRoute();
     final safe = _safe;
     if (safe == null || _busy) return;
     final generation = ++_generation;

@@ -23,6 +23,7 @@ import 'hybrid_backup_page.dart';
 import 'moderation_page.dart';
 import 'tor_proxy_settings_card.dart';
 import 'zap_verification_privacy_notice.dart';
+import 'manual_update_card.dart';
 
 /// Public profile supplied by the MolStr developer for private feedback.
 const molstrFeedbackNpub =
@@ -1008,6 +1009,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       Text(snapshot.data ?? 'Checking installed version…'),
                 ),
               ),
+              const Divider(height: 1),
+              ManualUpdateCard(routing: widget.torProxyService),
               const Divider(height: 1),
               const ListTile(
                 leading: Icon(Icons.people_outline),

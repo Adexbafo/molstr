@@ -49,6 +49,23 @@ class _SafeArticleBodyState extends State<SafeArticleBody> {
     final blocks = <_Block>[];
     var paragraph = <String>[];
     String? fence;
+    String? rawTag;
+    final rawTokens = RegExp(
+        r'<\s*(/?)\s*(script|style|iframe|object|template|noscript|textarea|svg|math)\b',
+        caseSensitive: false);
+    String? rawContext(String line, String? current) {
+      for (final token in rawTokens.allMatches(line)) {
+        final closing = token[1] == '/';
+        final tag = token[2]!.toLowerCase();
+        if (current == null && !closing) {
+          current = tag;
+        } else if (closing && tag == current) {
+          current = null;
+        }
+      }
+      return current;
+    }
+
     final markup = RegExp(r'<\s*(?:/?[a-zA-Z][\w:-]*(?:\s|/?>)|!--|!DOCTYPE)',
         caseSensitive: false);
     // Keep an HTML-led article together: blank lines inside scripts/styles must
@@ -75,7 +92,27 @@ class _SafeArticleBodyState extends State<SafeArticleBody> {
     }
 
     for (final line in text.split('\n')) {
+      if (blocks.length >= maxBlocks) {
+        _limited = true;
+        break;
+      }
       final trimmed = line.trimLeft();
+      // Keep dangerous raw HTML together even in Markdown-led articles.
+      // Blank lines and Markdown-looking script text must never escape into a
+      // separately rendered paragraph. Fenced examples stay literal code.
+      if (rawTag != null) {
+        paragraph.add(line);
+        rawTag = rawContext(line, rawTag);
+        if (rawTag == null) flush();
+        continue;
+      }
+      final nextRaw = fence == null ? rawContext(line, null) : null;
+      if (nextRaw != null) {
+        flush();
+        rawTag = nextRaw;
+        paragraph.add(line);
+        continue;
+      }
       if (fence == null &&
           (trimmed.startsWith('```') || trimmed.startsWith('~~~'))) {
         flush();

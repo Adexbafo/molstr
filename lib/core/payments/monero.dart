@@ -16,11 +16,19 @@ String normalizeXmrAmount(String input) {
     throw const FormatException('Enter XMR like 0.1 (up to 12 decimals).');
   }
   final parts = trimmed.split('.');
-  final whole = int.parse(parts[0]);
+  if (trimmed.length > 40) {
+    throw const FormatException('Amount exceeds the supported XMR range.');
+  }
+  final whole = BigInt.parse(parts[0]);
   final frac = parts.length > 1 ? parts[1] : '';
   final hasNonZeroFrac = frac.contains(RegExp(r'[1-9]'));
-  if (whole == 0 && !hasNonZeroFrac) {
+  if (whole == BigInt.zero && !hasNonZeroFrac) {
     throw const FormatException('Amount must be greater than zero.');
+  }
+  final atomic =
+      whole * BigInt.from(1000000000000) + BigInt.parse(frac.padRight(12, '0'));
+  if (atomic > BigInt.parse('18446744073709551615')) {
+    throw const FormatException('Amount exceeds the supported XMR range.');
   }
   if (parts.length == 1) return parts[0];
   var f = frac;
@@ -45,6 +53,9 @@ String buildMoneroUri({
     normalizedAmount = normalizeXmrAmount(amountXmr);
   }
   final desc = description?.trim() ?? '';
+  if (RegExp(r'[\x00-\x1f\x7f]').hasMatch(desc)) {
+    throw const FormatException('Description contains control characters.');
+  }
   if (desc.length > 200) {
     throw const FormatException('Description too long (max 200).');
   }
