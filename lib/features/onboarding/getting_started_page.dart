@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../ui/theme/app_design_tokens.dart';
+import '../../ui/widgets/build_identity_scope.dart';
 import 'onboarding_page.dart';
 
 /// First-run introduction (shown once, before the shell).
@@ -21,6 +22,8 @@ class GettingStartedPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = context.tokens;
+    final identity = BuildIdentityScope.maybeOf(context);
+    final appName = BuildIdentityScope.nameOf(context);
 
     return Scaffold(
       body: SafeArea(
@@ -35,11 +38,20 @@ class GettingStartedPage extends StatelessWidget {
                   children: [
                     const SizedBox(height: 24),
                     Text(
-                      'Welcome to MolStr',
+                      'Welcome to $appName',
                       style: theme.textTheme.headlineMedium,
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 12),
+                    if (identity?.isAndroidDevelopment == true) ...[
+                      Text(
+                        'Development build — separate local data. Not a public release. '
+                        'Your existing MolStr installation is not migrated or replaced.',
+                        style: theme.textTheme.bodyMedium,
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     Text(
                       'A lightweight, privacy-focused client for Nostr — the '
                       'decentralized social network. No trackers, no middleman '

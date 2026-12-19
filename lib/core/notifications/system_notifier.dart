@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../app_build_identity.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -93,7 +94,7 @@ class SystemNotifier {
     if (parts.isEmpty) return;
     await _plugin.show(
       id: 1,
-      title: 'MolStr',
+      title: AppBuildIdentity.current().displayName,
       body: parts.join(' · '),
       payload: 'molstr:notifications',
       notificationDetails: const NotificationDetails(

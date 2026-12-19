@@ -1,5 +1,9 @@
 # Android build channels and the legacy-debug transition
 
+See the canonical [development/release workflow](development-release-workflow.md)
+for feature → develop → approved main/tag policy. It separates code promotion,
+Android build mode/signing and local-data migration; none implies the others.
+
 ## Fixed installation identities
 
 | Build mode | Application ID | Launcher label | Signing |
@@ -14,6 +18,11 @@ with the debug suffix. The manifest names the activity explicitly to avoid
 relative-name ambiguity. Existing signer, network and backup restrictions are
 unchanged. Amber treats a development package as a different caller: reauthorize
 only deliberately; a saved permission from the legacy app is not transferred.
+
+The Android app header, welcome title and system notification title use the
+channel name; the root shows a DEV/PROFILE ribbon on Android development builds,
+including pushed routes and dialogs. These visible markers do not migrate data.
+Linux naming/install policy stays unchanged.
 
 Help & About shows installed version/build, runtime mode, application name and
 package ID. These identify the installed channel, **not** the signing certificate

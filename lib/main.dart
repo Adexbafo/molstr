@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/navigation/molstr_tab.dart';
+import 'core/app_build_identity.dart';
+import 'ui/widgets/build_identity_scope.dart';
 import 'core/notifications/system_notifier.dart';
 import 'core/nostr/feed_curation.dart';
 import 'core/nostr/identity_service.dart';
@@ -240,7 +242,7 @@ class _MolStrAppState extends State<MolStrApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'MolStr',
+        title: AppBuildIdentity.current().displayName,
         debugShowCheckedModeBanner: false,
         theme: MolStrTheme.forPreset(
           MolStrTheme.resolvePreset(
@@ -256,11 +258,14 @@ class _MolStrAppState extends State<MolStrApp> {
               MediaQuery.textScalerOf(context).scale(1.0).clamp(0.85, 1.25);
           final effectiveScale =
               (osScale * _fontScale.factor).clamp(0.85, 1.35);
-          return MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              textScaler: TextScaler.linear(effectiveScale),
+          return BuildIdentityFrame(
+            identity: AppBuildIdentity.current(),
+            child: MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(effectiveScale),
+              ),
+              child: child!,
             ),
-            child: child!,
           );
         },
         home: _introDone

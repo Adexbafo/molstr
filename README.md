@@ -10,6 +10,26 @@ in development.
 - [Android and Linux launcher setup](docs/launcher-setup.md)
 - [Repository About description](docs/repository-about.md)
 
+## Development and release channels
+
+**Feature/hardening branches → `develop`; approved releases → `main`.**
+Android development installs are **MolStr Dev** (`com.rizful.molstr.debug`),
+profile installs are **MolStr Profile** (`com.rizful.molstr.profile`), and the
+stable release identity is **MolStr** (`com.rizful.molstr`). They use one codebase,
+not separate copies of the app source. Build mode is not proof of source branch,
+certificate trust, publication or migration.
+
+The original pre-separation debug app may still occupy the stable package ID.
+Keep it and its private data untouched; it does not become a release just by
+renaming it or merging code. Migration/recovery and signing compatibility are
+separate release gates. Never put private app data into this repository.
+
+See [CONTRIBUTING](CONTRIBUTING.md), the canonical
+[development/release workflow](docs/development-release-workflow.md), and
+[Android build channels](docs/android-build-channels.md). No merge, public
+release, private-data transfer or remote branch-protection configuration is
+performed by these documents.
+
 ## Core Pillars
 
 - **Decentralized & Censorship-Resistant:** User-controlled relays, zero middleman servers, no analytics/tracking.
