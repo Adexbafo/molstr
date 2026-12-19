@@ -18,7 +18,8 @@ void main() {
     test('rejects the deep-nesting stack-overflow attack', () {
       // 100k nested arrays: legal JSON, ~100 KB, crashes recursive parsers.
       final bomb = '[' * 100000 + ']' * 100000;
-      expect(bomb.length, lessThan(1500000), reason: 'must hit depth, not length');
+      expect(bomb.length, lessThan(1500000),
+          reason: 'must hit depth, not length');
       expect(safeJsonDecode(bomb), isNull, reason: 'depth cap must reject');
     });
 

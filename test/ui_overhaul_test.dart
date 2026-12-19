@@ -27,6 +27,7 @@ import 'package:molstr/features/wallet/wallet_page.dart';
 import 'package:molstr/ui/shell/adaptive_shell.dart';
 import 'package:molstr/ui/theme/app_design_tokens.dart';
 import 'package:molstr/ui/theme/app_theme.dart';
+import 'package:molstr/ui/widgets/molstr_qr_box.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _MemorySecureStorage extends FlutterSecureStorage {
@@ -81,6 +82,13 @@ class _FakeRelayService extends RelayService {
 
   final List<NostrEvent> events;
   final FeedResult? feedResult;
+
+  @override
+  Future<RelayQueryResult> queryTrendingEvents(List<String> relays) =>
+      queryEvents({
+        'kinds': [1],
+        'limit': 24
+      }, relays);
 
   @override
   Future<RelayQueryResult> queryEvents(
@@ -285,6 +293,72 @@ void main() {
     expect(find.text('Edit'), findsOneWidget);
     expect(find.text('Remove'), findsOneWidget);
     expect(find.text(sampleMonero), findsOneWidget);
+    expect(tester.widget<MolStrQrBox>(find.byType(MolStrQrBox)).data,
+        sampleMonero);
+    expect(
+        tester
+            .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Copy'))
+            .onPressed,
+        isNotNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'invalid saved Monero address remains editable but has no QR or enabled copy',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final kind0 = NostrEvent.sign(
+      privateKeyHex: priv,
+      kind: 0,
+      content: jsonEncode({'name': 'Alice', 'monero_address': '4${'A' * 94}'}),
+      createdAt: 1700000000,
+    );
+    final relayService = _FakeRelayService(preferences: prefs, events: [kind0]);
+    final idService = IdentityService(
+      storage: _MemorySecureStorage({
+        'molstr.active.pubkey': pubkey,
+        'molstr.nsec.$pubkey': priv,
+      }),
+    );
+
+    await _pumpAt(
+      tester,
+      const Size(320, 640),
+      textScale: 1.24,
+      Scaffold(
+        body: MoneroWalletSection(
+          identityService: idService,
+          relayService: relayService,
+          relays: const ['wss://relay.example'],
+        ),
+      ),
+    );
+
+    expect(find.text('Copy'), findsOneWidget);
+    expect(find.text('Edit'), findsOneWidget);
+    expect(find.text('Remove'), findsOneWidget);
+    expect(find.text('4${'A' * 94}'), findsOneWidget);
+    expect(find.textContaining('Saved address failed'), findsOneWidget);
+    expect(find.byType(MolStrQrBox), findsNothing);
+    expect(
+        tester
+            .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Copy'))
+            .onPressed,
+        isNull);
+    expect(
+        tester
+            .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Edit'))
+            .onPressed,
+        isNotNull);
+    expect(
+        tester
+            .widget<OutlinedButton>(
+                find.widgetWithText(OutlinedButton, 'Remove'))
+            .onPressed,
+        isNotNull);
+    // Reading/rendering must not rewrite the profile supplied by the relay.
+    expect(jsonDecode(kind0.content)['monero_address'], '4${'A' * 94}');
     expect(tester.takeException(), isNull);
   });
 
@@ -394,7 +468,8 @@ void main() {
         scrollable: find.byType(Scrollable).first);
     await tester.ensureVisible(find.text('Version'));
     await tester.pumpAndSettle();
-    expect(find.text('4.2.3 (build 45)'), findsOneWidget);
+    expect(find.text('4.2.3 (build 45)\nDebug · MolStr\ncom.example.molstr'),
+        findsOneWidget);
     expect(find.text('Contributors'), findsOneWidget);
     expect(find.text('Source code'), findsOneWidget);
     expect(find.text('Adexbafo\nMolStr Agent Mode'), findsOneWidget);

@@ -7,6 +7,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../network/tor_proxy_service.dart';
 import '../text/hashtags.dart';
 import 'feed_curation.dart';
+import 'engagement_observations.dart';
+import 'note_engagement.dart';
 import 'identity_service.dart';
 import 'nip19.dart';
 import 'nostr_event.dart';
@@ -15,6 +17,15 @@ import 'relay_service.dart';
 /// A relay may have received an event even if its acknowledgement was lost.
 class PublishOutcomeUnknown implements Exception {
   const PublishOutcomeUnknown();
+}
+
+class LikePublishResult {
+  const LikePublishResult({
+    required this.acceptedRelays,
+    required this.authorPubkey,
+  });
+  final int acceptedRelays;
+  final String authorPubkey;
 }
 
 class Interactions {
@@ -28,6 +39,7 @@ class Interactions {
     this.onPublished,
     this.wotSnapshot,
     this.onWotUpdated,
+    this.moderationViewer,
   });
 
   final IdentityService identityService;
@@ -40,10 +52,98 @@ class Interactions {
   final WebOfTrustSnapshot? wotSnapshot;
   final void Function(WebOfTrustSnapshot snapshot)? onWotUpdated;
 
+  /// Display-only account snapshot supplied by the shell. Never signing or
+  /// payment authority. Null preserves compatibility for standalone scopes.
+  final ({String? pubkey, bool loading, int generation})? moderationViewer;
+
+  EngagementScope? get engagementScope {
+    final viewer = moderationViewer;
+    if (identityService.isMutatingCredentials ||
+        (viewer != null &&
+            (viewer.loading ||
+                viewer.generation != identityService.mutationGeneration))) {
+      return null;
+    }
+    final configured = relays.toSet().toList()..sort();
+    final route = torProxyService ?? TorProxyService.activeInstalledService;
+    return (
+      identity: identityService,
+      generation: identityService.mutationGeneration,
+      viewer: viewer?.pubkey,
+      relays: jsonEncode(configured),
+      route: route,
+      routingGeneration: route?.routingGeneration,
+    );
+  }
+
+  /// Caller captured [scope] before an asynchronous operation. Reject late
+  /// account/credential/relay/routing completions rather than re-attributing.
+  bool isEngagementScopeCurrent(EngagementScope? scope) =>
+      scope != null && scope == engagementScope;
+
+  void observeThread(
+      EngagementScope? scope, String target, NoteInteractions data) {
+    if (scope == null || !isEngagementScopeCurrent(scope)) return;
+    final counts = tallyNoteEngagement(noteIds: [
+      target
+    ], verifiedEvents: [
+      ...data.replies,
+      ...data.quotes,
+      ...data.likes,
+      ...data.reposts,
+    ]);
+    relayService.engagementObservations.record(scope, target, counts[target]!);
+  }
+
+  void _observeAccepted(EngagementScope? scope, NostrEvent event) {
+    if (scope == null ||
+        !isEngagementScopeCurrent(scope) ||
+        (scope.viewer != null && scope.viewer != event.pubkey)) {
+      return;
+    }
+    final targets = <String>{
+      for (final tag in event.tags)
+        if (tag.length >= 2 && (tag[0] == 'e' || tag[0] == 'q')) tag[1],
+    };
+    final counts =
+        tallyNoteEngagement(noteIds: targets, verifiedEvents: [event]);
+    for (final entry in counts.entries) {
+      // Ignore root/mention references that are not direct interactions.
+      final count = entry.value;
+      if (count.replies + count.likes + count.quotes + count.reposts == 0) {
+        continue;
+      }
+      relayService.engagementObservations.record(scope, entry.key, count);
+    }
+  }
+
   static const likedKey = 'interactions.liked';
   static const repostedKey = 'interactions.reposted';
 
-  bool isLiked(String id) => _list(likedKey).contains(id);
+  String? _lastLikeAuthor;
+  int? _lastLikeGeneration;
+
+  bool isLiked(String id, {String? pubkey}) {
+    final viewer = moderationViewer;
+    if (identityService.isMutatingCredentials) return false;
+    String? author;
+    if (viewer != null) {
+      if (viewer.loading ||
+          viewer.generation != identityService.mutationGeneration) {
+        return false;
+      }
+      author = viewer.pubkey;
+    } else {
+      author = pubkey ??
+          (_lastLikeGeneration == identityService.mutationGeneration
+              ? _lastLikeAuthor
+              : null);
+    }
+    // Legacy global markers cannot safely be attributed to any one account.
+    return author != null &&
+        _list('$likedKey.${author.toLowerCase()}').contains(id);
+  }
+
   bool isReposted(String id) => _list(repostedKey).contains(id);
 
   List<String> _list(String key) => preferences.getStringList(key) ?? const [];
@@ -90,7 +190,12 @@ class Interactions {
   }
 
   /// NIP-25 reaction.
-  Future<int> like(NostrEvent target) async {
+  Future<int> like(NostrEvent target) async =>
+      (await likeWithResult(target)).acceptedRelays;
+
+  Future<LikePublishResult> likeWithResult(NostrEvent target) async {
+    final generation = identityService.mutationGeneration;
+    final observationScope = engagementScope;
     final event = await identityService.signEvent(
       kind: 7,
       content: '+',
@@ -101,12 +206,20 @@ class Interactions {
       ],
     );
     final ok = await _publish(event);
-    if (ok > 0) await _remember(likedKey, target.id);
-    return ok;
+    if (ok > 0) {
+      _observeAccepted(observationScope, event);
+      // Attribute the marker to the actual signed author, not a viewer that
+      // might have switched while relay publication was pending.
+      await _remember('$likedKey.${event.pubkey}', target.id);
+      _lastLikeAuthor = event.pubkey;
+      _lastLikeGeneration = generation;
+    }
+    return LikePublishResult(acceptedRelays: ok, authorPubkey: event.pubkey);
   }
 
   /// NIP-18 repost: kind 6 for text notes, kind 16 for other kinds.
   Future<int> repost(NostrEvent target) async {
+    final observationScope = engagementScope;
     final hint = relays.isNotEmpty ? relays.first : '';
     final isNote = target.kind == 1;
     final event = await identityService.signEvent(
@@ -119,12 +232,16 @@ class Interactions {
       ],
     );
     final ok = await _publish(event);
-    if (ok > 0) await _remember(repostedKey, target.id);
+    if (ok > 0) {
+      _observeAccepted(observationScope, event);
+      await _remember(repostedKey, target.id);
+    }
     return ok;
   }
 
   /// NIP-18 quote note: kind 1 with a `q` tag and `nostr:note1...` reference.
   Future<int> quote(NostrEvent target, String commentary) async {
+    final observationScope = engagementScope;
     final trimmed = commentary.trim();
     if (trimmed.isEmpty) {
       throw const FormatException('Enter text for your quote note.');
@@ -140,7 +257,9 @@ class Interactions {
         ...Hashtags.extract(trimmed).map((t) => ['t', t]),
       ],
     );
-    return _publish(event);
+    final accepted = await _publish(event);
+    if (accepted > 0) _observeAccepted(observationScope, event);
+    return accepted;
   }
 
   /// NIP-88 vote on a kind 1068 poll (kind 1018 response).
@@ -165,6 +284,7 @@ class Interactions {
 
   /// NIP-10 reply to a kind-1 note.
   Future<int> reply(NostrEvent parent, String content) async {
+    final observationScope = engagementScope;
     final event = await identityService.signEvent(
       kind: 1,
       content: content,
@@ -173,7 +293,12 @@ class Interactions {
         ...Hashtags.extract(content).map((t) => ['t', t]),
       ],
     );
-    return _publish(event);
+    final accepted = await _publish(event);
+    if (accepted > 0 && isEngagementScopeCurrent(observationScope)) {
+      _observeAccepted(observationScope, event);
+      relayService.acceptedReplies.recordAccepted(event);
+    }
+    return accepted;
   }
 
   static List<List<String>> quoteTags(
@@ -213,7 +338,16 @@ class Interactions {
   }
 
   Future<void> clearLocalState() async {
-    await preferences.remove(likedKey);
+    for (final key in preferences
+        .getKeys()
+        .where(
+          (key) => key == likedKey || key.startsWith('$likedKey.'),
+        )
+        .toList()) {
+      await preferences.remove(key);
+    }
+    _lastLikeAuthor = null;
+    _lastLikeGeneration = null;
     await preferences.remove(repostedKey);
   }
 }

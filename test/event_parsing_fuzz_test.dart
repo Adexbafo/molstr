@@ -60,7 +60,10 @@ void main() {
       final event = _signed();
       final json = event.toJson()
         ..['tags'] = [
-          ['e', ['nested', 'list']],
+          [
+            'e',
+            ['nested', 'list']
+          ],
         ];
       expect(NostrEvent.fromJsonVerified(json), isNull);
     });

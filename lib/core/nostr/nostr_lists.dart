@@ -127,14 +127,17 @@ class NostrListService {
 
   static const _cachePrefix = 'molstr.lists.v1.';
 
-  String _key(String me, int kind) => '$_cachePrefix$kind.$me';
+  String _key(String me, int kind, String tagName) => kind == kMuteListKind
+      ? '$_cachePrefix$kind.$tagName.$me'
+      : '$_cachePrefix$kind.$me';
 
   /// Ids MolStr last saw in this list, for drawing icons without a network call.
-  Set<String> cachedIds(String me, int kind) =>
-      (preferences.getStringList(_key(me, kind)) ?? const []).toSet();
+  Set<String> cachedIds(String me, int kind, {String tagName = 'e'}) =>
+      (preferences.getStringList(_key(me, kind, tagName)) ?? const []).toSet();
 
-  Future<void> _cache(String me, int kind, Set<String> ids) =>
-      preferences.setStringList(_key(me, kind), ids.toList());
+  Future<void> _cache(String me, int kind, Set<String> ids,
+          {String tagName = 'e'}) =>
+      preferences.setStringList(_key(me, kind, tagName), ids.toList());
 
   /// Newest copy of the list. `known` is false when the relays could not
   /// confirm what the list contains, so it must not be overwritten.
@@ -163,7 +166,10 @@ class NostrListService {
     }
 
     if (latest == null) {
-      final hasLocalItems = cachedIds(me, kind).isNotEmpty;
+      final hasLocalItems = cachedIds(me, kind).isNotEmpty ||
+          cachedIds(me, kind, tagName: 'p').isNotEmpty ||
+          (preferences.getStringList('$_cachePrefix$kind.$me') ?? const [])
+              .isNotEmpty;
       if (hasLocalItems) {
         return (event: null, known: query.respondingRelays >= relays.length);
       }
@@ -188,27 +194,33 @@ class NostrListService {
 
     final latest = state.event;
     if (latest == null) {
-      await _cache(me.pubkey, kind, <String>{});
+      await _cache(me.pubkey, kind, <String>{}, tagName: tagName);
       return <String>{};
     }
 
     final ids = _referenceValuesIn(latest.tags, tagName);
     if (latest.content.isNotEmpty) {
       try {
-        final plain = await identityService.decryptNip44(
-          ciphertext: latest.content,
-          senderPubkey: me.pubkey,
-        );
+        final plain = me.type == IdentityType.amber
+            ? await identityService.tryAmberDecryptNip44(
+                ciphertext: latest.content,
+                senderPubkey: me.pubkey,
+                expectedPubkey: me.pubkey,
+              )
+            : await identityService.decryptNip44(
+                ciphertext: latest.content,
+                senderPubkey: me.pubkey,
+              );
         final hidden = plain == null ? null : parsePrivateTags(plain);
-        if (hidden != null) {
-          ids.addAll(_referenceValuesIn(hidden, tagName));
-        }
+        if (hidden == null) return null;
+        ids.addAll(_referenceValuesIn(hidden, tagName));
       } catch (_) {
-        // An unreadable private list does not affect its public tags.
+        // Do not replace a private cache with an incomplete public subset.
+        return null;
       }
     }
 
-    await _cache(me.pubkey, kind, ids);
+    await _cache(me.pubkey, kind, ids, tagName: tagName);
     return ids;
   }
 
@@ -222,6 +234,10 @@ class NostrListService {
     bool private = false,
     String tagName = 'e',
   }) async {
+    if ((tagName != 'e' && tagName != 'p') ||
+        !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(eventId)) {
+      return ListUpdateResult.rejected;
+    }
     final me = await identityService.currentIdentity();
     if (me == null) return ListUpdateResult.noIdentity;
     if (!await identityService.canSignCurrentIdentity()) {
@@ -274,12 +290,19 @@ class NostrListService {
             recipientPubkey: me.pubkey,
           );
 
+    if ((await identityService.currentIdentity())?.pubkey != me.pubkey) {
+      return ListUpdateResult.noIdentity;
+    }
     final event = await identityService.signEvent(
       kind: kind,
       content: content,
       tags: publicTags,
     );
 
+    if (event.pubkey != me.pubkey ||
+        (await identityService.currentIdentity())?.pubkey != me.pubkey) {
+      return ListUpdateResult.noIdentity;
+    }
     final firstAccepted = Completer<int>();
     void onRelay(String relay, String status) {
       if (status == 'ok' && !firstAccepted.isCompleted) {
@@ -312,6 +335,7 @@ class NostrListService {
         ..._referenceValuesIn(publicTags, tagName),
         ..._referenceValuesIn(privateTags, tagName),
       },
+      tagName: tagName,
     );
     return ListUpdateResult.published;
   }

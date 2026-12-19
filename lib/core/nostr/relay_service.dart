@@ -14,6 +14,9 @@ import 'ingress_limits.dart';
 import '../log.dart';
 import 'relay_url_policy.dart';
 import 'safe_json.dart';
+import 'retained_profiles.dart';
+import 'accepted_reply_observations.dart';
+import 'engagement_observations.dart';
 
 class FeedResult {
   const FeedResult({
@@ -45,6 +48,39 @@ class _VerifiedEvent {
   const _VerifiedEvent(this.event, this.relay);
   final NostrEvent event;
   final String relay;
+}
+
+/// Trending is a small, untrusted sample, not an exhaustive feed. Interleave
+/// relays before spending at most 48 signature checks, including invalid copies.
+List<_VerifiedEvent> _verifyTrendingSample(List<_RawEvent> raw) {
+  final groups = <String, List<_RawEvent>>{};
+  for (final event in raw) {
+    groups.putIfAbsent(event.relay, () => []).add(event);
+  }
+  final selected = <_RawEvent>[];
+  final copies = <String>{};
+  for (var index = 0; selected.length < 48; index++) {
+    var found = false;
+    for (final group in groups.values) {
+      if (index >= group.length) continue;
+      found = true;
+      final item = group[index];
+      final json = item.json;
+      final key = jsonEncode([
+        json['id'],
+        json['pubkey'],
+        json['created_at'],
+        json['kind'],
+        json['tags'],
+        json['content'],
+        json['sig']
+      ]);
+      if (copies.add(key)) selected.add(item);
+      if (selected.length == 48) break;
+    }
+    if (!found) break;
+  }
+  return _verifyRawEvents(selected);
 }
 
 /// Runs in a background isolate so slow pure-Dart verification
@@ -111,7 +147,23 @@ class RelayQueryResult {
 }
 
 class RelayService {
-  RelayService({SharedPreferences? preferences}) : _preferences = preferences;
+  RelayService({SharedPreferences? preferences})
+      : _preferences = preferences,
+        _retainedProfiles = RetainedProfiles(preferences);
+
+  final RetainedProfiles _retainedProfiles;
+
+  /// Shared display-only observations survive navigation and card recycling.
+  final acceptedReplies = AcceptedReplyObservations();
+  final engagementObservations = EngagementObservations();
+  Map<String, ProfileMetadata> retainedDisplayProfiles(
+          Iterable<String> authors) =>
+      _retainedProfiles.read(authors);
+
+  /// Display-only fallback; never use for Lightning provider authorization.
+  Future<Map<String, ProfileMetadata>> fetchDisplayProfiles(
+          List<String> relays, List<String> authors) =>
+      _fetchProfiles(relays, authors);
 
   static const _relaysKey = 'nostr.relays';
 
@@ -351,6 +403,7 @@ class RelayService {
     required Duration relayTimeout,
     required Duration hardTimeout,
     Duration stragglerGrace = const Duration(milliseconds: 1500),
+    int maxEventsPerRelay = IngressLimits.maxQueryLimit,
   }) async {
     final connected = <String>[];
     final failed = <String>[];
@@ -359,6 +412,15 @@ class RelayService {
       return (raw: raw, connected: connected, failed: failed);
     }
 
+    if (TorProxyService.isTorRoutingActive) {
+      if (relayTimeout < const Duration(seconds: 12)) {
+        relayTimeout = const Duration(seconds: 12);
+      }
+      if (hardTimeout < const Duration(seconds: 26)) {
+        hardTimeout = const Duration(seconds: 26);
+      }
+      stragglerGrace = const Duration(seconds: 4);
+    }
     final singleLookupId = _extractSingleLookupId(filters);
     final cancelStragglers = Completer<void>();
     Timer? graceTimer;
@@ -372,6 +434,7 @@ class RelayService {
             filters,
             timeout: relayTimeout,
             cancelSignal: cancelStragglers.future,
+            maxEvents: maxEventsPerRelay,
           ).timeout(hardTimeout);
 
           connected.add(relayUrl);
@@ -509,28 +572,22 @@ class RelayService {
     List<String> relays,
     List<String> authors,
   ) async {
-    final profiles = <String, ProfileMetadata>{};
+    final profiles = _retainedProfiles.read(authors);
     if (relays.isEmpty || authors.isEmpty) return profiles;
 
-    final fanOut = await _fanOutRelayFilters(
-      relays,
-      [
-        {
-          'kinds': [0],
-          'authors': authors,
-        },
-      ],
-      relayTimeout: const Duration(seconds: 4),
-      hardTimeout: const Duration(seconds: 6),
-    );
-    final raw = fanOut.raw;
-
-    final verified = await compute(_verifyRawEvents, raw);
+    RelayQueryResult query;
+    try {
+      query = await queryEvents({
+        'kinds': [0],
+        'authors': authors
+      }, relays);
+    } catch (_) {
+      return profiles;
+    }
     final requestedAuthors =
         authors.map((author) => author.toLowerCase()).toSet();
     final latestEvents = <String, NostrEvent>{};
-    for (final item in verified) {
-      final event = item.event;
+    for (final event in query.events) {
       final pubkeyLower = event.pubkey.toLowerCase();
       if (!requestedAuthors.contains(pubkeyLower)) continue;
       final profile = ProfileMetadata.fromKind0(event);
@@ -543,11 +600,14 @@ class RelayService {
       }
     }
 
+    await _retainedProfiles.retain(latestEvents.values);
+    profiles.addAll(_retainedProfiles.read(authors));
+
     debugLog(
       'MolStr: ${profiles.length} verified profiles from '
-      '${raw.length} raw for ${authors.length} authors',
+      '${query.events.length} events for ${authors.length} authors',
     );
-    return profiles;
+    return _retainedProfiles.read(authors);
   }
 
   /// Fetches kind-1 replies that reference [eventId], oldest first.
@@ -565,8 +625,12 @@ class RelayService {
             '#e': [eventId],
             'limit': 100,
           },
-          timeout: const Duration(seconds: 4),
-        ).timeout(const Duration(seconds: 8));
+          timeout: TorProxyService.isTorRoutingActive
+              ? const Duration(seconds: 12)
+              : const Duration(seconds: 4),
+        ).timeout(TorProxyService.isTorRoutingActive
+            ? const Duration(seconds: 26)
+            : const Duration(seconds: 8));
         connected.add(relayUrl);
         raw.addAll(events.map((e) => _RawEvent(e, relayUrl)));
       } catch (error) {
@@ -745,6 +809,33 @@ class RelayService {
     return result;
   }
 
+  /// Bounded verified observations for Discover. Kept separate from generic
+  /// queries so Home, lookups, lists and payment verification are unaffected.
+  Future<RelayQueryResult> queryTrendingEvents(List<String> relays) async {
+    final watch = Stopwatch()..start();
+    final sample = await _fanOutRelayFilters(
+      relays.take(12).toList(),
+      [
+        {
+          'kinds': [1],
+          'limit': 24
+        }
+      ],
+      relayTimeout: const Duration(seconds: 4),
+      hardTimeout: const Duration(seconds: 6),
+      maxEventsPerRelay: 24,
+    );
+    final verified = await compute(_verifyTrendingSample, sample.raw);
+    debugLog(
+        'MolStr: Trending sample ${sample.connected.length} responding relays, '
+        '${sample.raw.length} received, ${verified.length} verified, '
+        '${watch.elapsedMilliseconds} ms.');
+    return RelayQueryResult(
+      events: verified.map((item) => item.event).toList(),
+      respondingRelays: sample.connected.length,
+    );
+  }
+
   Future<RelayQueryResult> queryEvents(
     Map<String, dynamic> filter,
     List<String> relays,
@@ -787,8 +878,12 @@ class RelayService {
         final events = await _queryRelay(
           relayUrl,
           filter,
-          timeout: const Duration(seconds: 4),
-        ).timeout(const Duration(seconds: 8));
+          timeout: TorProxyService.isTorRoutingActive
+              ? const Duration(seconds: 12)
+              : const Duration(seconds: 4),
+        ).timeout(TorProxyService.isTorRoutingActive
+            ? const Duration(seconds: 26)
+            : const Duration(seconds: 8));
         raw.addAll(events.map((e) => _RawEvent(e, relayUrl)));
       } catch (error) {
         debugLog('MolStr: query on $relayUrl failed: $error');
@@ -843,6 +938,7 @@ class RelayService {
     List<Map<String, dynamic>> filters, {
     required Duration timeout,
     Future<void>? cancelSignal,
+    int maxEvents = IngressLimits.maxQueryLimit,
   }) async {
     final targetUrl = tryNormalizeConnectableRelayUrl(
       relayUrl,
@@ -931,7 +1027,7 @@ class RelayService {
                 events.add(rawEvent);
                 // Relays are untrusted and can ignore REQ limits. Bound the
                 // total events retained from each subscription, too.
-                if (events.length >= IngressLimits.maxQueryLimit) finish();
+                if (events.length >= maxEvents) finish();
               }
             } else if ((type == 'EOSE' || type == 'CLOSED') &&
                 message[1] == subId) {

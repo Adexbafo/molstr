@@ -543,8 +543,8 @@ class _UserProfilePageState extends State<UserProfilePage> {
                                 const SizedBox(height: 6),
                                 WotBadge(
                                   score: (_wotSnapshot ??
-                                          widget.interactions.wotSnapshot)
-                                      ?.scoreFor(widget.pubkey) ??
+                                              widget.interactions.wotSnapshot)
+                                          ?.scoreFor(widget.pubkey) ??
                                       WebOfTrustScore(
                                         tier: _muted
                                             ? WebOfTrustTier.muted

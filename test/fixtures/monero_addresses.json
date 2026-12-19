@@ -1,0 +1,19 @@
+{
+  "notice": "Public encoding/checksum fixtures only. No private keys or wallet ownership. Never send funds to test fixtures.",
+  "reference": "Monero Docs standard/integrated samples; synthetic variants use the published public-key bytes, reference block encoding and PyCryptodome 3.23.0 Keccak-256, not the production Dart decoder.",
+  "standard": "4AdUndXHHZ6cfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv2684Rge",
+  "standard_decoded_hex": "12eda9fe8dfcdd25d5430ea64229d04f6b41b2e5a1587c29cd499a63eb79d117113076a02b73d130fb904c9e91075fcd16f735c6850dfadb125eb826d96a113f09a57120a3",
+  "integrated": "4LL9oSLmtpccfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv2bYXZKKQePHES9khPK",
+  "standard_source": "https://docs.getmonero.org/public-address/standard-address/",
+  "integrated_source": "https://docs.getmonero.org/public-address/integrated-address/",
+  "subaddress": "8BTd81B7syWcfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv25pnJx6",
+  "testnet_standard": "A2B2GtBYZvCcfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv266WT61",
+  "stagenet_standard": "5AqWsUSEwACcfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv23X7tqA",
+  "testnet_subaddress": "BhBkQxNUebNcfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv237mhMG",
+  "stagenet_subaddress": "7BFb3AGAENQcfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv256BPSr",
+  "testnet_integrated": "ABshHh13BBicfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv2WMG78bN35A1CmaGGf",
+  "stagenet_integrated": "5LYBtHFjYRicfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv2WMG78bN35A1A52nDP",
+  "wrong_type_short": "4LL9oSLmtpccfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv24HfTtX",
+  "wrong_type_long": "4AdUndXHHZ6cfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv2WMG78bN35A17x9N6X",
+  "unknown_network": "1Ki3Yubtx1JcfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv25iQCZc"
+}

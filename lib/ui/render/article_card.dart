@@ -4,6 +4,8 @@ import '../../core/nostr/nostr_event.dart';
 import '../theme/app_design_tokens.dart';
 import '../widgets/molstr_avatar.dart';
 import 'note_card.dart' show formatTimestamp, shortNpub;
+import 'safe_article_body.dart';
+import 'article_copy_menu.dart';
 
 class ArticleCard extends StatelessWidget {
   const ArticleCard({
@@ -51,6 +53,8 @@ class ArticleCard extends StatelessWidget {
                     color: tokens.accentPrimary,
                   ),
                 ),
+                const Spacer(),
+                ArticleCopyMenu(article: article),
               ]),
               const SizedBox(height: 8),
               Text(article.title,
@@ -60,7 +64,8 @@ class ArticleCard extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(
                   article.summary!,
-                  style: textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
+                  style:
+                      textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
                 ),
               ],
               const SizedBox(height: 12),
@@ -109,8 +114,9 @@ class ArticleDetailPage extends StatelessWidget {
 
     final tokens = context.tokens;
     return Scaffold(
-      appBar:
-          AppBar(title: Text(article.title, overflow: TextOverflow.ellipsis)),
+      appBar: AppBar(
+          title: Text(article.title, overflow: TextOverflow.ellipsis),
+          actions: [ArticleCopyMenu(article: article)]),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
         children: [
@@ -128,14 +134,8 @@ class ArticleDetailPage extends StatelessWidget {
                   ),
                 ),
                 const Divider(height: 32),
-                SelectableText(event.content,
-                    style: Theme.of(context).textTheme.bodyLarge),
-                const SizedBox(height: 16),
-                Text(
-                  'Markdown formatting and images render as plain text in this '
-                  'MolStr version.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+                SafeArticleBody(
+                    key: ValueKey(event.id), content: event.content),
               ],
             ),
           ),

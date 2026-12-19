@@ -334,9 +334,8 @@ class WebOfTrustSnapshot {
         ...direct,
         ...readSet(decoded['trusted']),
       }..removeAll(muted);
-      final updatedAt = decoded['updatedAt'] is int
-          ? decoded['updatedAt'] as int
-          : 0;
+      final updatedAt =
+          decoded['updatedAt'] is int ? decoded['updatedAt'] as int : 0;
       return WebOfTrustSnapshot(
         viewerPubkey: normalizedViewer,
         directFollows: direct,
@@ -396,8 +395,7 @@ WebOfTrustSnapshot buildWebOfTrustSnapshot({
     for (final entry in mutualCounts.entries)
       if (!direct.contains(entry.key) && entry.value > 0) entry.key,
   ]..sort((a, b) {
-      final byCount =
-          (mutualCounts[b] ?? 0).compareTo(mutualCounts[a] ?? 0);
+      final byCount = (mutualCounts[b] ?? 0).compareTo(mutualCounts[a] ?? 0);
       return byCount != 0 ? byCount : a.compareTo(b);
     });
 

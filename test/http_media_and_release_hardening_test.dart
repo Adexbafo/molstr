@@ -698,26 +698,22 @@ void main() {
       );
 
       final sw = Stopwatch()..start();
-      final followRes = await followService
-          .setFollow(
-            target: 'b' * 64,
-            follow: true,
-            relays: const <String>['wss://fast.example', 'wss://hung.example'],
-          )
-          .timeout(const Duration(seconds: 1));
+      final followRes = await followService.setFollow(
+        target: 'b' * 64,
+        follow: true,
+        relays: const <String>['wss://fast.example', 'wss://hung.example'],
+      ).timeout(const Duration(seconds: 1));
       expect(followRes, FollowUpdateResult.published);
       expect(sw.elapsedMilliseconds, lessThan(800));
 
       sw.reset();
-      final bookmarkRes = await listService
-          .toggle(
-            kind: kBookmarkListKind,
-            eventId: 'c' * 64,
-            add: true,
-            private: true,
-            relays: const <String>['wss://fast.example', 'wss://hung.example'],
-          )
-          .timeout(const Duration(seconds: 1));
+      final bookmarkRes = await listService.toggle(
+        kind: kBookmarkListKind,
+        eventId: 'c' * 64,
+        add: true,
+        private: true,
+        relays: const <String>['wss://fast.example', 'wss://hung.example'],
+      ).timeout(const Duration(seconds: 1));
       expect(bookmarkRes, ListUpdateResult.published);
       expect(sw.elapsedMilliseconds, lessThan(800));
 

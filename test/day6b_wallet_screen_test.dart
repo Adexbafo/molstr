@@ -56,7 +56,8 @@ void main() {
                     NwcRequestProblem.connection)))));
     await tester.pumpAndSettle();
     expect(
-      find.textContaining('connected-wallet zap payments remain disabled'),
+      find.textContaining(
+          'zaps require separate explicit review and payment confirmation'),
       findsOneWidget,
     );
     expect(
@@ -87,7 +88,8 @@ void main() {
     expect(find.text('Wallet connected'), findsNothing);
     expect(find.text('Not confirmed yet'), findsOneWidget);
     expect(
-      find.textContaining('Connected-wallet zap payments remain disabled'),
+      find.textContaining(
+          'Guarded connected-wallet zaps require explicit per-payment review'),
       findsOneWidget,
     );
     expect(

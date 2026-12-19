@@ -17,8 +17,9 @@ enum ZapWorkflowStatus { complete, partial, unavailable, invalidated, busy }
 
 /// An isolated, relay-observed subtotal, not proof of settlement or a complete
 /// global count. Deduplication is only within this one input snapshot: never
-/// add or merge subtotals from separate batches. It must not be used by
-/// production UI or payment code yet.
+/// add or merge subtotals from separate batches. ZapReceiptSession supplies
+/// the explicit-consent, expiring manual display boundary. Never use it to
+/// authorize payment or automatic settlement notifications.
 class ZapObservedAggregate {
   ZapObservedAggregate._(
       List<ZapValidationCandidate> entries,
@@ -88,7 +89,8 @@ class ZapAuthenticatedBatch {
 /// already-running isolate or shared provider operation. Slots stay occupied
 /// until those operations actually settle. A routing change is additionally
 /// handled by the production transport's own cancellation. Do not connect to
-/// automatic UI behavior until lifecycle cancellation and privacy are reviewed.
+/// automatic UI behavior. The explicit ZapReceiptSession wrapper handles
+/// cancellation, privacy consent, single-note display and authority expiry.
 class ZapVerificationWorkflow {
   ZapVerificationWorkflow({
     required this.resolver,

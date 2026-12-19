@@ -13,6 +13,7 @@ import 'bunker_session.dart';
 import 'nip19.dart';
 import 'nostr_event.dart';
 import 'note_pow.dart';
+import '../security/context_mutation_fence.dart';
 
 enum IdentityType {
   localKey,
@@ -49,6 +50,9 @@ class GeneratedIdentity {
 }
 
 class IdentityService {
+  static final _credentialFence = ContextMutationFence();
+  int get mutationGeneration => _credentialFence.generation;
+  bool get isMutatingCredentials => _credentialFence.isMutating;
   static const _legacyNsecStorageKey = 'molstr.identity.nsec';
   static const _activePubkeyStorageKey = 'molstr.active.pubkey';
   static const _accountsListStorageKey = 'molstr.accounts.list';
@@ -106,20 +110,22 @@ class IdentityService {
   Future<void> _migrateLegacy() async {
     final legacyNsec = await _storage.read(key: _legacyNsecStorageKey);
     if (legacyNsec != null && legacyNsec.isNotEmpty) {
-      final identity = identityFromNsec(legacyNsec.trim());
-      await _storage.write(
-        key: '$_nsecPrefix${identity.pubkey}',
-        value: legacyNsec.trim(),
-      );
-      await _storage.write(
-        key: _accountsListStorageKey,
-        value: jsonEncode([identity.pubkey]),
-      );
-      await _storage.write(
-        key: _activePubkeyStorageKey,
-        value: identity.pubkey,
-      );
-      await _storage.delete(key: _legacyNsecStorageKey);
+      await _credentialFence.mutate(() async {
+        final identity = identityFromNsec(legacyNsec.trim());
+        await _storage.write(
+          key: '$_nsecPrefix${identity.pubkey}',
+          value: legacyNsec.trim(),
+        );
+        await _storage.write(
+          key: _accountsListStorageKey,
+          value: jsonEncode([identity.pubkey]),
+        );
+        await _storage.write(
+          key: _activePubkeyStorageKey,
+          value: identity.pubkey,
+        );
+        await _storage.delete(key: _legacyNsecStorageKey);
+      });
     }
   }
 
@@ -164,92 +170,96 @@ class IdentityService {
     );
   }
 
-  Future<void> switchAccount(String pubkey) async {
-    final normalized = pubkey.trim().toLowerCase();
-    final current = await _storage.read(key: _activePubkeyStorageKey);
-    if (current != normalized && _bunkerSession?.pubkey == current) {
-      await _disposeBunkerSession();
-    }
-    await _storage.write(key: _activePubkeyStorageKey, value: normalized);
-  }
+  Future<void> switchAccount(String pubkey) =>
+      _credentialFence.mutate(() async {
+        final normalized = pubkey.trim().toLowerCase();
+        final current = await _storage.read(key: _activePubkeyStorageKey);
+        if (current != normalized && _bunkerSession?.pubkey == current) {
+          await _disposeBunkerSession();
+        }
+        await _storage.write(key: _activePubkeyStorageKey, value: normalized);
+      });
 
-  Future<Identity> saveIdentity(String nsec) async {
-    await _migrateLegacy();
-    final normalized = nsec.trim();
-    final identity = identityFromNsec(normalized);
-    if (_bunkerSession?.pubkey == identity.pubkey) {
-      await _disposeBunkerSession();
-    }
+  Future<Identity> saveIdentity(String nsec) =>
+      _credentialFence.mutate(() async {
+        await _migrateLegacy();
+        final normalized = nsec.trim();
+        final identity = identityFromNsec(normalized);
+        if (_bunkerSession?.pubkey == identity.pubkey) {
+          await _disposeBunkerSession();
+        }
 
-    await _storage.write(
-      key: '$_nsecPrefix${identity.pubkey}',
-      value: normalized,
-    );
-    await _storage.write(
-      key: '$_typePrefix${identity.pubkey}',
-      value: IdentityType.localKey.name,
-    );
-    await _storage.delete(key: '$_amberPackagePrefix${identity.pubkey}');
-    await _storage.delete(key: '$_bunkerPrefix${identity.pubkey}');
-    await _storage.delete(key: '$_bunkerSessionPrefix${identity.pubkey}');
+        await _storage.write(
+          key: '$_nsecPrefix${identity.pubkey}',
+          value: normalized,
+        );
+        await _storage.write(
+          key: '$_typePrefix${identity.pubkey}',
+          value: IdentityType.localKey.name,
+        );
+        await _storage.delete(key: '$_amberPackagePrefix${identity.pubkey}');
+        await _storage.delete(key: '$_bunkerPrefix${identity.pubkey}');
+        await _storage.delete(key: '$_bunkerSessionPrefix${identity.pubkey}');
 
-    final existing = await listIdentities();
-    final pubkeys = existing.map((i) => i.pubkey).toSet()..add(identity.pubkey);
-    await _storage.write(
-      key: _accountsListStorageKey,
-      value: jsonEncode(pubkeys.toList()),
-    );
+        final existing = await listIdentities();
+        final pubkeys = existing.map((i) => i.pubkey).toSet()
+          ..add(identity.pubkey);
+        await _storage.write(
+          key: _accountsListStorageKey,
+          value: jsonEncode(pubkeys.toList()),
+        );
 
-    await switchAccount(identity.pubkey);
-    return identity;
-  }
+        await switchAccount(identity.pubkey);
+        return identity;
+      });
 
-  Future<Identity> connectAmber() async {
-    if (!Platform.isAndroid) {
-      throw UnsupportedError('Amber sign-in is available only on Android.');
-    }
-    final account = await _amberSigner.getPublicKey();
-    final pubkey = account.pubkey.toLowerCase();
-    _validatePubkey(pubkey);
-    final identity = Identity(
-      pubkey: pubkey,
-      npub: Nip19.npubFromHex(pubkey),
-      type: IdentityType.amber,
-    );
-    await _saveExternalIdentity(
-      identity,
-      providerKey: '$_amberPackagePrefix$pubkey',
-      providerValue: account.packageName,
-    );
-    return identity;
-  }
+  Future<Identity> connectAmber() => _credentialFence.mutate(() async {
+        if (!Platform.isAndroid) {
+          throw UnsupportedError('Amber sign-in is available only on Android.');
+        }
+        final account = await _amberSigner.getPublicKey();
+        final pubkey = account.pubkey.toLowerCase();
+        _validatePubkey(pubkey);
+        final identity = Identity(
+          pubkey: pubkey,
+          npub: Nip19.npubFromHex(pubkey),
+          type: IdentityType.amber,
+        );
+        await _saveExternalIdentity(
+          identity,
+          providerKey: '$_amberPackagePrefix$pubkey',
+          providerValue: account.packageName,
+        );
+        return identity;
+      });
 
-  Future<Identity> connectBunker(String connectionString) async {
-    final normalized = connectionString.trim();
-    validateBunkerConnectionString(normalized);
-    final session = await _bunkerSessionFactory(normalized);
-    try {
-      final pubkey = session.pubkey.toLowerCase();
-      _validatePubkey(pubkey);
-      final identity = Identity(
-        pubkey: pubkey,
-        npub: Nip19.npubFromHex(pubkey),
-        type: IdentityType.bunker,
-      );
-      await _saveExternalIdentity(
-        identity,
-        providerKey: '$_bunkerPrefix$pubkey',
-        providerValue: normalized,
-        bunkerSessionState: session.sessionState,
-      );
-      await _disposeBunkerSession();
-      _bunkerSession = session;
-      return identity;
-    } catch (_) {
-      await session.dispose();
-      rethrow;
-    }
-  }
+  Future<Identity> connectBunker(String connectionString) =>
+      _credentialFence.mutate(() async {
+        final normalized = connectionString.trim();
+        validateBunkerConnectionString(normalized);
+        final session = await _bunkerSessionFactory(normalized);
+        try {
+          final pubkey = session.pubkey.toLowerCase();
+          _validatePubkey(pubkey);
+          final identity = Identity(
+            pubkey: pubkey,
+            npub: Nip19.npubFromHex(pubkey),
+            type: IdentityType.bunker,
+          );
+          await _saveExternalIdentity(
+            identity,
+            providerKey: '$_bunkerPrefix$pubkey',
+            providerValue: normalized,
+            bunkerSessionState: session.sessionState,
+          );
+          await _disposeBunkerSession();
+          _bunkerSession = session;
+          return identity;
+        } catch (_) {
+          await session.dispose();
+          rethrow;
+        }
+      });
 
   Future<void> _saveExternalIdentity(
     Identity identity, {
@@ -308,40 +318,43 @@ class IdentityService {
         await currentNsecHex() != null;
   }
 
-  Future<void> signOut() async {
-    final active = await currentIdentity();
-    if (active?.type == IdentityType.bunker) {
-      await _removeIdentityStorage(active!.pubkey);
-      await _storage.delete(key: _activePubkeyStorageKey);
-      await _disposeBunkerSession();
-      return;
-    }
-    await _storage.delete(key: _activePubkeyStorageKey);
-  }
+  Future<void> signOut() => _credentialFence.mutate(() async {
+        final active = await currentIdentity();
+        if (active?.type == IdentityType.bunker) {
+          await _removeIdentityStorage(active!.pubkey);
+          await _storage.delete(key: _activePubkeyStorageKey);
+          await _disposeBunkerSession();
+          return;
+        }
+        await _storage.delete(key: _activePubkeyStorageKey);
+      });
 
-  Future<void> removeAccount(String pubkey) async {
-    final active = await _storage.read(key: _activePubkeyStorageKey);
-    await _removeIdentityStorage(pubkey);
-    final existing = await listIdentities();
-    final updated =
-        existing.where((i) => i.pubkey != pubkey).map((i) => i.pubkey).toList();
+  Future<void> removeAccount(String pubkey) =>
+      _credentialFence.mutate(() async {
+        final active = await _storage.read(key: _activePubkeyStorageKey);
+        await _removeIdentityStorage(pubkey);
+        final existing = await listIdentities();
+        final updated = existing
+            .where((i) => i.pubkey != pubkey)
+            .map((i) => i.pubkey)
+            .toList();
 
-    await _storage.write(
-      key: _accountsListStorageKey,
-      value: jsonEncode(updated),
-    );
+        await _storage.write(
+          key: _accountsListStorageKey,
+          value: jsonEncode(updated),
+        );
 
-    if (_bunkerSession?.pubkey == pubkey) {
-      await _disposeBunkerSession();
-    }
-    if (active == pubkey) {
-      if (updated.isNotEmpty) {
-        await switchAccount(updated.first);
-      } else {
-        await signOut();
-      }
-    }
-  }
+        if (_bunkerSession?.pubkey == pubkey) {
+          await _disposeBunkerSession();
+        }
+        if (active == pubkey) {
+          if (updated.isNotEmpty) {
+            await switchAccount(updated.first);
+          } else {
+            await signOut();
+          }
+        }
+      });
 
   Future<void> _removeIdentityStorage(String pubkey) async {
     await _storage.delete(key: '$_nsecPrefix$pubkey');
@@ -358,12 +371,12 @@ class IdentityService {
     );
   }
 
-  Future<void> deleteIdentity() async {
-    final active = await currentIdentity();
-    if (active != null) {
-      await removeAccount(active.pubkey);
-    }
-  }
+  Future<void> deleteIdentity() => _credentialFence.mutate(() async {
+        final active = await currentIdentity();
+        if (active != null) {
+          await removeAccount(active.pubkey);
+        }
+      });
 
   Future<void> _disposeBunkerSession() async {
     final session = _bunkerSession;

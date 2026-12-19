@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../app_build_identity.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -22,8 +23,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
   if (deltaN <= 0 && deltaM <= 0) return null;
   // Never re-notify for the tab the user is currently looking at: entering
   // the tab already clears the in-app badges.
-  final n =
-      activeDestinationIndex == notificationsTabIndex ? 0 : deltaN;
+  final n = activeDestinationIndex == notificationsTabIndex ? 0 : deltaN;
   final m = activeDestinationIndex == messagesTabIndex ? 0 : deltaM;
   if (n <= 0 && m <= 0) return null;
   return (show: true, notifications: n, messages: m);
@@ -47,7 +47,8 @@ class SystemNotifier {
   /// Wired by main.dart to open the notifications tab (day-3 beta #2).
   static void Function()? onNotificationTap;
 
-  static bool get isSupported => !kIsWeb && (Platform.isAndroid || Platform.isLinux);
+  static bool get isSupported =>
+      !kIsWeb && (Platform.isAndroid || Platform.isLinux);
 
   static Future<void> ensureInitialized() async {
     if (_initialized || !isSupported) return;
@@ -93,7 +94,7 @@ class SystemNotifier {
     if (parts.isEmpty) return;
     await _plugin.show(
       id: 1,
-      title: 'MolStr',
+      title: AppBuildIdentity.current().displayName,
       body: parts.join(' · '),
       payload: 'molstr:notifications',
       notificationDetails: const NotificationDetails(

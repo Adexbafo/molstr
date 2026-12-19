@@ -84,8 +84,9 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+        // Stable distribution identity: never use this ID for new development installs.
         applicationId = "com.rizful.molstr"
+        manifestPlaceholders["appLabel"] = "MolStr"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -94,8 +95,16 @@ android {
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
         // flag during build.
-        versionCode = flutter.versionCode
-        versionName = flutter.versionName
+        val code = flutter.versionCode
+        val name = flutter.versionName
+        require(code in 101..2099999999) {
+            "versionCode must be at least 101 and within Android limits."
+        }
+        require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?").matches(name)) {
+            "versionName must be a semantic version."
+        }
+        versionCode = code
+        versionName = name
     }
 
     signingConfigs {
@@ -110,7 +119,17 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "MolStr Dev"
+        }
+        // Flutter creates profile from debug; set an explicit, distinct suffix.
+        getByName("profile") {
+            applicationIdSuffix = ".profile"
+            manifestPlaceholders["appLabel"] = "MolStr Profile"
+        }
         release {
+            isDebuggable = false
             signingConfig = signingConfigs.findByName("release")
         }
     }
@@ -127,5 +146,7 @@ flutter {
 }
 
 dependencies {
+    // Exact native AAR, compatible with the pinned sqlite3 2.x Dart binding.
+    implementation("eu.simonbinder:sqlite3-native-library:3.52.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

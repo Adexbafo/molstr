@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/navigation/molstr_tab.dart';
+import 'core/app_build_identity.dart';
+import 'ui/widgets/build_identity_scope.dart';
 import 'core/notifications/system_notifier.dart';
 import 'core/nostr/feed_curation.dart';
 import 'core/nostr/identity_service.dart';
@@ -34,7 +36,6 @@ const _fontKey = 'appearance.font';
 const _fontScaleKey = 'appearance.fontScale';
 const _imagesKey = 'privacy.loadImages';
 const _introDoneKey = 'onboarding.introDone';
-const _homeConnectedKey = 'molstr.home.connected';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -92,8 +93,8 @@ class _MolStrAppState extends State<MolStrApp> {
   @override
   void initState() {
     super.initState();
-    _relayService =
-        widget.relayServiceOverride ?? RelayService(preferences: widget.preferences);
+    _relayService = widget.relayServiceOverride ??
+        RelayService(preferences: widget.preferences);
     // Beta day-2 request: fresh installs follow the OS light/dark theme;
     // existing users keep their saved choice.
     _preset = _readEnum(
@@ -132,7 +133,7 @@ class _MolStrAppState extends State<MolStrApp> {
 
   Future<void> _detectSystemFont() async {
     final family = await SystemFontResolver.detect();
-    if (family == null || family == MolStrTheme.detectedSystemFontFamily) {
+    if (family == MolStrTheme.detectedSystemFontFamily) {
       return;
     }
     MolStrTheme.detectedSystemFontFamily = family;
@@ -164,6 +165,7 @@ class _MolStrAppState extends State<MolStrApp> {
   Future<void> _changeFont(MolStrFont f) async {
     setState(() => _font = f);
     await _savePreference(_fontKey, f.name);
+    if (f == MolStrFont.system) await _detectSystemFont();
   }
 
   Future<void> _changeFontScale(MolStrFontScale s) async {
@@ -240,7 +242,7 @@ class _MolStrAppState extends State<MolStrApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'MolStr',
+        title: AppBuildIdentity.current().displayName,
         debugShowCheckedModeBanner: false,
         theme: MolStrTheme.forPreset(
           MolStrTheme.resolvePreset(
@@ -256,11 +258,14 @@ class _MolStrAppState extends State<MolStrApp> {
               MediaQuery.textScalerOf(context).scale(1.0).clamp(0.85, 1.25);
           final effectiveScale =
               (osScale * _fontScale.factor).clamp(0.85, 1.35);
-          return MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              textScaler: TextScaler.linear(effectiveScale),
+          return BuildIdentityFrame(
+            identity: AppBuildIdentity.current(),
+            child: MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(effectiveScale),
+              ),
+              child: child!,
             ),
-            child: child!,
           );
         },
         home: _introDone
@@ -322,20 +327,19 @@ class _MolStrShellState extends State<MolStrShell> {
   // occupy the bar, see MolStrTab.primary).
   int _barIndex = 0;
   int _feedRefreshToken = 0;
+  bool _homeConnectionRequested = false;
   int _profileRefreshToken = 0;
   Identity? _identity;
   WebOfTrustSnapshot? _wotSnapshot;
   int _wotGeneration = 0;
   bool _identityLoading = true;
+  int _identityLoadGeneration = 0;
   String? _identityError;
 
   @override
   void initState() {
     super.initState();
     _identityService = widget.identityServiceOverride ?? IdentityService();
-    if (widget.preferences.getBool(_homeConnectedKey) ?? false) {
-      _feedRefreshToken = 1;
-    }
     UnreadInbox.instance.addListener(_handleUnread);
     UnreadInbox.instance.activeDestination = _index;
     _loadIdentity();
@@ -394,7 +398,7 @@ class _MolStrShellState extends State<MolStrShell> {
       {bool refreshProfile = true, bool refreshFeed = true}) {
     if (!mounted) return;
     _pendingProfileRefresh |= refreshProfile;
-    _pendingFeedRefresh |= refreshFeed;
+    _pendingFeedRefresh |= refreshFeed && _homeConnectionRequested;
     final now = DateTime.now();
     final last = _lastActionRefresh;
     final wait = last == null
@@ -486,9 +490,8 @@ class _MolStrShellState extends State<MolStrShell> {
   }
 
   void _markHomeConnected() {
-    if (!(widget.preferences.getBool(_homeConnectedKey) ?? false)) {
-      unawaited(widget.preferences.setBool(_homeConnectedKey, true));
-    }
+    // Home requires an explicit connection request on each cold start.
+    _homeConnectionRequested = true;
   }
 
   void _updateWotSnapshot(WebOfTrustSnapshot snapshot) {
@@ -514,6 +517,7 @@ class _MolStrShellState extends State<MolStrShell> {
   }
 
   Future<void> _loadIdentity() async {
+    final generation = ++_identityLoadGeneration;
     setState(() {
       _identityLoading = true;
       _identityError = null;
@@ -521,7 +525,7 @@ class _MolStrShellState extends State<MolStrShell> {
 
     try {
       final identity = await _identityService.currentIdentity();
-      if (!mounted) {
+      if (!mounted || generation != _identityLoadGeneration) {
         return;
       }
       final cachedWot = identity != null
@@ -530,27 +534,17 @@ class _MolStrShellState extends State<MolStrShell> {
               identity.pubkey,
             )
           : null;
-      if (identity != null) {
-        _markHomeConnected();
-      }
       setState(() {
         _identity = identity;
         _wotSnapshot = cachedWot;
         _identityLoading = false;
-        // Ensure cold start with an active account or prior session connects
-        // automatically instead of returning to the initial connect prompt.
-        if ((identity != null ||
-                (widget.preferences.getBool(_homeConnectedKey) ?? false)) &&
-            _feedRefreshToken == 0) {
-          _feedRefreshToken = 1;
-        }
       });
       UnreadInbox.instance.activeDestination = _index;
       if (identity != null) {
         unawaited(_syncWotFor(identity.pubkey));
       }
     } catch (_) {
-      if (!mounted) {
+      if (!mounted || generation != _identityLoadGeneration) {
         return;
       }
       setState(() {
@@ -748,10 +742,15 @@ class _MolStrShellState extends State<MolStrShell> {
       canSign: _identity != null,
       torProxyService: widget.torProxyService,
       wotSnapshot: _wotSnapshot,
+      moderationViewer: (
+        pubkey: _identity?.pubkey,
+        loading: _identityLoading,
+        generation: _identityService.mutationGeneration,
+      ),
       onWotUpdated: _updateWotSnapshot,
-      // Interactions update their own controls; don't replace the feed while
-      // the user is reading a thread or returning from a signer.
-      onPublished: () => _refreshAfterAction(refreshFeed: false),
+      // Reaction controls update locally. Do not reload Home OR Profile for
+      // every like/repost/reply; that rebuild can move the note being read.
+      // Composer publication and explicit refresh retain their own paths.
     );
 
     // Children are ordered exactly like MolStrTab.values.
@@ -769,6 +768,7 @@ class _MolStrShellState extends State<MolStrShell> {
           onConnected: _markHomeConnected,
         ),
         DiscoverPage(
+          active: _index == MolStrTab.discover.index,
           key: ValueKey(('discover', widget.relays.join('\n'))),
           relayService: widget.relayService,
           relays: widget.relays,

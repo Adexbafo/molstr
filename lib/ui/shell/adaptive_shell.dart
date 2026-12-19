@@ -1,3 +1,4 @@
+import '../widgets/build_identity_scope.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -39,8 +40,7 @@ class AdaptiveShell extends StatelessWidget {
     required this.bottomNavSelectedIndex,
     this.floatingActionButton,
   }) : assert(
-          labels.length == icons.length &&
-              labels.length == unreadCounts.length,
+          labels.length == icons.length && labels.length == unreadCounts.length,
           'labels, icons and unreadCounts must have the same length',
         );
 
@@ -72,8 +72,7 @@ class AdaptiveShell extends StatelessWidget {
         // N = new note, Esc = close the topmost dialog/sheet. The actions
         // guard against firing while a text field has focus.
         const SingleActivator(LogicalKeyboardKey.keyN): const _NewNoteIntent(),
-        const SingleActivator(LogicalKeyboardKey.escape):
-            const _EscapeIntent(),
+        const SingleActivator(LogicalKeyboardKey.escape): const _EscapeIntent(),
       },
       child: Actions(
         actions: <Type, Action<Intent>>{
@@ -242,6 +241,7 @@ class AdaptiveShell extends StatelessWidget {
     final tokens = context.tokens;
     final textTheme = Theme.of(context).textTheme;
     final width = MediaQuery.sizeOf(context).width;
+    final appName = BuildIdentityScope.nameOf(context);
     final isCompactWidth = width < 520;
     final isTightActions = width < 460;
 
@@ -254,7 +254,7 @@ class AdaptiveShell extends StatelessWidget {
             'assets/logo/molstr_icon.svg',
             width: isTightActions ? 24 : (isCompactWidth ? 28 : 30),
             height: isTightActions ? 24 : (isCompactWidth ? 28 : 30),
-            semanticsLabel: 'MolStr logo',
+            semanticsLabel: '$appName logo',
           ),
           SizedBox(width: isTightActions ? 6 : (isCompactWidth ? 8 : 10)),
           if (isCompactWidth)
@@ -264,13 +264,14 @@ class AdaptiveShell extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'MolStr',
+                    appName,
                     style: textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                       height: 1.15,
                     ),
                     maxLines: 1,
                     softWrap: false,
+                    overflow: TextOverflow.ellipsis,
                   ),
                   Text(
                     labels[currentIndex],
@@ -286,7 +287,7 @@ class AdaptiveShell extends StatelessWidget {
             )
           else ...[
             Text(
-              'MolStr',
+              appName,
               style: textTheme.titleLarge?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -322,9 +323,8 @@ class AdaptiveShell extends StatelessWidget {
           constraints: isTightActions
               ? const BoxConstraints(minWidth: 32, minHeight: 32)
               : null,
-          visualDensity: isTightActions
-              ? VisualDensity.compact
-              : VisualDensity.standard,
+          visualDensity:
+              isTightActions ? VisualDensity.compact : VisualDensity.standard,
           onPressed: () => onDestinationSelected(MolStrTab.settings.index),
           icon: const Icon(Icons.settings_outlined),
         ),
@@ -336,9 +336,8 @@ class AdaptiveShell extends StatelessWidget {
           constraints: isTightActions
               ? const BoxConstraints(minWidth: 32, minHeight: 32)
               : null,
-          visualDensity: isTightActions
-              ? VisualDensity.compact
-              : VisualDensity.standard,
+          visualDensity:
+              isTightActions ? VisualDensity.compact : VisualDensity.standard,
           onPressed: () => onDestinationSelected(MolStrTab.games.index),
           icon: const Icon(Icons.sports_esports_outlined),
         ),
@@ -429,8 +428,7 @@ class _StatusPaneState extends State<_StatusPane> {
                         ? const SizedBox(
                             width: 16,
                             height: 16,
-                            child:
-                                CircularProgressIndicator(strokeWidth: 2),
+                            child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.speed, size: 18),
                   ),
@@ -451,8 +449,7 @@ class _StatusPaneState extends State<_StatusPane> {
                   widget.torEnabled
                       ? 'Traffic goes through your SOCKS5 proxy.'
                       : 'Relays can see your IP address.',
-                  style: textTheme.bodySmall
-                      ?.copyWith(color: tokens.textMuted),
+                  style: textTheme.bodySmall?.copyWith(color: tokens.textMuted),
                 ),
               ),
             ),
@@ -511,9 +508,8 @@ class _StatusPaneState extends State<_StatusPane> {
   ) {
     final tokens = context.tokens;
     final textTheme = Theme.of(context).textTheme;
-    final match = health
-        ?.where((r) => r.relay == relay)
-        .toList(growable: false);
+    final match =
+        health?.where((r) => r.relay == relay).toList(growable: false);
     final result = (match == null || match.isEmpty) ? null : match.first;
 
     final dotColor = result == null
@@ -533,8 +529,8 @@ class _StatusPaneState extends State<_StatusPane> {
               )
             : Text(
                 result.error ?? 'Failed',
-                style: textTheme.bodySmall
-                    ?.copyWith(color: tokens.statusWarning),
+                style:
+                    textTheme.bodySmall?.copyWith(color: tokens.statusWarning),
               );
 
     return ListTile(

@@ -59,6 +59,7 @@ class _AccountSwitcherSheetState extends State<AccountSwitcherSheet> {
   List<Identity> _accounts = [];
   Map<String, ProfileMetadata> _profiles = const {};
   bool _loading = true;
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -67,47 +68,33 @@ class _AccountSwitcherSheetState extends State<AccountSwitcherSheet> {
   }
 
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
     final accounts = await widget.identityService.listIdentities();
+    if (!mounted || generation != _loadGeneration) return;
     if (mounted) {
       setState(() {
         _accounts = accounts;
         _loading = false;
       });
     }
-    unawaited(_loadProfiles(accounts));
+    unawaited(_loadProfiles(accounts, generation));
   }
 
   // Opening the switcher is a manual user action, so resolving display
   // names here is allowed under MolStr's privacy stance. Best-effort: the
   // sheet works fine without them.
-  Future<void> _loadProfiles(List<Identity> accounts) async {
+  Future<void> _loadProfiles(List<Identity> accounts, int generation) async {
     final relayService = widget.relayService;
-    if (relayService == null || widget.relays.isEmpty || accounts.isEmpty) {
+    if (relayService == null || accounts.isEmpty) {
       return;
     }
     try {
-      final query = await relayService.queryEvents(
-        {
-          'kinds': [0],
-          'authors': [for (final account in accounts) account.pubkey],
-        },
-        widget.relays,
-      );
-      final profiles = <String, ProfileMetadata>{};
-      final latestEvents = <String, NostrEvent>{};
-      for (final event in query.events) {
-        final parsed = ProfileMetadata.fromKind0(event);
-        if (parsed == null) continue;
-        final current = latestEvents[event.pubkey];
-        if (current == null ||
-            event.createdAt > current.createdAt ||
-            (event.createdAt == current.createdAt &&
-                event.id.compareTo(current.id) < 0)) {
-          latestEvents[event.pubkey] = event;
-          profiles[event.pubkey] = parsed;
-        }
-      }
-      if (mounted && profiles.isNotEmpty) {
+      final authors = [for (final account in accounts) account.pubkey];
+      final retained = relayService.retainedDisplayProfiles(authors);
+      if (mounted && retained.isNotEmpty) setState(() => _profiles = retained);
+      final profiles =
+          await relayService.fetchDisplayProfiles(widget.relays, authors);
+      if (mounted && generation == _loadGeneration && profiles.isNotEmpty) {
         setState(() => _profiles = profiles);
       }
     } catch (_) {

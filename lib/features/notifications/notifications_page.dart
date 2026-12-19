@@ -43,14 +43,23 @@ Future<NostrEvent?> resolveNotificationTarget(
   if (event.kind == 1) {
     final parentId = directReplyTarget(event.tags);
     if (parentId != null) {
-      final parentQuery = await relayService.queryEvents(
-        {
-          'ids': [parentId],
-          'limit': 1,
-        },
-        relays,
-      );
-      return parentQuery.events.isNotEmpty ? parentQuery.events.first : event;
+      try {
+        final parentQuery = await relayService.queryEvents(
+          {
+            'ids': [parentId],
+            'limit': 1,
+          },
+          relays,
+        );
+        return parentQuery.events
+                .where((note) => note.id == parentId)
+                .firstOrNull ??
+            event;
+      } catch (_) {
+        // The already-verified notification remains usable when its parent is
+        // unavailable. Never turn a known mention/reply into an empty route.
+        return event;
+      }
     }
     return event;
   }
@@ -65,7 +74,7 @@ Future<NostrEvent?> resolveNotificationTarget(
     },
     relays,
   );
-  return query.events.isNotEmpty ? query.events.first : null;
+  return query.events.where((note) => note.id == targetId).firstOrNull;
 }
 
 /// Kind 3 is a replaceable contact list, not a follow event. Show at most
@@ -293,11 +302,19 @@ class _NotificationsPageState extends State<NotificationsPage> {
     // note with the reply beneath it in Thread & Interactions, not the
     // reply alone. The resolver returns the parent note when available and
     // falls back to the reply itself.
-    final note = await resolveNotificationTarget(
-      event,
-      relayService: widget.relayService,
-      relays: widget.relays,
-    );
+    final scope = interactions.engagementScope;
+    NostrEvent? note;
+    try {
+      note = await resolveNotificationTarget(
+        event,
+        relayService: widget.relayService,
+        relays: widget.relays,
+      );
+    } catch (_) {
+      _message('Could not load the referenced note. Try again.');
+      return;
+    }
+    if (!mounted || !interactions.isEngagementScopeCurrent(scope)) return;
 
     if (note == null) {
       _message('Original note was not found on your relays.');
@@ -308,11 +325,12 @@ class _NotificationsPageState extends State<NotificationsPage> {
       return;
     }
 
+    final target = note;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ThreadPage(
-          parent: note,
-          parentProfile: _profiles[note.pubkey],
+          parent: target,
+          parentProfile: _profiles[target.pubkey],
           interactions: interactions,
           loadImages: widget.loadImages,
         ),
@@ -381,8 +399,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
                     child: Text(
                       'Notifications observed on your selected relays. '
                       'Zap notifications are temporarily unavailable.',
-                      style:
-                          textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                      style: textTheme.bodySmall
+                          ?.copyWith(color: tokens.textMuted),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -417,8 +435,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
                       _hideLikelySpam
                           ? '$spamCount hidden · tap to show all'
                           : 'Showing all ($spamCount flagged)',
-                      style:
-                          textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                      style: textTheme.bodySmall
+                          ?.copyWith(color: tokens.textMuted),
                     ),
                   ],
                 ),

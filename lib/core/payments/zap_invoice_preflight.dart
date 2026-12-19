@@ -149,8 +149,9 @@ Bolt11PaymentPreflight preflightBolt11PaymentFields({
   }
 
   final hasExclusiveHash = descriptionHash != null && descriptionCount == 0;
-  final hasExclusiveLiteral =
-      descriptionHash == null && descriptionCount == 1 && literalDescription != null;
+  final hasExclusiveLiteral = descriptionHash == null &&
+      descriptionCount == 1 &&
+      literalDescription != null;
   if (paymentHash == null || (!hasExclusiveHash && !hasExclusiveLiteral)) {
     throw const FormatException('Invoice does not commit to the zap request.');
   }

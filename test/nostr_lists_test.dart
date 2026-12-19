@@ -90,9 +90,54 @@ void main() {
     expect(relayService.publishedEvent?.kind, kMuteListKind);
     expect(pubkeysIn(relayService.publishedEvent!.tags), {noteId});
     expect(
-      listService.cachedIds(identity.pubkey, kMuteListKind),
+      listService.cachedIds(identity.pubkey, kMuteListKind, tagName: 'p'),
       {noteId},
     );
+  });
+
+  test(
+      'mute caches separate user and note references and ignore ambiguous legacy cache',
+      () async {
+    final me = 'ab' * 32;
+    SharedPreferences.setMockInitialValues({
+      'molstr.lists.v1.10000.$me': [noteId],
+      'molstr.lists.v1.10000.p.$me': [otherId],
+      'molstr.lists.v1.10000.e.$me': [noteId],
+    });
+    final preferences = await SharedPreferences.getInstance();
+    final lists = NostrListService(
+      identityService: IdentityService(storage: _MemorySecureStorage()),
+      relayService: _MemoryRelayService(),
+      preferences: preferences,
+    );
+    expect(lists.cachedIds(me, kMuteListKind), {noteId});
+    expect(lists.cachedIds(me, kMuteListKind, tagName: 'p'), {otherId});
+    expect(lists.cachedIds('cd' * 32, kMuteListKind), isEmpty);
+  });
+
+  test('invalid references are rejected before signer or network access',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final lists = NostrListService(
+      identityService: IdentityService(storage: _MemorySecureStorage()),
+      relayService: _MemoryRelayService(),
+      preferences: await SharedPreferences.getInstance(),
+    );
+    expect(
+        await lists.toggle(
+            kind: kMuteListKind,
+            eventId: 'invalid',
+            add: true,
+            relays: const []),
+        ListUpdateResult.rejected);
+    expect(
+        await lists.toggle(
+            kind: kMuteListKind,
+            eventId: noteId,
+            tagName: 'a',
+            add: true,
+            relays: const []),
+        ListUpdateResult.rejected);
   });
 
   test('private items round-trip when encrypted to your own key', () async {

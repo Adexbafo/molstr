@@ -59,6 +59,7 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
   WebOfTrustSnapshot? _wotSnapshot;
   Set<String>? _trustedAuthors;
   bool _loadingTrust = false;
+  int _trustGeneration = 0;
 
   @override
   void initState() {
@@ -156,30 +157,42 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
 
   Future<FeedResult> _fetchWotAuthorFeed(
     FeedResult current,
-    WebOfTrustSnapshot snapshot,
-  ) async {
+    WebOfTrustSnapshot snapshot, {
+    bool Function()? isCurrent,
+  }) async {
+    bool currentRequest() => mounted && (isCurrent?.call() ?? true);
+    if (!currentRequest()) return current;
     final authors = snapshot.prioritizedFeedAuthors(maxAuthors: 100);
     if (authors.isEmpty) return current;
 
     var merged = current;
     final primaryBatch = authors.take(50).toList();
-    final secondaryBatch =
-        authors.length > 50 ? authors.skip(50).take(50).toList() : const <String>[];
+    final secondaryBatch = authors.length > 50
+        ? authors.skip(50).take(50).toList()
+        : const <String>[];
+
+    // Only two independent author batches, bounded as before. One failed
+    // batch must not discard the other batch's successful response.
+    Future<FeedResult?> fetchBatch(List<String> batch, int limit) async {
+      try {
+        return await widget.relayService.fetchFeed(
+          widget.relays,
+          limit: limit,
+          authors: batch,
+        );
+      } catch (_) {
+        return null;
+      }
+    }
 
     try {
-      final res1 = await widget.relayService.fetchFeed(
-        widget.relays,
-        limit: 50,
-        authors: primaryBatch,
-      );
-      merged = _mergeFeedResults(merged, res1);
-      if (secondaryBatch.isNotEmpty) {
-        final res2 = await widget.relayService.fetchFeed(
-          widget.relays,
-          limit: 40,
-          authors: secondaryBatch,
-        );
-        merged = _mergeFeedResults(merged, res2);
+      final results = await Future.wait<FeedResult?>([
+        fetchBatch(primaryBatch, 50),
+        if (secondaryBatch.isNotEmpty) fetchBatch(secondaryBatch, 40),
+      ]);
+      if (!currentRequest()) return current;
+      for (final result in results) {
+        if (result != null) merged = _mergeFeedResults(merged, result);
       }
 
       // If selected relays held zero notes from the user's trust graph, also
@@ -193,7 +206,8 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
           merged.articles.any(
             (a) => snapshot.trustedAuthors.contains(a.pubkey.toLowerCase()),
           );
-      if (!hasAnyTrustedItem && mounted) {
+      if (!hasAnyTrustedItem && currentRequest()) {
+        if (!mounted) return current;
         final prefs = InteractionsScope.of(context)?.preferences;
         final globalRelays = prefs != null
             ? UserRelayService.loadGlobalRelaysFrom(prefs)
@@ -221,6 +235,8 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
 
     setState(() {
       _loading = true;
+      // Results from an older count request must not update a new refresh.
+      _engagementGeneration++;
       _status = 'Connecting to ${widget.relays.length} relay(s)…';
     });
 
@@ -238,6 +254,13 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
         result = await _fetchWotAuthorFeed(result, activeWot);
       }
       if (!mounted) return;
+      // A temporary relay failure must not replace a readable feed with
+      // the full-page connection error (or discard its scroll position).
+      if (result.connectedRelays.isEmpty && _result != null) {
+        setState(() => _loading = false);
+        _message('Refresh failed. Keeping the previously loaded feed.');
+        return;
+      }
       setState(() {
         _result = result;
         _loading = false;
@@ -278,21 +301,59 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
     }
   }
 
+  void _disableTrustFilter() {
+    // Network requests may finish, but a cancelled toggle must never re-enable
+    // the filter, replace the result, or clear a newer toggle's loading state.
+    _trustGeneration++;
+    setState(() {
+      _trustedAuthors = null;
+      _loadingTrust = false;
+    });
+  }
+
   Future<void> _enableTrustFilter() async {
-    final viewer = widget.viewerPubkey;
+    final viewer = widget.viewerPubkey?.toLowerCase();
     if (viewer == null || _loadingTrust) return;
 
     final interactions = InteractionsScope.of(context);
-    setState(() => _loadingTrust = true);
+    final identity = interactions?.identityService;
+    final identityGeneration = identity?.mutationGeneration;
+    final generation = ++_trustGeneration;
+    bool current() =>
+        mounted &&
+        generation == _trustGeneration &&
+        widget.viewerPubkey?.toLowerCase() == viewer &&
+        (identity == null ||
+            (!identity.isMutatingCredentials &&
+                identity.mutationGeneration == identityGeneration));
+
+    if (!current()) return;
+
+    // The shell already restores/updates the trust graph. Prefer its current
+    // account snapshot; never borrow another account's graph. Reuse is display
+    // only, not a claim that this graph has just been refreshed from relays.
+    final scoped = interactions?.wotSnapshot;
+    final cached = scoped?.viewerPubkey == viewer
+        ? scoped
+        : (_wotSnapshot?.viewerPubkey == viewer ? _wotSnapshot : null);
+    setState(() {
+      _loadingTrust = true;
+      if (cached != null) {
+        _wotSnapshot = cached;
+        _trustedAuthors = cached.trustedAuthors;
+      }
+    });
+
     try {
-      final snapshot = await loadWebOfTrustSnapshot(
-        relayService: widget.relayService,
-        viewer: viewer,
-        relays: widget.relays,
-        preferences: interactions?.preferences,
-        includeDirectoryRelays: true,
-      );
-      if (!mounted) return;
+      final snapshot = cached ??
+          await loadWebOfTrustSnapshot(
+            relayService: widget.relayService,
+            viewer: viewer,
+            relays: widget.relays,
+            preferences: interactions?.preferences,
+            includeDirectoryRelays: true,
+          );
+      if (!current()) return;
       if (snapshot == null) {
         _message(
           'No verified follow list was found on your relays. '
@@ -300,27 +361,38 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
         );
         return;
       }
-      interactions?.onWotUpdated?.call(snapshot);
-
-      var updatedResult = _result;
-      if (updatedResult != null) {
-        updatedResult = await _fetchWotAuthorFeed(updatedResult, snapshot);
+      if (cached == null) {
+        setState(() {
+          _wotSnapshot = snapshot;
+          _trustedAuthors = snapshot.trustedAuthors;
+        });
+        interactions?.onWotUpdated?.call(snapshot);
       }
-      if (!mounted) return;
-      setState(() {
-        _wotSnapshot = snapshot;
-        _trustedAuthors = snapshot.trustedAuthors;
-        if (updatedResult != null) {
-          _result = updatedResult;
-        }
-      });
-      if (updatedResult != null) {
-        unawaited(_loadEngagement(updatedResult));
+      final base = _result;
+      if (base != null) {
+        final updated = await _fetchWotAuthorFeed(
+          base,
+          snapshot,
+          isCurrent: current,
+        );
+        if (!current()) return;
+        setState(() {
+          // A manual refresh may have completed while this request ran.
+          // Preserve its results rather than restoring the older base feed.
+          _result = identical(_result, base)
+              ? updated
+              : _mergeFeedResults(_result!, updated);
+        });
+        unawaited(_loadEngagement(_result!));
       }
     } catch (_) {
-      _message('Could not load your Web of Trust. The filter stayed off.');
+      if (current()) {
+        _message(_trustedAuthors == null
+            ? 'Could not load your Web of Trust. The filter stayed off.'
+            : 'Could not update trusted-author notes. Keeping the current filter.');
+      }
     } finally {
-      if (mounted) setState(() => _loadingTrust = false);
+      if (current()) setState(() => _loadingTrust = false);
     }
   }
 
@@ -329,8 +401,8 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
     final muted = _wotSnapshot?.mutedAuthors ??
         InteractionsScope.of(context)?.wotSnapshot?.mutedAuthors;
     if (muted != null && muted.contains(lower)) return false;
-    final hasProfile =
-        result.profiles.containsKey(pubkey) || result.profiles.containsKey(lower);
+    final hasProfile = result.profiles.containsKey(pubkey) ||
+        result.profiles.containsKey(lower);
     if (_namedOnly && !hasProfile) return false;
     final trusted = _trustedAuthors;
     if (trusted != null && !trusted.contains(lower)) return false;
@@ -348,15 +420,16 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
           shrinkWrap: true,
           children: [
             Text(
-              'Connect to your relays',
+              'Connect MolStr to your relays',
               style: textTheme.headlineSmall,
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 12),
             Text(
-              'Connect to your configured relays to load recent notes and '
-              'verify every signature. Once connected, MolStr restores your '
-              'relay session automatically on future launches.',
+              'MolStr does not connect your Home feed automatically. Choose '
+              'Connect & load recent notes to connect to your configured relays '
+              'and load signature-verified notes. You choose when Home connects '
+              'on each app launch. Other features may connect independently.',
               style: textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
               textAlign: TextAlign.center,
             ),
@@ -539,7 +612,14 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
       ));
     }
 
-    feedItems.sort((a, b) => b.$1.compareTo(a.$1));
+    feedItems.sort((a, b) {
+      final timeOrder = b.$1.compareTo(a.$1);
+      if (timeOrder != 0) return timeOrder;
+      // Relays can return same-second events in different orders.
+      final aId = (a.$2.key! as ValueKey<String>).value;
+      final bId = (b.$2.key! as ValueKey<String>).value;
+      return aId.compareTo(bId);
+    });
 
     final copyWord = repeatsHidden == 1 ? 'copy' : 'copies';
     final repeatNote =
@@ -555,6 +635,7 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
     // Bottom clearance prevents the floating compose button on compact phones
     // from overlapping the final card's action bar or text.
     return ListView(
+      key: const PageStorageKey<String>('home-feed-scroll'),
       padding: const EdgeInsets.fromLTRB(
         16,
         12,
@@ -645,23 +726,29 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
             Tooltip(
               message:
                   'Shows your posts, posts from people you follow, and posts '
-                  'from people they follow. Uses your selected relays.',
+                  'from people they follow. Reuses the loaded trust list when '
+                  'available and fetches notes from a bounded author sample. '
+                  'Tap again while loading to cancel the update.',
               child: FilterChip(
                 label: Text(
-                  _loadingTrust ? 'Loading trust list…' : 'Web of Trust only',
+                  _loadingTrust
+                      ? (_trustedAuthors == null
+                          ? 'Loading trust list…'
+                          : 'Updating trust feed…')
+                      : 'Web of Trust only',
                 ),
                 selected: _trustedAuthors != null,
                 labelStyle: const TextStyle(fontSize: 13),
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 visualDensity: VisualDensity.compact,
                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                onSelected: widget.viewerPubkey == null || _loadingTrust
+                onSelected: widget.viewerPubkey == null
                     ? null
                     : (selected) {
-                        if (selected) {
-                          _enableTrustFilter();
+                        if (_loadingTrust || !selected) {
+                          _disableTrustFilter();
                         } else {
-                          setState(() => _trustedAuthors = null);
+                          _enableTrustFilter();
                         }
                       },
               ),
@@ -702,6 +789,9 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
         else ...[
           for (final item in feedItems)
             Padding(
+              // The key must be on the direct sliver child, not only on
+              // its nested card, to retain element state across reordering.
+              key: item.$2.key,
               padding: const EdgeInsets.only(bottom: 10),
               child: item.$2,
             ),

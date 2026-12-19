@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:bip340/bip340.dart' as bip340;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -58,16 +59,13 @@ void main() {
   testWidgets(
       'account switcher selects latest metadata rather than last response',
       (tester) async {
-    final pubkey = 'a' * 64;
+    final pubkey = bip340.getPublicKey('1' * 64);
     final identity = Identity(pubkey: pubkey, npub: Nip19.npubFromHex(pubkey));
-    NostrEvent metadata(int createdAt, String picture) => NostrEvent(
-          id: createdAt.toRadixString(16).padLeft(64, '0'),
-          pubkey: pubkey,
+    NostrEvent metadata(int createdAt, String picture) => NostrEvent.sign(
+          privateKeyHex: '1' * 64,
           createdAt: createdAt,
           kind: 0,
-          tags: const [],
           content: jsonEncode({'name': 'Alice', 'picture': picture}),
-          sig: '0' * 128,
         );
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(

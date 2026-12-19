@@ -311,7 +311,7 @@ class _FakeRelayService extends RelayService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('Finding #1 — Session persistence & cold-start relay auto-connect', () {
+  group('Finding #1 — Account persistence & explicit Home connection', () {
     test('IdentityService normalizes mixed-case stored Amber pubkeys',
         () async {
       final upperPub = _pubkeyOf(_senderSk).toUpperCase();
@@ -330,19 +330,20 @@ void main() {
     });
 
     testWidgets(
-        'cold-starting MolStrApp with an active identity auto-connects Home feed',
+        'cold start keeps Home connect prompt even with identity and saved session',
         (tester) async {
       final mePub = _pubkeyOf(_senderSk);
       final friendPub = _pubkeyOf(_friendSk);
       final note = NostrEvent.sign(
         privateKeyHex: _friendSk,
         kind: 1,
-        content: 'Auto-loaded note after cold restart',
+        content: 'Manually loaded note after cold restart',
         createdAt: 1700000100,
       );
 
       SharedPreferences.setMockInitialValues({
         'onboarding.introDone': true,
+        'molstr.home.connected': true,
       });
       final prefs = await SharedPreferences.getInstance();
       final tor = TorProxyService(preferences: prefs);
@@ -376,10 +377,17 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
-      expect(find.text('Connect & load recent notes'), findsNothing);
-      expect(find.text('Auto-loaded note after cold restart'), findsOneWidget);
+      expect(find.text('Connect & load recent notes'), findsOneWidget);
+      expect(
+          find.text('Manually loaded note after cold restart'), findsNothing);
+      // The profile tab may load independently. This assertion concerns Home.
+      expect(relayService.fetchFeedCalls, 0);
+      await tester.tap(find.text('Connect & load recent notes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(
+          find.text('Manually loaded note after cold restart'), findsOneWidget);
       expect(relayService.fetchFeedCalls, greaterThanOrEqualTo(1));
-      expect(prefs.getBool('molstr.home.connected'), isTrue);
 
       // Unmount MolStrApp cleanly so LiveSubscription/Notifications timers cancel.
       await tester.pumpWidget(const SizedBox.shrink());
@@ -893,7 +901,8 @@ void main() {
   });
 
   group('Finding #7 — Note publish retry & cached signed-event reuse', () {
-    test('RelayService.publishEvent automatically retries transient socket drop',
+    test(
+        'RelayService.publishEvent automatically retries transient socket drop',
         () async {
       var connections = 0;
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

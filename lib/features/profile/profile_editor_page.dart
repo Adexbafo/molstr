@@ -381,8 +381,8 @@ class _ProfileEditorPageState extends State<ProfileEditorPage> {
                 _field('Picture URL', _picture, 'https://…/avatar.png'),
                 _field('Banner URL', _banner, 'https://…/banner.png'),
                 _field('NIP-05 identifier', _nip05, 'molstr@rizful.com'),
-                _field('Lightning address (lud16)', _lud16,
-                    'molstr@rizful.com'),
+                _field(
+                    'Lightning address (lud16)', _lud16, 'molstr@rizful.com'),
                 _field('Monero address', _monero, '4… or 8…'),
                 const SizedBox(height: 8),
                 Theme(

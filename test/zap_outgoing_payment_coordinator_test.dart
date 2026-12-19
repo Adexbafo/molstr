@@ -596,10 +596,12 @@ void main() {
     fixedEpoch * 1000,
     isUtc: true,
   );
+  TestWidgetsFlutterBinding.ensureInitialized();
   HttpOverrides? savedHttpOverrides;
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
     savedHttpOverrides = HttpOverrides.current;
   });
 
@@ -608,7 +610,7 @@ void main() {
   });
 
   test(
-    'dark/unwired guard and production constructor: no other lib/ file imports coordinator and uninstalled TorProxyService or unsafe relays fail closed',
+    'explicit integration allowlist and production constructor and uninstalled TorProxyService or unsafe relays fail closed',
     () async {
       final libDir = Directory('lib');
       var coordinatorFileCount = 0;
@@ -621,16 +623,24 @@ void main() {
             coordinatorFileCount++;
             continue;
           }
+          if ({
+            'lib/core/payments/guarded_nwc_runtime.dart',
+            'lib/ui/payments/connected_zap_sheet.dart',
+          }.contains(normalized)) {
+            continue;
+          }
           final content = entity.readAsStringSync();
           expect(
             content,
             isNot(contains('zap_outgoing_payment_coordinator.dart')),
-            reason: '$normalized must not wire coordinator into app/UI yet',
+            reason:
+                '$normalized is outside the explicit coordinator integration allowlist',
           );
           expect(
             content,
             isNot(contains('OutgoingZapPaymentCoordinator')),
-            reason: '$normalized must not reference coordinator yet',
+            reason:
+                '$normalized must use the explicit guarded runtime, not create a payment coordinator',
           );
         }
       }
@@ -1552,7 +1562,8 @@ void main() {
       // Restore sender A, test A -> B -> A revision bump during signing.
       identity.activeSecretHex = _senderSecretA;
       identity.beforeSignReturn = () async {
-        coordinator.notifySignerChanged();
+        await identity.switchAccount(bip340.getPublicKey(_senderSecretB));
+        await identity.switchAccount(bip340.getPublicKey(_senderSecretA));
       };
       final bouncedSigner = await coordinator.execute(
         coordinator.issueAction(),
@@ -1594,6 +1605,28 @@ void main() {
         OutgoingZapStopReason.walletUnavailableOrChanged,
       );
       await nwcStore.saveEncryption(senderA, NwcEncryption.nip44V2);
+
+      // A different NwcStore instance mutating A -> B -> A still invalidates
+      // the production process-wide fence, even if final values look equal.
+      identity.beforeSignReturn = () async {
+        final other = NwcStore(secretStorage: _MemoryNwcSecretStorage());
+        await other.saveEncryption(senderA, NwcEncryption.nip04);
+        await other.saveEncryption(senderA, NwcEncryption.nip44V2);
+      };
+      final bouncedWallet = await coordinator.execute(
+        coordinator.issueAction(),
+        OutgoingZapPaymentRequest(
+          target: target,
+          configuredRelays: relays,
+          amountMsats: 21000,
+          expectedRecipientProfile: profile,
+        ),
+      );
+      expect(bouncedWallet.status,
+          OutgoingZapPaymentStatus.stoppedBeforeReservation);
+      expect(bouncedWallet.stopReason,
+          OutgoingZapStopReason.walletUnavailableOrChanged);
+      expect(walletRelay.socketsOpened, 0);
 
       // C. Tor routing generation bumps during external signing -> stops!
       identity.beforeSignReturn = () async {
