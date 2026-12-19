@@ -19,6 +19,58 @@ External-wallet invoices have account/route/expiry handoff guards and explicit
 acknowledgment before exposing provider-proxied, non-request-committed invoices.
 No automatic wallet launch retry or spending fallback is added.
 
+## External Lightning wallet handoff
+
+`ZapSheet` now requires a separate **Open external Lightning wallet?** confirmation
+before platform dispatch. The scrollable review snapshots the recipient name,
+Lightning address, public key, optional note ID, exact sats amount, commitment
+category and full verified invoice. It explains that the external wallet is
+outside MolStr's Tor routing and that opening it is not payment confirmation.
+Recipient identity and fees must still be independently checked in that wallet.
+Provider-proxied invoices still require the existing explicit acknowledgment;
+confirmation does not upgrade them to request-committed invoices or connected-
+wallet authority. Standard tips do not promise a Nostr zap receipt.
+
+The displayed invoice is tied to the sender's credential mutation generation,
+including pending mutations and A→B→A changes, as well as existing account,
+routing and expiry checks. After confirmation, the same immutable handoff and
+current account/context are rechecked after asynchronous reads and immediately
+before the platform call. Queued launch/copy callbacks cannot use a replacement
+handoff, even if its invoice text is identical. Recipient/view/service changes
+invalidate undispatched invoice context; lifecycle interruptions at any observed
+non-resumed state, including inactive-only, retire a displayed invoice and its
+pending confirmation authority. An already-open review may still show its
+captured invoice text until dismissed; it is not renewed authority, and the
+post-dialog checks reject dispatch from an invalidated context.
+
+Loading/signing is not blanket-cancelled on focus loss, since Amber can open an
+activity. A signer interruption returning to resumed before quote completion can
+continue; a quote completing while MolStr is non-foreground is not exposed and
+is not silently revived on return. Existing provider requests may still finish;
+this is a manual-presentation/dispatch gate, not a promise to cancel every
+background HTTP/signing operation. Amber/Orbot timing still needs device testing.
+
+A sheet owns **at most one platform launch attempt**, consumed before dispatch
+whether the launcher returns true, false or throws. Its invoice QR/text/copy and
+further request/connected-wallet actions disappear, the local invoice timer is
+cancelled, and it remains terminal across parent updates and lifecycle events.
+A persistent message says payment is unconfirmed and to check wallet history
+before closing and deliberately starting another request. Cancel before launch
+is inert and does not consume the invoice or request another one. Stale launch
+completion notices are not attributed to changed/disposed context. Clipboard
+failures are handled without wallet launch; a write already handed to the
+platform cannot be recalled, but queued stale writes are rejected.
+
+This is a **local sheet-instance safeguard**, not a durable/global duplicate-
+payment journal. Copying/scanning an invoice, reopening a new sheet or actions
+in another app are outside the one-shot launch guard. MolStr does not know
+whether an external payment occurred. No automatic retry, settlement badge,
+provider polling, spending fallback, new invoice-validation algorithm or extra
+NWC permission is added. The connected-wallet coordinator and its permanent
+journal are unchanged. Tests use existing public invoice/request fixtures,
+injected launch functions and mocked clipboard operations; they do not launch
+a real wallet or authorize payment.
+
 ## Explicit connected-wallet integration
 
 `ConnectedZapSheet` is the only spending UI. It is separate from external invoice

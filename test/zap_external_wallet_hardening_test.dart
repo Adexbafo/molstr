@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:molstr/ui/theme/app_theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:molstr/core/network/tor_proxy_service.dart';
 import 'package:molstr/core/nostr/identity_service.dart';
@@ -105,6 +107,13 @@ class _FixtureIdentityService extends IdentityService {
   });
 
   String? activePubkey;
+  int credentialGeneration = 0;
+  bool mutatingCredentials = false;
+  Future<void> Function()? beforeRead;
+  @override
+  int get mutationGeneration => credentialGeneration;
+  @override
+  bool get isMutatingCredentials => mutatingCredentials;
   final Future<NostrEvent> Function({
     required int kind,
     required String content,
@@ -113,6 +122,7 @@ class _FixtureIdentityService extends IdentityService {
 
   @override
   Future<Identity?> currentIdentity() async {
+    if (beforeRead != null) await beforeRead!();
     final pk = activePubkey;
     if (pk == null) return null;
     return Identity(pubkey: pk, npub: Nip19.npubFromHex(pk));
@@ -126,6 +136,111 @@ class _FixtureIdentityService extends IdentityService {
     int? createdAt,
   }) =>
       onSign(kind: kind, content: content, tags: tags);
+}
+
+class _HandoffHarness {
+  _HandoffHarness(this.identity, this.lookup);
+  final _FixtureIdentityService identity;
+  final _StubLookup lookup;
+  final launches = <Uri>[];
+  int generation = 0;
+  bool routeReady = true;
+  DateTime clock =
+      DateTime.fromMillisecondsSinceEpoch(1700000100000, isUtc: true);
+}
+
+Future<_HandoffHarness> _mountHandoff(
+  WidgetTester tester, {
+  Future<bool> Function(Uri)? launch,
+  ValueNotifier<String>? name,
+  bool proxied = false,
+  Future<void> Function()? signingInterruption,
+  Size size = const Size(1200, 1800),
+  double textScale = 1,
+}) async {
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    tester.view.reset();
+  });
+  final identity = _FixtureIdentityService(
+      activePubkey: _senderPubkey,
+      onSign: ({required kind, required content, required tags}) async {
+        await signingInterruption?.call();
+        return _fixtureEvent('request.json');
+      });
+  final lookup = _StubLookup(
+    onDiscovery: (_) => _immediateResponse(200, {
+      'callback': 'https://callback.example.net/lnurlp/alice/pay',
+      'minSendable': 1000,
+      'maxSendable': 1000000,
+      'metadata': '[]',
+      'allowsNostr': true,
+      'nostrPubkey': 'ab' * 32,
+    }),
+    onCallback: (
+            {required callback, required amountMsats, required requestJson}) =>
+        _immediateResponse(200, {
+      'pr':
+          _readFixture(proxied ? 'wrong-description.txt' : 'invoice.txt').trim()
+    }),
+  );
+  final harness = _HandoffHarness(identity, lookup);
+  final relay = RelayService();
+  Widget sheet(String recipient) => ZapSheet(
+        recipientName: recipient,
+        recipientLud16: 'alice@zaptest.example.org',
+        recipientPubkeyHex: _recipientPubkey,
+        noteEvent: _fixtureEvent('target.json'),
+        relays: const ['wss://relay.example.com'],
+        identityService: identity,
+        relayService: relay,
+        discoveryLookupOverride: lookup,
+        callbackLookupOverride: lookup,
+        routingGenerationOverride: () => harness.generation,
+        isRouteReadyOverride: () => harness.routeReady,
+        clockOverride: () => harness.clock,
+        openWallet: (uri) async {
+          harness.launches.add(uri);
+          return launch == null ? true : await launch(uri);
+        },
+      );
+  await tester.pumpWidget(MaterialApp(
+    theme: MolStrTheme.forPreset(MolStrPreset.paper, MolStrFont.inter),
+    builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!),
+    home: Scaffold(
+        body: name == null
+            ? sheet('Alice')
+            : ValueListenableBuilder<String>(
+                valueListenable: name,
+                builder: (_, value, child) => sheet(value))),
+  ));
+  await tester.tap(find.text('21'));
+  await tester.pump();
+  await tester.ensureVisible(find.text('Get Lightning invoice'));
+  await tester.tap(find.text('Get Lightning invoice'));
+  await tester.pumpAndSettle();
+  return harness;
+}
+
+Finder get _handoffButton => find.widgetWithText(FilledButton, 'Open wallet');
+Future<void> _reviewHandoff(WidgetTester tester) async {
+  await tester.ensureVisible(_handoffButton);
+  await tester.tap(_handoffButton);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _allowHandoff(WidgetTester tester) async {
+  await _reviewHandoff(tester);
+  await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: _handoffButton));
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -938,6 +1053,319 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+      'external Lightning launch requires review; cancellation is inert',
+      (tester) async {
+    final h = await _mountHandoff(tester);
+    await _reviewHandoff(tester);
+    expect(h.launches, isEmpty);
+    expect(find.text('Open external Lightning wallet?'), findsOneWidget);
+    final dialog = find.byType(AlertDialog);
+    expect(find.descendant(of: dialog, matching: find.text(validInvoice)),
+        findsOneWidget);
+    expect(find.text('Amount: 21 sats'), findsOneWidget);
+    expect(find.text('Recipient: Alice'), findsOneWidget);
+    expect(find.text('alice@zaptest.example.org'), findsOneWidget);
+    expect(
+        find.text('Recipient public key: $_recipientPubkey'), findsOneWidget);
+    expect(find.text('Note: ${targetNote.id}'), findsOneWidget);
+    expect(find.textContaining('outside MolStr’s Tor routing'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(h.launches, isEmpty);
+    expect(find.byType(MolStrQrBox), findsOneWidget);
+    expect(h.lookup.callbackCalls, 1);
+  });
+  for (final outcome in ['opened', 'false', 'unknown']) {
+    testWidgets('Lightning $outcome launch consumes the whole sheet',
+        (tester) async {
+      final h = await _mountHandoff(tester, launch: (_) async {
+        if (outcome == 'unknown') throw StateError('unknown launch');
+        return outcome == 'opened';
+      });
+      final staleLaunch =
+          tester.widget<FilledButton>(_handoffButton).onPressed!;
+      final staleCopy = tester
+          .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Copy'))
+          .onPressed!;
+      await _allowHandoff(tester);
+      expect(h.launches, hasLength(1));
+      expect(h.launches.single.scheme, 'lightning');
+      expect(h.launches.single.path, validInvoice);
+      expect(find.byType(MolStrQrBox), findsNothing);
+      expect(find.text(validInvoice), findsNothing);
+      expect(find.textContaining('Wallet handoff already attempted'),
+          findsOneWidget);
+      staleLaunch();
+      staleCopy();
+      await tester.pumpAndSettle();
+      expect(h.launches, hasLength(1));
+      expect(h.lookup.callbackCalls, 1);
+      expect(find.text('Get Lightning invoice'), findsNothing);
+    });
+  }
+  for (final change in [
+    'routing',
+    'unready-route',
+    'account',
+    'credential-ABA',
+    'mutating',
+    'expiry',
+    'inactive-only',
+    'recipient'
+  ]) {
+    testWidgets('Lightning confirmation rejects $change change',
+        (tester) async {
+      final name = ValueNotifier('Alice');
+      addTearDown(name.dispose);
+      final h = await _mountHandoff(tester, name: name);
+      await _reviewHandoff(tester);
+      switch (change) {
+        case 'routing':
+          h.generation++;
+        case 'unready-route':
+          h.routeReady = false;
+        case 'account':
+          h.identity.activePubkey = 'ab' * 32;
+        case 'credential-ABA':
+          h.identity.credentialGeneration += 2;
+        case 'mutating':
+          h.identity.mutatingCredentials = true;
+        case 'expiry':
+          h.clock = h.clock.add(const Duration(days: 1));
+        case 'inactive-only':
+          tester.binding
+              .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          tester.binding
+              .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        case 'recipient':
+          name.value = 'Different recipient context';
+      }
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(
+          of: find.byType(AlertDialog), matching: _handoffButton));
+      await tester.pumpAndSettle();
+      expect(h.launches, isEmpty);
+      expect(h.lookup.callbackCalls, 1);
+      expect(find.byType(MolStrQrBox), findsNothing);
+    });
+  }
+  testWidgets('rapid Lightning callbacks create only one confirmation',
+      (tester) async {
+    final h = await _mountHandoff(tester);
+    final launch = tester.widget<FilledButton>(_handoffButton).onPressed!;
+    launch();
+    launch();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.descendant(
+        of: find.byType(AlertDialog), matching: _handoffButton));
+    await tester.pumpAndSettle();
+    expect(h.launches, hasLength(1));
+  });
+  testWidgets(
+      'pending Lightning dispatch stays consumed through parent update and disposal',
+      (tester) async {
+    final pending = Completer<bool>();
+    final name = ValueNotifier('Alice');
+    addTearDown(name.dispose);
+    final h =
+        await _mountHandoff(tester, name: name, launch: (_) => pending.future);
+    await _allowHandoff(tester);
+    name.value = 'Updated context';
+    await tester.pumpAndSettle();
+    expect(find.text('Get Lightning invoice'), findsNothing);
+    expect(find.byType(MolStrQrBox), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    pending.completeError(StateError('unknown after disposal'));
+    await tester.pumpAndSettle();
+    expect(h.launches, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets(
+      'late Lightning launch result is not attributed to new recipient context',
+      (tester) async {
+    final pending = Completer<bool>();
+    final name = ValueNotifier('Alice');
+    addTearDown(name.dispose);
+    final h =
+        await _mountHandoff(tester, name: name, launch: (_) => pending.future);
+    await _allowHandoff(tester);
+    name.value = 'Updated context';
+    await tester.pumpAndSettle();
+    pending.completeError(StateError('unknown old context'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Wallet launch outcome unknown'), findsNothing);
+    expect(h.launches, hasLength(1));
+  });
+  testWidgets(
+      'queued Lightning callbacks cannot use a replaced invoice authority',
+      (tester) async {
+    final h = await _mountHandoff(tester);
+    final oldLaunch = tester.widget<FilledButton>(_handoffButton).onPressed!;
+    final oldCopy = tester
+        .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Copy'))
+        .onPressed!;
+    h.generation++;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    final writes = <Object?>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') writes.add(call.arguments);
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    oldLaunch();
+    oldCopy();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(writes, isEmpty);
+    expect(h.launches, isEmpty);
+    expect(h.lookup.callbackCalls, 2); // Explicit Retry only.
+  });
+  testWidgets(
+      'proxied Lightning handoff retains acknowledgment and commitment warning',
+      (tester) async {
+    final h = await _mountHandoff(tester, proxied: true);
+    expect(tester.widget<FilledButton>(_handoffButton).onPressed, isNull);
+    await tester.ensureVisible(find.byType(Checkbox));
+    await tester.tap(find.byType(Checkbox));
+    await tester.pumpAndSettle();
+    await _reviewHandoff(tester);
+    expect(find.textContaining('Provider-proxied invoice: not committed'),
+        findsOneWidget);
+    expect(h.launches, isEmpty);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+  });
+  testWidgets(
+      'signer focus interruption returning resumed still permits invoice review',
+      (tester) async {
+    final h = await _mountHandoff(tester, signingInterruption: () async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+    expect(find.byType(MolStrQrBox), findsOneWidget);
+    await _reviewHandoff(tester);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(h.launches, isEmpty);
+    expect(h.lookup.callbackCalls, 1);
+  });
+  testWidgets(
+      'quote completing while backgrounded never becomes a live invoice on return',
+      (tester) async {
+    final h = await _mountHandoff(tester, signingInterruption: () async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    });
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.byType(MolStrQrBox), findsNothing);
+    expect(find.textContaining('Account or routing changed'), findsOneWidget);
+    expect(h.launches, isEmpty);
+    expect(h.lookup.callbackCalls, 1);
+  });
+  testWidgets('Lightning clipboard failure is handled without wallet launch',
+      (tester) async {
+    final h = await _mountHandoff(tester);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        throw PlatformException(code: 'clipboard-unavailable');
+      }
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(find.text('Copy'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not copy the invoice'), findsOneWidget);
+    expect(h.launches, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets(
+      'account mutation during asynchronous Lightning copy check prevents clipboard write',
+      (tester) async {
+    final h = await _mountHandoff(tester);
+    final pending = Completer<void>();
+    h.identity.beforeRead = () => pending.future;
+    final writes = <Object?>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') writes.add(call.arguments);
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(find.text('Copy'));
+    await tester.pump();
+    h.identity.credentialGeneration++;
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(writes, isEmpty);
+    expect(h.launches, isEmpty);
+  });
+  testWidgets('Lightning confirmation fits compact phone and enlarged text',
+      (tester) async {
+    final h = await _mountHandoff(tester,
+        size: const Size(320, 900), textScale: 1.24);
+    await _reviewHandoff(tester);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(h.launches, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+  for (final change in ['credential', 'routing']) {
+    testWidgets(
+        'Lightning final asynchronous account check rejects $change race',
+        (tester) async {
+      final h = await _mountHandoff(tester);
+      await _reviewHandoff(tester);
+      final pending = Completer<void>();
+      h.identity.beforeRead = () => pending.future;
+      await tester.tap(find.descendant(
+          of: find.byType(AlertDialog), matching: _handoffButton));
+      await tester.pump();
+      if (change == 'credential') {
+        h.identity.credentialGeneration++;
+      } else {
+        h.generation++;
+      }
+      pending.complete();
+      await tester.pumpAndSettle();
+      expect(h.launches, isEmpty);
+      expect(h.lookup.callbackCalls, 1);
+    });
+  }
+  testWidgets(
+      'revoking proxied acknowledgment invalidates an open Lightning confirmation',
+      (tester) async {
+    final h = await _mountHandoff(tester, proxied: true);
+    await tester.tap(find.byType(Checkbox));
+    await tester.pumpAndSettle();
+    final acknowledgment = tester
+        .widget<CheckboxListTile>(find.byType(CheckboxListTile))
+        .onChanged!;
+    await _reviewHandoff(tester);
+    acknowledgment(false);
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+        of: find.byType(AlertDialog), matching: _handoffButton));
+    await tester.pumpAndSettle();
+    expect(h.launches, isEmpty);
+    expect(find.byType(MolStrQrBox), findsNothing);
+  });
 }
 
 class _StubSetup {
