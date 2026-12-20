@@ -121,3 +121,27 @@ settings or merges are changed by applying this patch.
 
 See [Android channels](android-build-channels.md),
 [release signing](release-signing.md), and [launcher setup](launcher-setup.md).
+
+
+## Linux development identity and shared storage
+
+Linux debug/profile builds use **MolStr Dev / MolStr Profile** in the in-app
+identity, development ribbon, notification title and Help & About. Release mode
+uses MolStr. About separates the runtime build label from actual platform
+app-name/package metadata, which may remain `molstr` on Linux. The native
+window title, desktop-menu entry, executable name and GTK application ID remain
+unchanged in this increment.
+
+**This is branding, not a Linux installation channel.** All Linux modes still
+share the same user's MolStr preferences, keyring and application-data namespace.
+Onboarding/About explicitly warn of this for development builds. Android keeps
+its existing separate debug/profile package/data policy. No namespace migration,
+keyring rename, launcher replacement, release signing change or automatic data
+reset is part of this source patch. A separate bundle path alone does not isolate
+Linux data. Use a separate full OS test-user session/VM for isolation, or record
+an explicitly accepted in-place test on disposable data.
+
+Device observations at the preceding baseline are recorded in
+`device-checkpoint-2539b79.md`; they are user-reported acceptance, not security
+audit or source/binary attestation. New source changes need new validation and
+a later approved build before they can appear in installed applications.

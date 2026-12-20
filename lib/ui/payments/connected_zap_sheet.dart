@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:molstr_bolt11/molstr_bolt11.dart';
 
 import '../../core/network/tor_proxy_service.dart';
@@ -41,6 +42,8 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
   bool _consent = false;
   bool _foreground = true;
   bool _provisioning = false;
+  bool _contextRetired = false;
+  late final List<String> _initialRelays;
   int _generation = 0;
   String _status = '';
   OutgoingZapAction? _action;
@@ -48,14 +51,42 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _initialRelays = List<String>.unmodifiable(widget.relays);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     widget.routing.addRoutingListener(_routeChanged);
   }
 
-  void _routeChanged() {
+  void _retireContext() {
     _generation++;
+    _contextRetired = true;
+    _consent = false;
     _action?.cancel();
     if (mounted) {
-      setState(() => _status = 'Routing changed. Close and review again.');
+      setState(() => _status = _spent
+          ? 'Payment context changed after an attempt started. Check the original '
+              'wallet history; cancellation cannot undo a request already sent. '
+              'Do NOT repeat this payment. Close and review again only for a different payment.'
+          : 'Payment review context changed. Close and review again.');
+    }
+  }
+
+  void _routeChanged() => _retireContext();
+
+  @override
+  void didUpdateWidget(covariant ConnectedZapSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.routing, widget.routing)) {
+      oldWidget.routing.removeRoutingListener(_routeChanged);
+      widget.routing.addRoutingListener(_routeChanged);
+    }
+    if (oldWidget.target.id != widget.target.id ||
+        oldWidget.target.pubkey != widget.target.pubkey ||
+        !listEquals(_initialRelays, widget.relays) ||
+        !identical(oldWidget.identityService, widget.identityService) ||
+        !identical(oldWidget.relayService, widget.relayService) ||
+        !identical(oldWidget.routing, widget.routing)) {
+      _retireContext();
     }
   }
 
@@ -83,7 +114,12 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
   }
 
   Future<void> _pay() async {
-    if (_busy || _spent || !_consent || !_foreground) return;
+    if (_busy || _spent || _contextRetired || !_consent || !_foreground) return;
+    // A caller may mutate a shared list without rebuilding the parent first.
+    if (!listEquals(_initialRelays, widget.relays)) {
+      _retireContext();
+      return;
+    }
     final sats = int.tryParse(_amount.text.trim());
     if (sats == null || sats < 1 || sats > 2100000000000000) {
       setState(() => _status = 'Enter a positive whole-satoshi amount.');
@@ -98,24 +134,36 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
       _status = 'Preparing local safeguards and signed profile review…';
     });
     final generation = ++_generation;
-    final signerGeneration = widget.identityService.mutationGeneration;
+    final identityService = widget.identityService;
+    final relayService = widget.relayService;
+    final routing = widget.routing;
+    final target = widget.target;
+    final configuredRelays = List<String>.unmodifiable(widget.relays);
+    final signerGeneration = identityService.mutationGeneration;
     final walletGeneration = _store.mutationGeneration;
-    final routeGeneration = widget.routing.routingGeneration;
+    final routeGeneration = routing.routingGeneration;
     final reviewedAt = Stopwatch()..start();
     bool current() =>
         mounted &&
+        !_contextRetired &&
         generation == _generation &&
+        identical(identityService, widget.identityService) &&
+        identical(relayService, widget.relayService) &&
+        identical(routing, widget.routing) &&
+        target.id == widget.target.id &&
+        target.pubkey == widget.target.pubkey &&
+        listEquals(configuredRelays, widget.relays) &&
         _foreground &&
-        !widget.identityService.isMutatingCredentials &&
+        !identityService.isMutatingCredentials &&
         !_store.isMutatingCredentials &&
-        widget.identityService.mutationGeneration == signerGeneration &&
+        identityService.mutationGeneration == signerGeneration &&
         _store.mutationGeneration == walletGeneration &&
-        widget.routing.routingGeneration == routeGeneration &&
+        routing.routingGeneration == routeGeneration &&
         reviewedAt.elapsed < const Duration(minutes: 2);
     try {
       if (!current() ||
-          !widget.routing.isInstalled ||
-          (widget.routing.config.enabled && !widget.routing.isSupported)) {
+          !routing.isInstalled ||
+          (routing.config.enabled && !routing.isSupported)) {
         return;
       }
       if (probeBolt11NativeRuntime() != Bolt11NativeRuntimeStatus.ready ||
@@ -123,7 +171,7 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
         throw StateError(
             'Native signature verifier or SQLite unavailable. Nothing was sent.');
       }
-      final identity = await widget.identityService.currentIdentity();
+      final identity = await identityService.currentIdentity();
       if (!current() || identity == null) return;
       final wallet = await _store.load(identity.pubkey);
       if (!current()) return;
@@ -131,9 +179,9 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
         throw StateError('Connect an NWC wallet in Wallet first.');
       }
       final runtime = await GuardedNwcRuntime.obtain(
-          identityService: widget.identityService,
-          routing: widget.routing,
-          relayService: widget.relayService);
+          identityService: identityService,
+          routing: routing,
+          relayService: relayService);
       if (!current()) return;
       var opened = await runtime.continuity.openExisting();
       if (!current()) return;
@@ -170,18 +218,18 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
         throw StateError(
             'Safety journal unavailable or continuity broken. Payments blocked. Do not delete/reset its files.');
       }
-      final query = await widget.relayService.queryEvents({
+      final query = await relayService.queryEvents({
         'kinds': [0],
-        'authors': [widget.target.pubkey],
+        'authors': [target.pubkey],
         'limit': 32,
-      }, widget.relays).timeout(const Duration(seconds: 28));
+      }, configuredRelays).timeout(const Duration(seconds: 28));
       if (!current()) return;
       if (!query.reachedRelay) {
         throw StateError('No relay answered. Nothing was paid.');
       }
       final selected = await selectObservedZapProfiles(
-          authors: {widget.target.pubkey}, observed: query.events);
-      final profileEvent = selected.profiles[widget.target.pubkey];
+          authors: {target.pubkey}, observed: query.events);
+      final profileEvent = selected.profiles[target.pubkey];
       if (!current() ||
           !selected.inputWithinLimits ||
           selected.blockedAuthors.isNotEmpty ||
@@ -205,7 +253,7 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
           context: context,
           builder: (context) => AlertDialog(
                 title: Text('Pay $sats sats once?'),
-                content: Text('Recipient key: ${widget.target.pubkey}\n'
+                content: Text('Recipient key: ${target.pubkey}\n'
                     'Signed profile address: ${profile.lud16}\n'
                     'Wallet service key: ${wallet.walletPubkey}\n\n'
                     'This sends an irreversible payment request using your connected wallet. '
@@ -223,7 +271,7 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
                 ],
               ));
       if (confirmed != true || !current()) return;
-      final active = await widget.identityService.currentIdentity();
+      final active = await identityService.currentIdentity();
       if (!current() || active?.pubkey != identity.pubkey) return;
       _action = runtime.coordinator.issueAction();
       setState(() {
@@ -234,8 +282,8 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
       final outcome = await runtime.coordinator.execute(
           _action!,
           OutgoingZapPaymentRequest(
-            target: widget.target,
-            configuredRelays: List.of(widget.relays),
+            target: target,
+            configuredRelays: List.of(configuredRelays),
             amountMsats: sats * 1000,
             expectedSenderPubkey: identity.pubkey,
             expectedRecipientProfile: profileEvent,
@@ -244,7 +292,9 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
             callbackTimeout: const Duration(seconds: 15),
             walletResponseTimeout: const Duration(seconds: 30),
           ));
-      if (!mounted) return;
+      // Keep an old attempt's result from being attributed to a replacement
+      // recipient/service. Its coordinator still classifies the original work.
+      if (!mounted || _contextRetired) return;
       setState(() => _status = switch (outcome.status) {
             OutgoingZapPaymentStatus.matchingPreimageObserved =>
               'Wallet returned an authenticated matching preimage. Check wallet history. This is not an automatic receipt badge.',
@@ -258,7 +308,7 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
               'This action was already consumed. No repeat was sent.',
           });
     } catch (error) {
-      if (mounted) {
+      if (mounted && !_contextRetired) {
         setState(() => _status = _spent
             ? 'Payment outcome unavailable. Treat as UNKNOWN. Do NOT retry; check wallet history.'
             : error is StateError
@@ -289,19 +339,21 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
                   'Never retry an uncertain payment. A lost reply does not mean it failed.'),
               TextField(
                   controller: _amount,
-                  enabled: !_busy && !_spent,
+                  enabled: !_busy && !_spent && !_contextRetired,
                   keyboardType: TextInputType.number,
                   decoration:
                       const InputDecoration(labelText: 'Whole satoshis')),
               CheckboxListTile(
                   value: _consent,
-                  onChanged: _busy || _spent
+                  onChanged: _busy || _spent || _contextRetired
                       ? null
                       : (v) => setState(() => _consent = v ?? false),
                   title: const Text(
                       'I understand the privacy and no-retry rules. No external invoice for this payment is pending.')),
               FilledButton(
-                  onPressed: !_busy && !_spent && _consent ? _pay : null,
+                  onPressed: !_busy && !_spent && !_contextRetired && _consent
+                      ? _pay
+                      : null,
                   child: Text(_busy
                       ? (_provisioning ? 'Journal confirmation…' : 'Working…')
                       : 'Review connected-wallet zap')),

@@ -43,10 +43,9 @@ class GettingStartedPage extends StatelessWidget {
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 12),
-                    if (identity?.isAndroidDevelopment == true) ...[
+                    if (identity?.developmentNotice != null) ...[
                       Text(
-                        'Development build — separate local data. Not a public release. '
-                        'Your existing MolStr installation is not migrated or replaced.',
+                        identity!.developmentNotice!,
                         style: theme.textTheme.bodyMedium,
                         textAlign: TextAlign.center,
                       ),

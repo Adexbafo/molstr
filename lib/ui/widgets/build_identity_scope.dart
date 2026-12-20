@@ -18,7 +18,8 @@ class BuildIdentityScope extends InheritedWidget {
   @override
   bool updateShouldNotify(BuildIdentityScope oldWidget) =>
       identity.mode != oldWidget.identity.mode ||
-      identity.isAndroid != oldWidget.identity.isAndroid;
+      identity.isAndroid != oldWidget.identity.isAndroid ||
+      identity.isLinux != oldWidget.identity.isLinux;
 }
 
 class BuildIdentityFrame extends StatelessWidget {
@@ -30,7 +31,7 @@ class BuildIdentityFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) => BuildIdentityScope(
       identity: identity,
-      child: identity.isAndroidDevelopment
+      child: identity.isDevelopment
           ? Banner(
               message: identity.ribbon,
               location: BannerLocation.topEnd,

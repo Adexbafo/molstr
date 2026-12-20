@@ -1,8 +1,8 @@
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:flutter/foundation.dart' show kReleaseMode, kProfileMode;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/app_build_identity.dart';
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/interactions.dart';
 import '../../core/nostr/nip19.dart';
@@ -33,17 +33,12 @@ const molstrFeedbackNpub =
 Future<String> _installedVersion() async {
   try {
     final info = await PackageInfo.fromPlatform();
-    if (info.version.isEmpty) return 'Version unavailable';
-    final version = info.buildNumber.isEmpty
-        ? info.version
-        : '${info.version} (build ${info.buildNumber})';
-    final mode = kReleaseMode
-        ? 'Release'
-        : kProfileMode
-            ? 'Profile'
-            : 'Debug';
-    // Installed metadata, not a compile-time claim about certificate trust.
-    return '$version\n$mode · ${info.appName}\n${info.packageName}';
+    return AppBuildIdentity.current().describeInstalledBuild(
+      version: info.version,
+      buildNumber: info.buildNumber,
+      installedAppName: info.appName,
+      packageMetadata: info.packageName,
+    );
   } catch (_) {
     return 'Version unavailable';
   }

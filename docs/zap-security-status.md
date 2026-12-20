@@ -19,6 +19,32 @@ External-wallet invoices have account/route/expiry handoff guards and explicit
 acknowledgment before exposing provider-proxied, non-request-committed invoices.
 No automatic wallet launch retry or spending fallback is added.
 
+## Connected-wallet review context
+
+`ConnectedZapSheet` retires the entire sheet's consent when its target,
+identity service, relay service, routing service or configured relay list is
+replaced. The relay-list snapshot also catches in-place mutations, including
+queued callbacks before a parent rebuild. Returning to the original context
+does not re-arm a retired sheet. Route notifications retire consent and the
+route listener is transferred/removed with widget replacement/disposal.
+
+Preparation captures the target, relay list and services before asynchronous
+work. Existing generation/account/wallet/foreground/timeout checks additionally
+bind to that snapshot, rather than rereading replacement widget services.
+Late results/errors from retired context do not overwrite the retirement
+notice or appear as a new recipient's outcome. The sheet initializes its
+foreground state from the lifecycle already observed at mount.
+
+These are UI consent/scope fences, not a replacement for the process-wide
+coordinator, permanent attempt reservations or continuity anchor. Cancellation
+cannot undo a wallet request already published; backend classification continues
+under existing rules. The retired sheet cannot repeat the attempt, and the
+user is directed to the original wallet history. No new permission, spending
+fallback, automatic retry, journal reset, cryptographic change or settlement
+claim is introduced. Amber focus handling is unchanged: non-resumed signing
+activity is not blanket-cancelled. Network/signer work already started may
+finish; this increment does not promise transactional rollback across services.
+
 ## External Lightning acquisition context
 
 `ZapSheet` snapshots the identity service, credential mutation generation,
