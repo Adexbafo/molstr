@@ -43,6 +43,7 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
   bool _foreground = true;
   bool _provisioning = false;
   bool _contextRetired = false;
+  final _reviewInvalidated = ValueNotifier<bool>(false);
   late final List<String> _initialRelays;
   int _generation = 0;
   String _status = '';
@@ -57,17 +58,20 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
     widget.routing.addRoutingListener(_routeChanged);
   }
 
-  void _retireContext() {
+  void _retireContext({bool focusInterrupted = false}) {
     _generation++;
     _contextRetired = true;
     _consent = false;
+    _reviewInvalidated.value = true;
     _action?.cancel();
     if (mounted) {
       setState(() => _status = _spent
           ? 'Payment context changed after an attempt started. Check the original '
               'wallet history; cancellation cannot undo a request already sent. '
               'Do NOT repeat this payment. Close and review again only for a different payment.'
-          : 'Payment review context changed. Close and review again.');
+          : focusInterrupted
+              ? 'Payment review expired when the app lost focus. No wallet payment request was sent. Close and review again.'
+              : 'Payment review context changed. Close and review again.');
     }
   }
 
@@ -93,11 +97,13 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
-    // Amber may open a signing activity. The coordinator permits returning
-    // from that prompt but always rechecks signer/wallet/route generations
-    // before reservation/publication. Cancel only after a true detachment;
-    // backend payment work must continue to classify an uncertain outcome.
-    if (state == AppLifecycleState.detached) {
+    // Before dispatch, losing focus permanently expires this review, even if
+    // the app resumes before an awaited read or dialog callback completes.
+    // Once spent, Amber may legitimately open a signing activity. Do not cancel
+    // that transition or interrupt backend classification of an uncertain send.
+    if (!_foreground && !_spent && (_busy || _consent)) {
+      _retireContext(focusInterrupted: true);
+    } else if (state == AppLifecycleState.detached) {
       _generation++;
       _action?.cancel();
     }
@@ -108,6 +114,7 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
     _generation++;
     _action?.cancel();
     _amount.dispose();
+    _reviewInvalidated.dispose();
     widget.routing.removeRoutingListener(_routeChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -192,23 +199,31 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
         }
         final yes = await showDialog<bool>(
             context: context,
-            builder: (context) => AlertDialog(
-                  title: const Text('Initialize wallet-zap safety journal?'),
-                  content: const Text(
-                      'Only confirm on a genuinely new installation with no earlier wallet-zap state. '
-                      'This creates a permanent local attempt journal and secure-storage continuity anchor. '
-                      'Do not delete, reset or restore older copies of either. Full-device rollback cannot be detected. '
-                      'Missing or mismatched existing state blocks payments; there is no reset button. '
-                      'This step does not pay anything.'),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(context, false),
-                        child: const Text('Cancel')),
-                    FilledButton(
-                        onPressed: () => Navigator.pop(context, true),
-                        child: const Text('New installation: initialize'))
-                  ],
-                ));
+            builder: (context) => ValueListenableBuilder<bool>(
+                valueListenable: _reviewInvalidated,
+                builder: (context, invalidated, child) => AlertDialog(
+                      title:
+                          const Text('Initialize wallet-zap safety journal?'),
+                      content: Text(
+                          '${invalidated ? 'This review expired. Cancel, close and review again.\n\n' : ''}'
+                          'Only confirm on a genuinely new installation with no earlier wallet-zap state. '
+                          'This creates a permanent local attempt journal and secure-storage continuity anchor. '
+                          'Do not delete, reset or restore older copies of either. Full-device rollback cannot be detected. '
+                          'Missing or mismatched existing state blocks payments; there is no reset button. '
+                          'This step does not pay anything.'),
+                      actions: [
+                        TextButton(
+                            onPressed: () => Navigator.pop(context, false),
+                            child: const Text('Cancel')),
+                        FilledButton(
+                            onPressed: invalidated || !current()
+                                ? null
+                                : () {
+                                    if (current()) Navigator.pop(context, true);
+                                  },
+                            child: const Text('New installation: initialize'))
+                      ],
+                    )));
         _provisioning = false;
         if (yes != true || !current()) return;
         opened = await runtime.continuity.provisionFirstTime();
@@ -251,25 +266,33 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
       }
       final confirmed = await showDialog<bool>(
           context: context,
-          builder: (context) => AlertDialog(
-                title: Text('Pay $sats sats once?'),
-                content: Text('Recipient key: ${target.pubkey}\n'
-                    'Signed profile address: ${profile.lud16}\n'
-                    'Wallet service key: ${wallet.walletPubkey}\n\n'
-                    'This sends an irreversible payment request using your connected wallet. '
-                    'Relays may withhold newer profiles; a signed address is not proof of a human identity. '
-                    'The provider and wallet learn payment details. Only an invoice committing the signed zap request is accepted. '
-                    'If the response is lost, payment may still occur. Never retry an uncertain payment; check wallet history. '
-                    'A response/preimage is a wallet assertion, not an automatic badge or independent settlement proof.'),
-                actions: [
-                  TextButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      child: const Text('Cancel')),
-                  FilledButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      child: Text('Pay $sats sats once'))
-                ],
-              ));
+          builder: (context) => ValueListenableBuilder<bool>(
+              valueListenable: _reviewInvalidated,
+              builder: (context, invalidated, child) => AlertDialog(
+                    title: Text('Pay $sats sats once?'),
+                    content: Text(
+                        '${invalidated ? 'This review expired. Cancel, close and review again.\n\n' : ''}'
+                        'Recipient key: ${target.pubkey}\n'
+                        'Signed profile address: ${profile.lud16}\n'
+                        'Wallet service key: ${wallet.walletPubkey}\n\n'
+                        'This sends an irreversible payment request using your connected wallet. '
+                        'Relays may withhold newer profiles; a signed address is not proof of a human identity. '
+                        'The provider and wallet learn payment details. Only an invoice committing the signed zap request is accepted. '
+                        'If the response is lost, payment may still occur. Never retry an uncertain payment; check wallet history. '
+                        'A response/preimage is a wallet assertion, not an automatic badge or independent settlement proof.'),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(context, false),
+                          child: const Text('Cancel')),
+                      FilledButton(
+                          onPressed: invalidated || !current()
+                              ? null
+                              : () {
+                                  if (current()) Navigator.pop(context, true);
+                                },
+                          child: Text('Pay $sats sats once'))
+                    ],
+                  )));
       if (confirmed != true || !current()) return;
       final active = await identityService.currentIdentity();
       if (!current() || active?.pubkey != identity.pubkey) return;

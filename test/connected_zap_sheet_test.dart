@@ -416,4 +416,87 @@ void main() {
     expect(relays.queries, 0);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final interrupted in [
+    AppLifecycleState.inactive,
+    AppLifecycleState.hidden,
+    AppLifecycleState.paused,
+    AppLifecycleState.detached,
+  ]) {
+    for (final pendingRead in [false, true]) {
+      testWidgets(
+          'connected $interrupted expires ${pendingRead ? "pending review" : "consent"} permanently',
+          (tester) async {
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        addTearDown(() => tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final identity = _Identity();
+        final relays = _Relays();
+        final route = _Routing(preferences: prefs);
+        final target = NostrEvent.sign(
+            privateKeyHex: '1' * 64,
+            kind: 1,
+            content: 'focus fixture',
+            createdAt: 1700000000);
+        await tester.pumpWidget(MaterialApp(
+            home: Scaffold(
+                body: ConnectedZapSheet(
+                    target: target,
+                    relays: const ['wss://relay.example'],
+                    identityService: identity,
+                    relayService: relays,
+                    routing: route))));
+        await tester.ensureVisible(find.byType(CheckboxListTile));
+        await tester.tap(find.byType(CheckboxListTile));
+        await tester.pump();
+        final queued =
+            tester.widget<FilledButton>(find.byType(FilledButton)).onPressed!;
+        if (pendingRead) {
+          identity.pending = Completer<Identity?>();
+          queued();
+          await tester.pump();
+          expect(identity.reads, 1);
+        }
+        final transition = <AppLifecycleState>[
+          AppLifecycleState.inactive,
+          if (interrupted != AppLifecycleState.inactive)
+            AppLifecycleState.hidden,
+          if (interrupted == AppLifecycleState.paused ||
+              interrupted == AppLifecycleState.detached)
+            AppLifecycleState.paused,
+          if (interrupted == AppLifecycleState.detached)
+            AppLifecycleState.detached,
+        ];
+        for (final state in transition) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        if (interrupted != AppLifecycleState.detached) {
+          for (final state in transition.reversed.skip(1)) {
+            tester.binding.handleAppLifecycleStateChanged(state);
+          }
+        }
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        queued(); // A callback captured before focus loss cannot re-arm it.
+        identity.pending?.complete(null);
+        await tester.pumpAndSettle();
+        expect(identity.reads, pendingRead ? 1 : 0);
+        expect(relays.queries, 0);
+        expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+            isNull);
+        final consent =
+            tester.widget<CheckboxListTile>(find.byType(CheckboxListTile));
+        expect(consent.value, isFalse);
+        expect(consent.onChanged, isNull);
+        expect(
+            find.textContaining(
+                'Payment review expired when the app lost focus'),
+            findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+  }
 }
