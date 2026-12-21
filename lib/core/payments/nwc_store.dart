@@ -71,21 +71,22 @@ class NwcStore {
         await _secret.write(pubkey, uri.trim());
       });
 
+  /// Read-only lookup. Invalid credentials are unusable, not silently deleted:
+  /// this read may have captured an older value before an explicit save, and
+  /// must never remove that newer connection or invalidate credential fences.
   Future<NwcConnection?> load(String pubkey) async {
     final uri = await _secret.read(pubkey);
     if (uri == null || uri.isEmpty) return null;
     try {
       return NwcConnection.parse(uri);
-    } catch (_) {
-      await _credentialFence.mutate(() => _secret.delete(pubkey));
+    } on FormatException {
       return null;
     }
   }
 
-  Future<bool> isConnected(String pubkey) async {
-    final uri = await _secret.read(pubkey);
-    return uri != null && uri.isEmpty == false;
-  }
+  /// Whether a locally parseable configuration exists, not a live-wallet or
+  /// permission check. Like [load], never repairs or deletes stored data.
+  Future<bool> isConnected(String pubkey) async => await load(pubkey) != null;
 
   Future<void> clear(String pubkey) => _credentialFence.mutate(() async {
         await _secret.delete(pubkey);
