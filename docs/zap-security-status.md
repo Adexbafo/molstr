@@ -153,8 +153,13 @@ backgrounding during an already-confirmed signer prompt may still complete the
 single confirmed attempt. A matching authenticated wallet preimage is an observed
 wallet assertion, not an automatic badge or independent settlement proof.
 
-`ZapRecoveryPage` performs local journal lookup only, with no wallet request or
-payment action. Found and absent rows never authorize retries. Android SQLite,
+`ZapRecoveryPage` performs installation-wide local journal lookup through an
+independent read-only reader, without requiring a signer, connected wallet,
+routing service or payment-runtime initialization. Results identify their exact
+reviewed hash and originally recorded wallet; edits, focus interruption and
+stale caller contexts cannot restore an earlier view. Clear view never clears
+reservations or continuity state. See [recovery read safety](zap-recovery-read-safety.md).
+Found and absent rows never authorize retries. Android SQLite,
 secure storage, Amber/Orbot lifecycle and hardware behavior must still pass
 physical-device acceptance before release. Local continuity anchors cannot detect
 rollback of both stores or an older valid same-anchor journal.
