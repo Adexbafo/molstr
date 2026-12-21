@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show listEquals;
+
+import '../../core/network/tor_proxy_service.dart';
 
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/relay_service.dart';
@@ -31,7 +34,7 @@ class WalletPage extends StatefulWidget {
   State<WalletPage> createState() => _WalletPageState();
 }
 
-class _WalletPageState extends State<WalletPage> {
+class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
   final _store = NwcStore();
   final _uriController = TextEditingController();
 
@@ -45,14 +48,220 @@ class _WalletPageState extends State<WalletPage> {
   bool _canPay = false;
   DateTime? _statusAt;
 
+  bool _foreground = true;
+  bool _retired = false;
+  final _revision = ValueNotifier<int>(0);
+  int _operation = 0;
+  late List<String> _boundRelays;
+  _WalletReview? _view;
+  Identity? _owner;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    _boundRelays = List<String>.unmodifiable(widget.relays);
     _restore();
   }
 
   @override
+  void didUpdateWidget(covariant WalletPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.identityService, widget.identityService) ||
+        !identical(oldWidget.relayService, widget.relayService) ||
+        !listEquals(_boundRelays, widget.relays)) {
+      _retire(deferNotification: true);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground && (_busy || _uriController.text.isNotEmpty)) _retire();
+  }
+
+  void _retire({bool deferNotification = false}) {
+    if (!mounted || _retired) return;
+    _retired = true;
+    // Retirement is synchronous. Only overlay notification is deferred when
+    // the parent is rebuilding; marking a sibling dialog dirty during that
+    // build would violate Flutter's build-phase invariant.
+    if (deferNotification) {
+      final retiredRevision = _revision.value;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _retired && _revision.value == retiredRevision) {
+          _revision.value++;
+        }
+      });
+    } else {
+      _revision.value++;
+    }
+    _uriController.clear();
+    setState(() {
+      _loading = false;
+      _busy = false;
+      _connection = null;
+      _view = null;
+      _owner = null;
+      _info = null;
+      _balanceText = null;
+      _statusAt = null;
+      _canPay = false;
+      _error =
+          'Wallet context changed or review expired. Cancel any dialog, then reload wallet context and review again. '
+          'A storage operation already started may have completed; check the original account. '
+          'Disconnecting does not revoke a credential or cancel a payment.';
+    });
+  }
+
+  void _expire(_WalletReview review) {
+    if (mounted && review.revision == _revision.value) _retire();
+  }
+
+  Future<void> _reloadWalletContext() async {
+    if (!_retired || !_foreground) return;
+    if (_store.isMutatingCredentials ||
+        widget.identityService.isMutatingCredentials) {
+      _message(
+          'Wallet storage or account change is still in progress. Wait before reloading.');
+      return;
+    }
+    _revision.value++;
+    _boundRelays = List<String>.unmodifiable(widget.relays);
+    setState(() {
+      _retired = false;
+      _loading = true;
+      _error = null;
+    });
+    await _restore();
+  }
+
+  bool _current(_WalletReview review,
+          {bool checkWallet = true, bool checkAge = true}) =>
+      mounted &&
+      !_retired &&
+      _foreground &&
+      review.revision == _revision.value &&
+      identical(review.identity, widget.identityService) &&
+      identical(review.relay, widget.relayService) &&
+      listEquals(review.relays, widget.relays) &&
+      !review.identity.isMutatingCredentials &&
+      review.identity.mutationGeneration == review.identityGeneration &&
+      identical(review.routing, TorProxyService.activeInstalledService) &&
+      review.routing?.routingGeneration == review.routingGeneration &&
+      (!checkWallet ||
+          (!_store.isMutatingCredentials &&
+              _store.mutationGeneration == review.walletGeneration)) &&
+      (!checkAge || review.age.elapsed < const Duration(minutes: 2));
+
+  void _require(_WalletReview review) {
+    if (!_current(review)) throw const _WalletReviewExpired();
+  }
+
+  _WalletReview? _begin({bool requireView = false}) {
+    if (!mounted || _busy || _retired) return null;
+    final review = _WalletReview(
+        widget, _store.mutationGeneration, _revision.value, ++_operation);
+    if (!_current(review) ||
+        (requireView &&
+            (_view == null || !_current(_view!, checkAge: false)))) {
+      _retire();
+      return null;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    return review;
+  }
+
+  bool _sameOwner(Identity? a, Identity? b) =>
+      a?.pubkey == b?.pubkey && a?.type == b?.type;
+
+  Future<Identity?> _readIdentity(_WalletReview review,
+      {Identity? expected, bool compare = false}) async {
+    _require(review);
+    final me = await review.identity.currentIdentity();
+    _require(review);
+    if (compare && !_sameOwner(me, expected)) {
+      throw const _WalletReviewExpired();
+    }
+    return me;
+  }
+
+  void _acceptMutation(_WalletReview review, bool committed) {
+    if (!committed ||
+        !_current(review, checkWallet: false) ||
+        _store.isMutatingCredentials ||
+        _store.mutationGeneration != review.walletGeneration + 2) {
+      throw const _WalletReviewExpired();
+    }
+    review.walletGeneration += 2;
+    _view = review;
+  }
+
+  void _finish(_WalletReview review) {
+    if (mounted && !_retired && review.operation == _operation) {
+      setState(() {
+        _busy = false;
+        _loading = false;
+      });
+    }
+  }
+
+  void _failure(_WalletReview review, String message) {
+    if (!mounted || review.revision != _revision.value) return;
+    if (!_current(review)) {
+      _expire(review);
+      return;
+    }
+    setState(() => _error = message);
+  }
+
+  Future<bool> _confirm(_WalletReview review,
+      {required String title,
+      required String content,
+      required String approve}) async {
+    _require(review);
+    final result = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => ValueListenableBuilder<int>(
+              valueListenable: _revision,
+              builder: (ctx, revision, child) {
+                final valid = _current(review);
+                return AlertDialog(
+                  title: Text(title),
+                  content: Text(
+                      '${valid ? '' : 'This review expired. Cancel and reload wallet context.\n\n'}$content'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Cancel')),
+                    FilledButton(
+                        onPressed: !valid
+                            ? null
+                            : () {
+                                if (_current(review)) {
+                                  Navigator.pop(ctx, true);
+                                } else {
+                                  _expire(review);
+                                }
+                              },
+                        child: Text(approve)),
+                  ],
+                );
+              },
+            ));
+    _require(review);
+    return result == true;
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _revision.dispose();
     _uriController.dispose();
     super.dispose();
   }
@@ -63,59 +272,61 @@ class _WalletPageState extends State<WalletPage> {
   }
 
   Future<void> _restore() async {
-    final me = await widget.identityService.currentIdentity();
-    if (me == null) {
-      if (mounted) setState(() => _loading = false);
-      return;
+    final review = _begin();
+    if (review == null) return;
+    var check = false;
+    try {
+      final me = await _readIdentity(review);
+      final connection = me == null ? null : await _store.load(me.pubkey);
+      _require(review);
+      final encryption = me == null
+          ? NwcEncryption.nip44V2
+          : await _store.loadEncryption(me.pubkey);
+      await _readIdentity(review, expected: me, compare: true);
+      _view = review;
+      _owner = me;
+      setState(() {
+        _connection = connection;
+        _encryption = encryption;
+      });
+      check = connection != null;
+    } on _WalletReviewExpired {
+      _expire(review);
+    } catch (_) {
+      _failure(review,
+          'Could not safely load wallet configuration. Reopen Wallet to review it.');
+    } finally {
+      _finish(review);
     }
-    final connection = await _store.load(me.pubkey);
-    final encryption = await _store.loadEncryption(me.pubkey);
-    if (!mounted) return;
-
-    if (connection == null) {
-      setState(() => _loading = false);
-      return;
-    }
-
-    setState(() {
-      _connection = connection;
-      _encryption = encryption;
-      _loading = false;
-    });
-
-    await _checkStatus();
+    if (check && _current(review)) await _checkStatus();
   }
 
   Future<void> _connect() async {
-    if (_busy) return;
+    final review = _begin(requireView: true);
+    if (review == null) return;
     final uri = _uriController.text.trim();
-
-    if (uri.isEmpty) {
-      setState(
-          () => _error = 'Paste a nostr+walletconnect:// connection string.');
-      return;
-    }
-
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-
-    final me = await widget.identityService.currentIdentity();
-    if (!mounted) return;
-    if (me == null) {
-      setState(() {
-        _busy = false;
-        _error = 'Connect a key in Profile to use the wallet.';
-      });
-      return;
-    }
-
+    final infoProbe = widget.infoProbe;
+    var check = false;
     try {
-      final connection = NwcConnection.parse(uri);
-      final probe = await (widget.infoProbe?.call(connection) ??
+      if (uri.isEmpty) {
+        _failure(review, 'Paste a nostr+walletconnect:// connection string.');
+        return;
+      }
+      final me = await _readIdentity(review, expected: _owner, compare: true);
+      if (me == null) {
+        _failure(review, 'Connect a key in Profile to use the wallet.');
+        return;
+      }
+      final NwcConnection connection;
+      try {
+        connection = NwcConnection.parse(uri);
+      } on FormatException catch (error) {
+        _failure(review, error.message);
+        return;
+      }
+      final probe = await (infoProbe?.call(connection) ??
           probeWalletInfo(connection: connection));
-      if (!mounted) return;
+      _require(review);
       if (probe.info == null) {
         final reason = switch (probe.status) {
           NwcInfoProbeStatus.connectionFailed =>
@@ -131,214 +342,203 @@ class _WalletPageState extends State<WalletPage> {
           NwcInfoProbeStatus.found =>
             'The service information was unavailable.',
         };
-        final save = await showDialog<bool>(
-            context: context,
-            builder: (ctx) => AlertDialog(
-                  title: const Text('Wallet not verified'),
-                  content: Text(
-                      '$reason\n\nYou can save this configuration unverified and try a read-only wallet check. Saving does not confirm a working connection or send a payment.'),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(ctx, false),
-                        child: const Text('Cancel')),
-                    FilledButton(
-                        onPressed: () => Navigator.pop(ctx, true),
-                        child: const Text('Save unverified')),
-                  ],
-                ));
-        if (!mounted) return;
-        if (save != true) {
-          setState(() {
-            _busy = false;
-            _error = 'Wallet configuration was not saved.';
-          });
+        if (!await _confirm(review,
+            title: 'Wallet not verified',
+            approve: 'Save unverified',
+            content:
+                '$reason\n\nYou can save this configuration unverified and try a read-only wallet check. Saving does not confirm a working connection or send a payment.')) {
+          _failure(review, 'Wallet configuration was not saved.');
           return;
         }
       }
-      final current = await widget.identityService.currentIdentity();
-      if (!mounted) return;
-      if (current?.pubkey != me.pubkey) {
-        setState(() {
-          _busy = false;
-          _error = 'Account changed; wallet configuration was not saved.';
-        });
-        return;
-      }
-      await _store.save(me.pubkey, uri);
-      await _store.saveEncryption(me.pubkey, NwcEncryption.nip44V2);
-      if (!mounted) return;
-
+      await _readIdentity(review, expected: me, compare: true);
+      final committed = await _store.saveReviewed(
+          me.pubkey, uri, NwcEncryption.nip44V2,
+          expectedGeneration: review.walletGeneration,
+          isContextCurrent: () => _current(review, checkWallet: false));
+      _acceptMutation(review, committed);
       _uriController.clear();
       setState(() {
         _connection = connection;
         _encryption = NwcEncryption.nip44V2;
         _info = probe.info;
-        _busy = false;
+        _balanceText = null;
+        _canPay = false;
+        _statusAt = null;
       });
       _message('Wallet configuration saved. Checking status…');
-      await _checkStatus();
-    } on FormatException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error = e.message;
-      });
+      check = true;
+    } on _WalletReviewExpired {
+      _expire(review);
     } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error = 'Could not save or check the wallet configuration.';
-      });
+      _failure(review,
+          'Could not save or check the wallet configuration. Storage may be partially changed; check the original account.');
+    } finally {
+      _finish(review);
     }
+    if (check && _current(review)) await _checkStatus();
   }
 
   Future<void> _checkStatus() async {
     final connection = _connection;
-    if (connection == null || _busy) return;
-    final me = await widget.identityService.currentIdentity();
-    if (me == null) {
-      if (mounted) setState(() => _busy = false);
-      return;
-    }
-
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-
-    final modes = <NwcEncryption>[
-      _encryption,
-      if (_encryption == NwcEncryption.nip44V2)
-        NwcEncryption.nip04
-      else
-        NwcEncryption.nip44V2,
-    ];
-
-    NwcRequestUnavailable? transportProblem;
-    var requestSent = false;
-    for (final mode in modes) {
-      NwcResponse? response;
-      try {
-        response = await (widget.getInfo?.call(connection, mode) ??
-            walletGetInfo(
-              connection: connection,
-              relayService: widget.relayService,
-              encryption: mode,
-            ));
-        requestSent = true;
-      } on NwcRequestUnavailable catch (error) {
-        transportProblem = error;
-      } catch (_) {
-        // Do not show raw exceptions: they may contain credentials.
-      }
-      if (!mounted) return;
-      if (response == null) continue;
-
-      _encryption = mode;
-      await _store.saveEncryption(me.pubkey, mode);
-      if (!mounted) return;
-
-      if (!response.success) {
-        final code = response.errorCode ?? 'unknown';
-        final message = response.errorMessage;
+    if (connection == null) return;
+    final review = _begin(requireView: true);
+    if (review == null) return;
+    final getInfo = widget.getInfo;
+    try {
+      final me = await _readIdentity(review, expected: _owner, compare: true);
+      if (me == null) throw const _WalletReviewExpired();
+      final modes = <NwcEncryption>[
+        _encryption,
+        _encryption == NwcEncryption.nip44V2
+            ? NwcEncryption.nip04
+            : NwcEncryption.nip44V2
+      ];
+      NwcRequestUnavailable? transportProblem;
+      var requestSent = false;
+      for (final mode in modes) {
+        _require(review);
+        NwcResponse? response;
+        try {
+          response = await (getInfo?.call(connection, mode) ??
+              walletGetInfo(
+                  connection: connection,
+                  relayService: review.relay,
+                  encryption: mode));
+          requestSent = true;
+        } on NwcRequestUnavailable catch (error) {
+          transportProblem = error;
+        } catch (_) {/* Never display raw exceptions containing credentials. */}
+        _require(review);
+        if (response == null) continue;
+        await _readIdentity(review, expected: me, compare: true);
+        final committed = await _store.saveEncryptionReviewed(me.pubkey, mode,
+            expectedGeneration: review.walletGeneration,
+            isContextCurrent: () => _current(review, checkWallet: false));
+        _acceptMutation(review, committed);
+        _encryption = mode;
+        if (!response.success) {
+          final code = response.errorCode ?? 'unknown';
+          final message = response.errorMessage;
+          setState(() {
+            _canPay = false;
+            _statusAt = null;
+            _balanceText = null;
+            _error =
+                'Wallet refused get_info: $code${message == null ? '' : ' — $message'}';
+          });
+          return;
+        }
+        final methods = (response.result['methods'] as List?)
+                ?.whereType<String>()
+                .toList() ??
+            const <String>[];
+        String? balanceText;
+        if (methods.contains('get_balance')) {
+          try {
+            _require(review);
+            final balanceResponse = await walletGetBalance(
+                connection: connection,
+                relayService: review.relay,
+                encryption: mode);
+            _require(review);
+            if (balanceResponse != null && balanceResponse.success) {
+              final raw = balanceResponse.result['balance'];
+              final msats = raw is num ? raw.toInt() : int.tryParse('$raw');
+              if (msats != null) {
+                balanceText = msats % 1000 == 0
+                    ? '${msats ~/ 1000} sats'
+                    : '${(msats / 1000).toStringAsFixed(3)} sats';
+              }
+            }
+          } on _WalletReviewExpired {
+            rethrow;
+          } catch (_) {
+            balanceText = null;
+          }
+        }
+        _require(review);
         setState(() {
-          _busy = false;
-          _canPay = false;
-          _statusAt = null;
-          _balanceText = null;
-          _error = 'Wallet refused get_info: $code'
-              '${message == null ? '' : ' — $message'}';
+          _canPay = methods.contains('pay_invoice');
+          _info = methods.isEmpty ? '—' : 'Methods: ${methods.join(', ')}';
+          _balanceText = balanceText;
+          _statusAt = DateTime.now();
         });
         return;
       }
-
-      final methods =
-          (response.result['methods'] as List?)?.whereType<String>().toList() ??
-              const <String>[];
-      final canPay = methods.contains('pay_invoice');
-
-      String? balanceText;
-      if (methods.contains('get_balance')) {
-        try {
-          final balanceResponse = await walletGetBalance(
-            connection: connection,
-            relayService: widget.relayService,
-            encryption: mode,
-          );
-          if (!mounted) return;
-          if (balanceResponse != null && balanceResponse.success) {
-            final raw = balanceResponse.result['balance'];
-            final msats = raw is num ? raw.toInt() : int.tryParse('$raw');
-            if (msats != null) {
-              balanceText = msats % 1000 == 0
-                  ? '${msats ~/ 1000} sats'
-                  : '${(msats / 1000).toStringAsFixed(3)} sats';
-            }
-          }
-        } catch (_) {
-          balanceText = null;
-        }
-      }
-
+      _require(review);
       setState(() {
-        _canPay = canPay;
-        _info = methods.isEmpty ? '—' : 'Methods: ${methods.join(', ')}';
-        _balanceText = balanceText;
-        _statusAt = DateTime.now();
-        _busy = false;
+        _canPay = false;
+        _statusAt = null;
+        _balanceText = null;
+        _error = requestSent
+            ? 'No valid wallet response was received. Wallet status is unconfirmed.'
+            : transportProblem?.toString() ??
+                'Could not confirm wallet status. Check the wallet relay and try again.';
       });
-      return;
+    } on _WalletReviewExpired {
+      _expire(review);
+    } catch (_) {
+      _failure(review,
+          'Could not safely check wallet status. Reopen Wallet to review it.');
+    } finally {
+      _finish(review);
     }
+  }
 
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _canPay = false;
-      _statusAt = null;
-      _balanceText = null;
-      _error = requestSent
-          ? 'No valid wallet response was received. Wallet status is unconfirmed.'
-          : transportProblem?.toString() ??
-              'Could not confirm wallet status. Check the wallet relay and try again.';
-    });
+  Future<void> _verifyConnection(
+      _WalletReview review, String owner, NwcConnection expected) async {
+    final stored = await _store.load(owner);
+    _require(review);
+    if (stored == null ||
+        stored.walletPubkey != expected.walletPubkey ||
+        stored.secret != expected.secret ||
+        !listEquals(stored.relays, expected.relays)) {
+      throw const _WalletReviewExpired();
+    }
   }
 
   Future<void> _disconnect() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Disconnect wallet?'),
-        content: const Text(
-          'MolStr will delete the connection secret from this device. '
-          'Revoke it in your wallet too if you no longer trust this device.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Disconnect'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true || !mounted) return;
-    final me = await widget.identityService.currentIdentity();
-    if (me == null || !mounted) return;
-    await _store.clear(me.pubkey);
-    if (!mounted) return;
-
-    setState(() {
-      _connection = null;
-      _info = null;
-      _error = null;
-      _balanceText = null;
-      _canPay = false;
-      _statusAt = null;
-    });
+    final connection = _connection;
+    if (connection == null) return;
+    final review = _begin(requireView: true);
+    if (review == null) return;
+    try {
+      final me = await _readIdentity(review, expected: _owner, compare: true);
+      if (me == null) throw const _WalletReviewExpired();
+      await _verifyConnection(review, me.pubkey, connection);
+      if (!await _confirm(review,
+          title: 'Disconnect wallet?',
+          approve: 'Disconnect',
+          content:
+              'Account: ${me.pubkey}\nWallet service: ${connection.walletPubkey}\n\n'
+              'MolStr will delete this account’s connection secret from this device. '
+              'Revoke it in your wallet too if you no longer trust this device. '
+              'This does not revoke the credential at the wallet or cancel a payment.')) {
+        return;
+      }
+      await _readIdentity(review, expected: me, compare: true);
+      await _verifyConnection(review, me.pubkey, connection);
+      final committed = await _store.clearReviewed(me.pubkey,
+          expectedGeneration: review.walletGeneration,
+          isContextCurrent: () => _current(review, checkWallet: false));
+      _acceptMutation(review, committed);
+      setState(() {
+        _connection = null;
+        _info = null;
+        _error = null;
+        _balanceText = null;
+        _canPay = false;
+        _statusAt = null;
+      });
+    } on _WalletReviewExpired {
+      _expire(review);
+    } catch (_) {
+      _failure(review,
+          'Could not disconnect the reviewed wallet. Storage may be partially changed; check the original account.');
+    } finally {
+      _finish(review);
+    }
   }
 
   String _shortHex(String hex) {
@@ -362,6 +562,17 @@ class _WalletPageState extends State<WalletPage> {
 
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
+    }
+    if (_retired) {
+      return ListView(padding: const EdgeInsets.all(20), children: [
+        _recoveryButton(context),
+        Text(_error ?? 'Wallet review expired.'),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+            onPressed: _reloadWalletContext,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Reload wallet context')),
+      ]);
     }
 
     if (_connection == null) {
@@ -401,7 +612,7 @@ class _WalletPageState extends State<WalletPage> {
                 ],
                 TextField(
                   controller: _uriController,
-                  enabled: !_busy,
+                  enabled: !_busy && !_retired,
                   autocorrect: false,
                   enableSuggestions: false,
                   enableIMEPersonalizedLearning: false,
@@ -414,7 +625,7 @@ class _WalletPageState extends State<WalletPage> {
                 ),
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: _busy ? null : _connect,
+                  onPressed: _busy || _retired ? null : _connect,
                   icon: _busy
                       ? const SizedBox(
                           width: 16,
@@ -549,7 +760,7 @@ class _WalletPageState extends State<WalletPage> {
               ],
               const SizedBox(height: 16),
               FilledButton.icon(
-                onPressed: _busy ? null : _checkStatus,
+                onPressed: _busy || _retired ? null : _checkStatus,
                 icon: _busy
                     ? const SizedBox(
                         width: 16,
@@ -561,7 +772,7 @@ class _WalletPageState extends State<WalletPage> {
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
-                onPressed: _busy ? null : _disconnect,
+                onPressed: _busy || _retired ? null : _disconnect,
                 icon: const Icon(Icons.link_off),
                 label: const Text('Disconnect'),
               ),
@@ -613,4 +824,30 @@ class _WalletPageState extends State<WalletPage> {
       ),
     );
   }
+}
+
+class _WalletReview {
+  _WalletReview(
+      WalletPage widget, this.walletGeneration, this.revision, this.operation)
+      : identity = widget.identityService,
+        relay = widget.relayService,
+        relays = List<String>.unmodifiable(widget.relays),
+        identityGeneration = widget.identityService.mutationGeneration,
+        routing = TorProxyService.activeInstalledService,
+        routingGeneration =
+            TorProxyService.activeInstalledService?.routingGeneration;
+  final IdentityService identity;
+  final RelayService relay;
+  final List<String> relays;
+  final int identityGeneration;
+  int walletGeneration;
+  final int revision;
+  final int operation;
+  final TorProxyService? routing;
+  final int? routingGeneration;
+  final Stopwatch age = Stopwatch()..start();
+}
+
+class _WalletReviewExpired implements Exception {
+  const _WalletReviewExpired();
 }

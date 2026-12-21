@@ -61,9 +61,10 @@ secure-storage adapter and mutation fence are exercised, not bypassed.
 
 A read is still a snapshot, not an atomic guarantee that credentials remain
 current. Callers must retain their existing account/wallet/routing generation
-checks before sensitive actions. This does not serialize concurrent explicit
-writes or make secure storage transactional. The pending connection/disconnection
-confirmation lifetime remains a separate review item.
+checks before sensitive actions. The follow-up
+[NWC confirmation-context increment](nwc-confirmation-context.md) adds reviewed
+connection/disconnection guards and process-wide serialization of explicit
+writes. Secure storage still is not transactional, and reads remain snapshots.
 
 URI acceptance rules, key/signature algorithms, encryption defaults, wallet
 transport, payment coordinator, permanent attempt journal/continuity anchor,

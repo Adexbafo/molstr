@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../security/context_mutation_fence.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -58,6 +60,92 @@ class SecureNwcStorage implements NwcSecretStorage {
 
 class NwcStore {
   static final _credentialFence = ContextMutationFence();
+  static Future<void>? _mutationTail;
+
+  // Invalidate synchronously, including queued writers. Never let one explicit
+  // URI/mode operation interleave with a later operation from another instance.
+  Future<T> _mutate<T>(Future<T> Function() mutation) {
+    final previous = _mutationTail;
+    final done = Completer<void>();
+    _mutationTail = done.future;
+    return _credentialFence.mutate(() async {
+      try {
+        if (previous != null) await previous;
+        return await mutation();
+      } finally {
+        if (identical(_mutationTail, done.future)) _mutationTail = null;
+        done.complete(); // A failed write must not poison the queue.
+      }
+    });
+  }
+
+  Future<bool> _reviewedMutation({
+    required int expectedGeneration,
+    required bool Function() isContextCurrent,
+    required Future<void> Function() mutation,
+  }) {
+    if (isMutatingCredentials ||
+        mutationGeneration != expectedGeneration ||
+        !isContextCurrent()) {
+      return Future<bool>.value(false);
+    }
+    return _mutate(() async {
+      // Our own fence entry accounts for exactly one increment. Another writer
+      // or a lost UI context before this first write invalidates the approval.
+      if (mutationGeneration != expectedGeneration + 1 || !isContextCurrent()) {
+        return false;
+      }
+      await mutation();
+      return true;
+    });
+  }
+
+  /// Commit an explicitly reviewed connection and mode as one serialized
+  /// operation. False means no writes began. Once admitted, storage writes may
+  /// complete despite a later context change; errors may leave partial state.
+  /// This is not an OS transaction or rollback mechanism.
+  Future<bool> saveReviewed(
+    String pubkey,
+    String uri,
+    NwcEncryption mode, {
+    required int expectedGeneration,
+    required bool Function() isContextCurrent,
+  }) =>
+      _reviewedMutation(
+        expectedGeneration: expectedGeneration,
+        isContextCurrent: isContextCurrent,
+        mutation: () async {
+          NwcConnection.parse(uri);
+          await _secret.write(pubkey, uri.trim());
+          await _secret.writeMode(pubkey, mode.storageValue);
+        },
+      );
+
+  Future<bool> clearReviewed(
+    String pubkey, {
+    required int expectedGeneration,
+    required bool Function() isContextCurrent,
+  }) =>
+      _reviewedMutation(
+        expectedGeneration: expectedGeneration,
+        isContextCurrent: isContextCurrent,
+        mutation: () async {
+          await _secret.delete(pubkey);
+          await _secret.deleteMode(pubkey);
+        },
+      );
+
+  Future<bool> saveEncryptionReviewed(
+    String pubkey,
+    NwcEncryption mode, {
+    required int expectedGeneration,
+    required bool Function() isContextCurrent,
+  }) =>
+      _reviewedMutation(
+        expectedGeneration: expectedGeneration,
+        isContextCurrent: isContextCurrent,
+        mutation: () => _secret.writeMode(pubkey, mode.storageValue),
+      );
   int get mutationGeneration => _credentialFence.generation;
   bool get isMutatingCredentials => _credentialFence.isMutating;
   NwcStore({NwcSecretStorage? secretStorage})
@@ -65,8 +153,7 @@ class NwcStore {
 
   final NwcSecretStorage _secret;
 
-  Future<void> save(String pubkey, String uri) =>
-      _credentialFence.mutate(() async {
+  Future<void> save(String pubkey, String uri) => _mutate(() async {
         NwcConnection.parse(uri);
         await _secret.write(pubkey, uri.trim());
       });
@@ -88,7 +175,7 @@ class NwcStore {
   /// permission check. Like [load], never repairs or deletes stored data.
   Future<bool> isConnected(String pubkey) async => await load(pubkey) != null;
 
-  Future<void> clear(String pubkey) => _credentialFence.mutate(() async {
+  Future<void> clear(String pubkey) => _mutate(() async {
         await _secret.delete(pubkey);
         await _secret.deleteMode(pubkey);
       });
@@ -99,6 +186,5 @@ class NwcStore {
   }
 
   Future<void> saveEncryption(String pubkey, NwcEncryption mode) =>
-      _credentialFence
-          .mutate(() => _secret.writeMode(pubkey, mode.storageValue));
+      _mutate(() => _secret.writeMode(pubkey, mode.storageValue));
 }
