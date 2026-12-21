@@ -165,4 +165,41 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });
+
+  testWidgets('switching to Amber explains explicit loading without prompting',
+      (tester) async {
+    final relay = CountingRelay();
+    final first = FakeAmber(aliceKey, alice);
+    final next = FakeAmber(bobKey, bob);
+    Future<void> show(FakeAmber signer) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: MessagesPage(
+            key: ValueKey((signer.pubkey, IdentityType.amber)),
+            identityService: signer,
+            relayService: relay,
+            relays: const ['wss://example.invalid'],
+            pubkey: signer.pubkey,
+            identityType: IdentityType.amber,
+            loadImages: false,
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    await show(first);
+    await show(next);
+    expect(relay.queries, 0);
+    expect(first.prompts + next.prompts, 0);
+    expect(find.textContaining('For this signer account'), findsOneWidget);
+    expect(find.text('Load messages'), findsOneWidget);
+    await tester.tap(find.text('Load messages'));
+    await tester.pumpAndSettle();
+    expect(relay.queries, greaterThan(0));
+    expect(next.prompts, 0, reason: 'empty inbox needs no decrypt approval');
+    expect(find.text('No conversations yet'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
 }

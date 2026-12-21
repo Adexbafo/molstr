@@ -67,6 +67,12 @@ void main() {
         });
         await Future.any([ready.future, exited])
             .timeout(const Duration(seconds: 30));
+        // READY must mark a stable crash boundary, not race normal VM exit.
+        final prematureExit = await child.exitCode
+            .then<int?>((code) => code)
+            .timeout(const Duration(milliseconds: 100), onTimeout: () => null);
+        expect(prematureExit, isNull,
+            reason: 'Worker must remain alive until the parent sends SIGKILL.');
         expect(child.kill(ProcessSignal.sigkill), isTrue);
         final exitCode =
             await child.exitCode.timeout(const Duration(seconds: 15));

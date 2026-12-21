@@ -1,3 +1,4 @@
+import 'package:molstr/core/navigation/molstr_tab.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:molstr/core/notifications/system_notifier.dart';
 
@@ -5,6 +6,36 @@ const notificationsTab = 3; // MolStrTab.notifications.index
 const messagesTab = 2; // MolStrTab.messages.index
 
 void main() {
+  group('OS alert destination', () {
+    tearDown(() => SystemNotifier.onNotificationTap = null);
+
+    test('message-only alert opens Messages', () {
+      MolStrTab? selected;
+      SystemNotifier.onNotificationTap = (tab) => selected = tab;
+      final payload = unreadNotificationPayload(notifications: 0, messages: 2);
+      SystemNotifier.handleNotificationTap(payload);
+      expect(selected, MolStrTab.messages);
+    });
+
+    test('interaction and mixed alerts preserve Notifications destination', () {
+      for (final messages in [0, 2]) {
+        final payload =
+            unreadNotificationPayload(notifications: 1, messages: messages);
+        expect(systemNotificationDestination(payload), MolStrTab.notifications);
+      }
+    });
+
+    test('legacy notification payload still works; unknown payload is ignored',
+        () {
+      final taps = <MolStrTab>[];
+      SystemNotifier.onNotificationTap = taps.add;
+      SystemNotifier.handleNotificationTap('molstr:notifications');
+      SystemNotifier.handleNotificationTap(null);
+      SystemNotifier.handleNotificationTap('untrusted:wallet');
+      expect(taps, [MolStrTab.notifications]);
+    });
+  });
+
   group('decideSystemNotification', () {
     test('notifies on a fresh increase', () {
       final decision = decideSystemNotification(

@@ -104,10 +104,9 @@ class _MolStrAppState extends State<MolStrApp> {
     );
     SystemNotifier.enabled =
         widget.preferences.getBool('notifications.systemEnabled') ?? true;
-    // Day-3 beta #2: tapping the OS notification opens the notifications
-    // tab instead of doing nothing.
-    SystemNotifier.onNotificationTap = () {
-      _shellKey.currentState?._selectTab(MolStrTab.notifications.index);
+    // Route message-only alerts to Messages, not an unrelated empty list.
+    SystemNotifier.onNotificationTap = (destination) {
+      if (mounted) _shellKey.currentState?._selectTab(destination.index);
     };
     unawaited(SystemNotifier.ensureInitialized());
     // Rebuild when the OS theme changes so 'Follow system' is live.

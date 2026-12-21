@@ -493,8 +493,11 @@ class _MessagesPageState extends State<MessagesPage> {
         body: _loadedOnce
             ? 'No private messages found on your relays yet. '
                 'Press "New message" to start a conversation.'
-            : 'Press "Load messages" to check your relays, '
-                'or "New message" to start a conversation.',
+            : _usesExternalSigner
+                ? 'For this signer account, tap "Load messages" to check your '
+                    'relays. Your signer may ask you to approve decryption.'
+                : 'Press "Load messages" to check your relays, '
+                    'or "New message" to start a conversation.',
         textTheme: textTheme,
         tokens: tokens,
       );

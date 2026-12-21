@@ -1,5 +1,6 @@
 import 'dart:io';
 import '../app_build_identity.dart';
+import '../navigation/molstr_tab.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -29,6 +30,22 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
   return (show: true, notifications: n, messages: m);
 }
 
+/// Legacy/mixed interaction alerts keep opening Notifications. A message-only
+/// alert opens Messages; navigation never starts an external signer load.
+String unreadNotificationPayload({
+  required int notifications,
+  required int messages,
+}) =>
+    notifications <= 0 && messages > 0
+        ? 'molstr:messages'
+        : 'molstr:notifications';
+
+MolStrTab? systemNotificationDestination(String? payload) => switch (payload) {
+      'molstr:messages' => MolStrTab.messages,
+      'molstr:notifications' => MolStrTab.notifications,
+      _ => null,
+    };
+
 /// OS-level notifications for unread activity (beta day-2 request):
 /// Android 8+ notification channel and Linux (freedesktop notifications).
 /// Fired only from MolStr's own live relay listeners while the app process
@@ -44,8 +61,13 @@ class SystemNotifier {
   static bool enabled = true;
 
   /// Called when the user taps a MolStr notification in the OS shade.
-  /// Wired by main.dart to open the notifications tab (day-3 beta #2).
-  static void Function()? onNotificationTap;
+  /// Wired by main.dart to select the destination named by the payload.
+  static void Function(MolStrTab destination)? onNotificationTap;
+
+  static void handleNotificationTap(String? payload) {
+    final destination = systemNotificationDestination(payload);
+    if (destination != null) onNotificationTap?.call(destination);
+  }
 
   static bool get isSupported =>
       !kIsWeb && (Platform.isAndroid || Platform.isLinux);
@@ -63,7 +85,7 @@ class SystemNotifier {
           linux: linuxInit,
         ),
         onDidReceiveNotificationResponse: (details) {
-          onNotificationTap?.call();
+          handleNotificationTap(details.payload);
         },
       );
       if (Platform.isAndroid) {
@@ -96,7 +118,10 @@ class SystemNotifier {
       id: 1,
       title: AppBuildIdentity.current().displayName,
       body: parts.join(' · '),
-      payload: 'molstr:notifications',
+      payload: unreadNotificationPayload(
+        notifications: notifications,
+        messages: messages,
+      ),
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(
           'molstr_unread',

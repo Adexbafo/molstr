@@ -491,7 +491,12 @@ class RelayService {
       relays,
       [filter],
       relayTimeout: const Duration(seconds: 4),
-      hardTimeout: const Duration(seconds: 6),
+      // _queryRelayFilters budgets connection readiness and collection
+      // separately (4s each). A 6s outer deadline discarded healthy cold
+      // connections and their received events before collection completed.
+      // Cover both bounded phases plus scheduling/cleanup, without retrying.
+      // The fan-out still applies quorum cancellation and Tor's own budgets.
+      hardTimeout: const Duration(seconds: 9),
     );
     final connectedRelays = fanOut.connected;
     final failedRelays = fanOut.failed;

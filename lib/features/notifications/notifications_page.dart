@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/nostr/interactions.dart';
@@ -128,6 +129,9 @@ class _NotificationsPageState extends State<NotificationsPage> {
   bool _failed = false;
   bool _hideLikelySpam = true;
   int _loadGeneration = 0;
+  int _contextGeneration = 0;
+  bool _reloadPending = false;
+  static const _maxEvents = 100;
 
   LiveSubscription? _live;
   Timer? _debounce;
@@ -144,6 +148,32 @@ class _NotificationsPageState extends State<NotificationsPage> {
       }
     });
     _startLive();
+  }
+
+  @override
+  void didUpdateWidget(covariant NotificationsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pubkey == widget.pubkey &&
+        listEquals(oldWidget.relays, widget.relays) &&
+        identical(oldWidget.relayService, widget.relayService)) {
+      return;
+    }
+    // Do not borrow another account's list, pending request or live callback.
+    _contextGeneration++;
+    _loadGeneration++;
+    _debounce?.cancel();
+    _debounce = null;
+    _live?.close();
+    _live = null;
+    _events = const [];
+    _profiles = const {};
+    _loading = false;
+    _failed = false;
+    _reloadPending = false;
+    _startLive();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _load();
+    });
   }
 
   @override
@@ -168,11 +198,23 @@ class _NotificationsPageState extends State<NotificationsPage> {
       return;
     }
 
+    final contextGeneration = _contextGeneration;
     _live?.close();
     _live = LiveSubscription(
       relays: widget.relays,
       filter: notificationLiveFilter(me),
       onEvent: (event, _) {
+        if (!mounted ||
+            contextGeneration != _contextGeneration ||
+            !_isForViewer(event, me)) {
+          return;
+        }
+        // LiveSubscription already performs canonical verification and routing
+        // fencing. Show that received event before emitting its unread alert;
+        // another relay query may be slower, empty or unavailable.
+        setState(() {
+          _events = _mergeEvents([event], me);
+        });
         if (event.kind != 3 &&
             event.kind != 9735 &&
             !_isSpamNotification(event) &&
@@ -187,7 +229,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
   }
 
   void _scheduleReload() {
-    _debounce?.cancel();
+    // Fixed trailing window: a continuous burst must not postpone all reloads.
+    if (_debounce?.isActive ?? false) return;
     _debounce = Timer(const Duration(seconds: 2), () {
       if (mounted) {
         _load();
@@ -195,73 +238,92 @@ class _NotificationsPageState extends State<NotificationsPage> {
     });
   }
 
+  static bool _isForViewer(NostrEvent event, String pubkey) =>
+      const {1, 3, 6, 7, 1018}.contains(event.kind) &&
+      event.tags.any((tag) =>
+          tag.length >= 2 && tag[0] == 'p' && tag[1] == pubkey.toLowerCase());
+
+  List<NostrEvent> _mergeEvents(Iterable<NostrEvent> incoming, String pubkey) =>
+      collapseNotifications(
+        [..._events, ...incoming].where((event) => _isForViewer(event, pubkey)),
+        pubkey,
+      ).take(_maxEvents).toList(growable: false);
+
   Future<void> _load() async {
     final pubkey = widget.pubkey;
-    if (pubkey == null || widget.relays.isEmpty) {
+    if (pubkey == null || widget.relays.isEmpty) return;
+    if (_loading) {
+      _reloadPending = true;
       return;
     }
 
     final generation = ++_loadGeneration;
+    bool current() => mounted && generation == _loadGeneration;
     setState(() {
       _loading = true;
       _failed = false;
     });
 
-    final query = await widget.relayService.queryEvents(
-      {
-        'kinds': [1, 3, 6, 7, 1018],
-        '#p': [pubkey],
-        'limit': 100,
-      },
-      widget.relays,
-    );
+    var loaded = false;
+    try {
+      final query = await widget.relayService.queryEvents(
+        {
+          'kinds': [1, 3, 6, 7, 1018],
+          '#p': [pubkey],
+          'limit': _maxEvents,
+        },
+        widget.relays,
+      );
+      if (!current()) return;
 
-    if (!mounted || generation != _loadGeneration) {
-      return;
-    }
+      // These event kinds are observations, not a complete remote snapshot.
+      // An empty/failing response cannot retract events already received live.
+      final events = _mergeEvents(query.events, pubkey);
+      loaded = true;
+      setState(() {
+        _events = events;
+        _failed = !query.reachedRelay;
+      });
 
-    final events = collapseNotifications(query.events, pubkey);
-    setState(() {
-      _events = events;
-      _loading = false;
-      _failed = !query.reachedRelay;
-    });
+      final authors = events.map((event) => event.pubkey).toSet().take(50);
+      if (authors.isEmpty) return;
+      final metadata = await widget.relayService.queryEvents(
+        {
+          'kinds': [0],
+          'authors': authors.toList()
+        },
+        widget.relays,
+      );
+      if (!current()) return;
 
-    final authors = events.map((event) => event.pubkey).toSet().take(50);
-    if (authors.isEmpty) {
-      return;
-    }
-
-    final metadata = await widget.relayService.queryEvents(
-      {
-        'kinds': [0],
-        'authors': authors.toList(),
-      },
-      widget.relays,
-    );
-    if (!mounted || generation != _loadGeneration) {
-      return;
-    }
-
-    final bestProfileEvents = <String, NostrEvent>{};
-    final profiles = <String, ProfileMetadata>{..._profiles};
-    for (final event in metadata.events) {
-      if (event.kind != 0) continue;
-      final currentBest = bestProfileEvents[event.pubkey];
-      if (currentBest != null &&
-          !isPreferredReplaceableEvent(event, currentBest)) {
-        continue;
+      final bestProfileEvents = <String, NostrEvent>{};
+      final profiles = <String, ProfileMetadata>{..._profiles};
+      for (final event in metadata.events) {
+        if (event.kind != 0) continue;
+        final currentBest = bestProfileEvents[event.pubkey];
+        if (currentBest != null &&
+            !isPreferredReplaceableEvent(event, currentBest)) {
+          continue;
+        }
+        final profile = ProfileMetadata.fromKind0(event);
+        if (profile != null) {
+          bestProfileEvents[event.pubkey] = event;
+          profiles[profile.pubkey] = profile;
+        }
       }
-      final profile = ProfileMetadata.fromKind0(event);
-      if (profile != null) {
-        bestProfileEvents[event.pubkey] = event;
-        profiles[profile.pubkey] = profile;
+      setState(() => _profiles = profiles);
+    } catch (_) {
+      // Profile enrichment failing must not hide the activity itself.
+      if (current() && !loaded) setState(() => _failed = true);
+    } finally {
+      if (current()) {
+        setState(() => _loading = false);
+        if (_reloadPending) {
+          _reloadPending = false;
+          unawaited(_load());
+        }
       }
     }
-
-    setState(() {
-      _profiles = profiles;
-    });
   }
 
   String _label(NostrEvent event) {
@@ -417,6 +479,11 @@ class _NotificationsPageState extends State<NotificationsPage> {
                   ),
                 ],
               ),
+              if (_failed && visibleEvents.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                const Text(
+                    'Refresh failed. Showing previously received activity.'),
+              ],
               if (spamCount > 0) ...[
                 const SizedBox(height: 8),
                 Wrap(
@@ -446,7 +513,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
         ),
         const Divider(height: 1),
         Expanded(
-          child: _failed
+          child: _failed && visibleEvents.isEmpty
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(24),
