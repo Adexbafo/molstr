@@ -256,7 +256,8 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
       if (!mounted) return;
       // A temporary relay failure must not replace a readable feed with
       // the full-page connection error (or discard its scroll position).
-      if (result.connectedRelays.isEmpty && _result != null) {
+      if (result.connectedRelays.isEmpty &&
+          (_result?.connectedRelays.isNotEmpty ?? false)) {
         setState(() => _loading = false);
         _message('Refresh failed. Keeping the previously loaded feed.');
         return;
@@ -526,7 +527,7 @@ class _HomeFeedPageState extends State<HomeFeedPage> {
       return _connectPrompt(textTheme);
     }
 
-    if (_result == null) {
+    if (_loading && (_result == null || _result!.connectedRelays.isEmpty)) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,

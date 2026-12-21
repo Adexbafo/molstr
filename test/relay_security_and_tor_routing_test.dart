@@ -720,7 +720,9 @@ void main() {
         createdAt: 1700001000,
         content: 'Delivered after Tor switch',
       );
+      final initialLiveRequest = Completer<void>();
       final torConnectedCompleter = Completer<void>();
+      final liveDelivery = Completer<void>();
       var liveReqCount = 0;
       liveServer.listen((req) async {
         final ws = await WebSocketTransformer.upgrade(req);
@@ -728,6 +730,9 @@ void main() {
           final frame = jsonDecode(raw as String) as List<dynamic>;
           if (frame[0] == 'REQ') {
             liveReqCount++;
+            if (!torService.config.enabled && !initialLiveRequest.isCompleted) {
+              initialLiveRequest.complete();
+            }
             if (torService.config.enabled) {
               ws.add(jsonEncode(['EVENT', frame[1], liveRelayNote.toJson()]));
               if (!torConnectedCompleter.isCompleted) {
@@ -751,19 +756,24 @@ void main() {
         filter: const {
           'kinds': [1]
         },
-        onEvent: (ev, _) => liveEvents.add(ev),
+        onEvent: (ev, _) {
+          liveEvents.add(ev);
+          if (!liveDelivery.isCompleted) liveDelivery.complete();
+        },
         onStatus: (relay, status) => liveStatuses.add('$relay -> $status'),
       );
       addTearDown(live.close);
       live.start();
 
-      // Wait briefly for initial clearnet loopback connection + .onion block status.
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      // Synchronize on the actual initial REQ, not a machine-speed-dependent
+      // sleep. The blocked .onion status is emitted synchronously by start().
+      await initialLiveRequest.future.timeout(const Duration(seconds: 3));
       expect(
         liveStatuses,
         contains('wss://livehidden234567.onion -> blocked by routing policy'),
       );
       expect(liveReqCount, 1);
+      expect(liveEvents, isEmpty);
 
       // Flip Tor ON -> LiveSubscription aborts old clearnet socket and reconnects
       // through liveProxy immediately!
@@ -773,7 +783,10 @@ void main() {
         port: liveProxy.port,
       );
       await torConnectedCompleter.future.timeout(const Duration(seconds: 3));
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      // A server send is not a verified client delivery. Worker startup and
+      // validation must finish before the exact event/routing assertions below.
+      // Missing delivery still fails this test within a bounded interval.
+      await liveDelivery.future.timeout(const Duration(seconds: 5));
       expect(liveEvents.map((e) => e.id), [liveRelayNote.id]);
       expect(
         liveProxy.connectedTargets,
