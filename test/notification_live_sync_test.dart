@@ -112,10 +112,11 @@ Future<_LiveSource> _start(WidgetTester tester) async {
 }
 
 Future<void> _show(WidgetTester tester, _QueryRelay query, _LiveSource source,
-    {String? pubkey}) async {
+    {String? pubkey, bool active = true}) async {
   await tester.pumpWidget(MaterialApp(
       home: Scaffold(
           body: NotificationsPage(
+              active: active,
               relayService: query,
               relays: [source.url],
               pubkey: pubkey ?? _me,
@@ -136,6 +137,118 @@ void main() {
   setUp(() {
     UnreadInbox.instance.reset();
     UnreadInbox.instance.activeDestination = 0;
+  });
+
+  testWidgets(
+      'hidden history waits for tab selection, then loads without Refresh',
+      (tester) async {
+    final source = await _start(tester);
+    final query = _QueryRelay();
+    await _show(tester, query, source, active: false);
+    expect(query.requests, isEmpty);
+    await _show(tester, query, source, active: true);
+    expect(query.requests, hasLength(1));
+    query.requests.single
+        .complete(RelayQueryResult(events: [_mention(1)], respondingRelays: 1));
+    await tester.pumpAndSettle();
+    expect(_mentions, findsOneWidget);
+    expect(query.requests, hasLength(1));
+    await _dispose(tester);
+  });
+
+  testWidgets(
+      'hidden live activity stays subscribed without background history',
+      (tester) async {
+    final source = await _start(tester);
+    final query = _QueryRelay();
+    await _show(tester, query, source, active: false);
+    await source.send(tester, [_mention(1)]);
+    await tester.pump(const Duration(seconds: 3));
+    expect(query.requests, isEmpty);
+    expect(UnreadInbox.instance.notifications(_me), 1);
+    await _show(tester, query, source, active: true);
+    expect(query.requests, hasLength(1));
+    query.requests.single.complete(_empty);
+    await tester.pumpAndSettle();
+    expect(_mentions, findsOneWidget);
+    await _dispose(tester);
+  });
+
+  testWidgets(
+      'reentering after failed history reads once without manual Refresh',
+      (tester) async {
+    final source = await _start(tester);
+    final query = _QueryRelay();
+    await _show(tester, query, source);
+    try {
+      query.requests.single.complete(_unavailable);
+      await tester.pumpAndSettle();
+      expect(find.text('No relay responded.'), findsOneWidget);
+      // Failure alone must not start an automatic retry loop.
+      await tester.pump(const Duration(seconds: 30));
+      expect(query.requests, hasLength(1));
+      await _show(tester, query, source, active: false);
+      await _show(tester, query, source, active: true);
+      expect(query.requests, hasLength(2));
+      query.requests.last.complete(
+          RelayQueryResult(events: [_mention(1)], respondingRelays: 1));
+      await tester.pumpAndSettle();
+      expect(_mentions, findsOneWidget);
+      expect(query.requests, hasLength(2));
+    } finally {
+      await _dispose(tester);
+    }
+  });
+
+  testWidgets('returning while history is pending does not duplicate the query',
+      (tester) async {
+    final source = await _start(tester);
+    final query = _QueryRelay();
+    await _show(tester, query, source);
+    await _show(tester, query, source, active: false);
+    await _show(tester, query, source, active: true);
+    expect(query.requests, hasLength(1));
+    query.requests.single
+        .complete(RelayQueryResult(events: [_mention(1)], respondingRelays: 1));
+    await tester.pumpAndSettle();
+    expect(_mentions, findsOneWidget);
+    expect(query.requests, hasLength(1));
+    await _dispose(tester);
+  });
+
+  testWidgets('initial history appears without Refresh or a live alert',
+      (tester) async {
+    final source = await _start(tester);
+    final query = _QueryRelay();
+    await _show(tester, query, source);
+    expect(query.requests, hasLength(1));
+    // Historical activity is outside the short live window. A cold initial
+    // query, not another live event or user action, must populate the list.
+    await tester.pump(const Duration(seconds: 3));
+    query.requests.single
+        .complete(RelayQueryResult(events: [_mention(1)], respondingRelays: 1));
+    await tester.pumpAndSettle();
+    expect(_mentions, findsOneWidget);
+    expect(query.requests, hasLength(1));
+    expect(UnreadInbox.instance.notifications(_me), 0);
+    expect(find.text('No relay responded.'), findsNothing);
+    await _dispose(tester);
+  });
+
+  testWidgets('live activity recovers failed initial history without Refresh',
+      (tester) async {
+    final source = await _start(tester);
+    final query = _QueryRelay();
+    await _show(tester, query, source);
+    query.requests.single.complete(_unavailable);
+    await tester.pumpAndSettle();
+    expect(find.text('No relay responded.'), findsOneWidget);
+    await source.send(tester, [_mention(1)]);
+    await tester.pump();
+    expect(_mentions, findsOneWidget);
+    expect(find.text('No relay responded.'), findsNothing);
+    expect(query.requests, hasLength(1), reason: 'no manual Load or refresh');
+    await _dispose(tester);
   });
 
   testWidgets('live alert has a visible event before pending history completes',

@@ -111,12 +111,16 @@ class NotificationsPage extends StatefulWidget {
     required this.relays,
     required this.pubkey,
     required this.loadImages,
+    this.active = true,
   });
 
   final RelayService relayService;
   final List<String> relays;
   final String? pubkey;
   final bool loadImages;
+
+  /// History follows view activation; live activity remains independent.
+  final bool active;
 
   @override
   State<NotificationsPage> createState() => _NotificationsPageState();
@@ -142,11 +146,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _load();
-      }
-    });
+    _scheduleVisibleLoad();
     _startLive();
   }
 
@@ -156,6 +156,15 @@ class _NotificationsPageState extends State<NotificationsPage> {
     if (oldWidget.pubkey == widget.pubkey &&
         listEquals(oldWidget.relays, widget.relays) &&
         identical(oldWidget.relayService, widget.relayService)) {
+      if (!widget.active) {
+        _debounce?.cancel();
+        _debounce = null;
+        _reloadPending = false;
+      } else if (!oldWidget.active) {
+        // Opening the tab is a read request, including after a failed load.
+        // An already-pending load can satisfy it without a duplicate query.
+        _scheduleVisibleLoad();
+      }
       return;
     }
     // Do not borrow another account's list, pending request or live callback.
@@ -171,8 +180,12 @@ class _NotificationsPageState extends State<NotificationsPage> {
     _failed = false;
     _reloadPending = false;
     _startLive();
+    _scheduleVisibleLoad();
+  }
+
+  void _scheduleVisibleLoad() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _load();
+      if (mounted && widget.active && !_loading) _load();
     });
   }
 
@@ -229,10 +242,13 @@ class _NotificationsPageState extends State<NotificationsPage> {
   }
 
   void _scheduleReload() {
+    // Hidden tabs retain verified live rows/unread, but defer history and
+    // profile queries until the user selects Notifications.
+    if (!widget.active) return;
     // Fixed trailing window: a continuous burst must not postpone all reloads.
     if (_debounce?.isActive ?? false) return;
     _debounce = Timer(const Duration(seconds: 2), () {
-      if (mounted) {
+      if (mounted && widget.active) {
         _load();
       }
     });
@@ -320,7 +336,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
         setState(() => _loading = false);
         if (_reloadPending) {
           _reloadPending = false;
-          unawaited(_load());
+          if (widget.active) unawaited(_load());
         }
       }
     }

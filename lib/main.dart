@@ -784,6 +784,7 @@ class _MolStrShellState extends State<MolStrShell> {
           loadImages: widget.loadImages,
         ),
         NotificationsPage(
+          active: _index == MolStrTab.notifications.index,
           key: ValueKey(_identity?.pubkey ?? 'signed-out'),
           relayService: widget.relayService,
           relays: widget.relays,

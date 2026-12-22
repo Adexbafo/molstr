@@ -857,7 +857,11 @@ class RelayService {
       relays,
       filters,
       relayTimeout: const Duration(seconds: 4),
-      hardTimeout: const Duration(seconds: 6),
+      // Like Home, general reads budget readiness and collection separately
+      // (4s each). Cover both phases so cold notification history is not
+      // discarded at 6s and left waiting for a manual Refresh. Per-phase and
+      // Tor budgets, quorum cancellation and canonical verification stay put.
+      hardTimeout: const Duration(seconds: 9),
     );
 
     final verified = await compute(_verifyRawEvents, fanOut.raw);
