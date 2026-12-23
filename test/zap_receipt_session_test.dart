@@ -140,12 +140,14 @@ void main() {
     sessions.clear();
     expect(route.listeners, isEmpty);
   });
-  ZapReceiptSession make({_Adapter? transport}) {
+  ZapReceiptSession make(
+      {_Adapter? transport, bool Function()? contextCurrent}) {
     final session = ZapReceiptSession(
         target: target,
         routing: route,
         adapterOverride: transport ?? adapter,
-        lookupOverride: lookup);
+        lookupOverride: lookup,
+        isContextCurrent: contextCurrent);
     sessions.add(session);
     return session;
   }
@@ -191,6 +193,60 @@ void main() {
     await second.verify(['wss://relay.example']);
     expect(second.aggregate?.msatsByTarget[target.id], 21000);
   });
+  test(
+      'late collection error preserves cancellation and releases shared capacity',
+      () async {
+    final held = Completer<ZapRelaySnapshot?>();
+    adapter.snapshot = held.future;
+    final session = make();
+    final pending = session.verify(['wss://relay.example']);
+    session.cancelCurrent();
+    final message = session.message;
+    held.completeError(StateError('late collection failure'));
+    await pending;
+    expect(session.message, message);
+    expect(session.aggregate, isNull);
+    expect(session.busy, isFalse);
+    final second = make(transport: _Adapter(route, snapshot()));
+    await second.verify(['wss://relay.example']);
+    expect(second.aggregate, isNotNull);
+  });
+
+  test(
+      'stale receipt consent stops before collection and before provider lookup',
+      () async {
+    var current = false;
+    final session = make(contextCurrent: () => current);
+    await session.verify(['wss://relay.example']);
+    expect(adapter.calls, 0);
+    current = true;
+    final held = Completer<ZapRelaySnapshot?>();
+    adapter.snapshot = held.future;
+    final pending = session.verify(['wss://relay.example']);
+    current = false;
+    held.complete(await snapshot());
+    await pending;
+    expect(lookup.calls, 0);
+    expect(session.aggregate, isNull);
+  });
+
+  test('scope is checked on every evidence read, including callback failure',
+      () async {
+    var current = true;
+    var broken = false;
+    final session = make(contextCurrent: () {
+      if (broken) throw StateError('scope unavailable');
+      return current;
+    });
+    await session.verify(['wss://relay.example']);
+    expect(session.aggregate, isNotNull);
+    current = false;
+    expect(session.aggregate, isNull);
+    current = true;
+    broken = true;
+    expect(session.aggregate, isNull);
+  });
+
   test('invalid or excessive configured relays fail before collection',
       () async {
     final session = make();

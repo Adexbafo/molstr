@@ -1,3 +1,27 @@
+# Current combined increment on `633cce5`
+
+The current source-only delta is based on
+`633cce55ccec4757161b94dfef37d9d3db696251`, which already contains the user's
+UI overhaul, restored Dev ribbon and Messages account-lifetime correction.
+See [wallet-zap-display-checkpoint.md](wallet-zap-display-checkpoint.md) for the
+combined wallet/receipt-display and relay-health/privacy-wording scope, current
+validation limits and deferred build gates. This supersedes older base-relative
+instructions below. Apply the new combined patch once, never the old wallet
+patch on top. No rebuild, data reset or real payment is included.
+
+---
+
+# Wallet and note-zap display follow-up
+
+The next source-only batch is relative to committed
+`2d664e63470d43bb5911f45af1112fe4fac28ca4`, not the original baseline below.
+See [wallet-zap-display-checkpoint.md](wallet-zap-display-checkpoint.md) for
+wallet-context fixes, the explicitly checked key-avatar/observed-total display,
+validation and later combined-build gates. No rebuild, install, data reset or
+real payment is part of this increment. Do not reapply prior committed patches.
+
+---
+
 # Consolidated field-hardening source patch — status and release gates
 
 Baseline: `fbf52ab9a6bf0f0b1618633e3bf1dd05656ec2db` source snapshot.

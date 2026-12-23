@@ -115,6 +115,7 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
   bool _checkingInvoiceAccount = false;
   bool _foreground = true;
   int? _invoiceIdentityGeneration;
+  bool Function()? _invoiceContextCurrent;
 
   int _routingGeneration() =>
       widget.routingGenerationOverride?.call() ??
@@ -131,6 +132,7 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
   bool get _manualInvoiceAllowed =>
       _foreground &&
       _phase == 'invoice' &&
+      _invoiceContextCurrent?.call() == true &&
       !_walletLaunchAttempted &&
       !widget.identityService.isMutatingCredentials &&
       widget.identityService.mutationGeneration == _invoiceIdentityGeneration &&
@@ -323,24 +325,27 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
       throw const FormatException(contextError);
     }
 
+    bool requestContextCurrent() =>
+        mounted &&
+        identical(identity, widget.identityService) &&
+        !identity.isMutatingCredentials &&
+        identity.mutationGeneration == identityGeneration &&
+        recipientName == widget.recipientName &&
+        recipientAddress == widget.recipientLud16 &&
+        recipientPubkey == widget.recipientPubkeyHex &&
+        note?.id == widget.noteEvent?.id &&
+        relays.join('\n') == widget.relays.join('\n') &&
+        identical(relayService, widget.relayService) &&
+        identical(routing, widget.torProxyService) &&
+        discovery == widget.discoveryLookupOverride &&
+        callback == widget.callbackLookupOverride &&
+        _routeReady() &&
+        _routingGeneration() == generation;
+
     void ensureRequestCurrent() {
-      if (!mounted ||
-          !identical(_activeControl, control) ||
+      if (!identical(_activeControl, control) ||
           control.isCancelled ||
-          identity != widget.identityService ||
-          identity.isMutatingCredentials ||
-          identity.mutationGeneration != identityGeneration ||
-          recipientName != widget.recipientName ||
-          recipientAddress != widget.recipientLud16 ||
-          recipientPubkey != widget.recipientPubkeyHex ||
-          note?.id != widget.noteEvent?.id ||
-          relays.join('\n') != widget.relays.join('\n') ||
-          relayService != widget.relayService ||
-          routing != widget.torProxyService ||
-          discovery != widget.discoveryLookupOverride ||
-          callback != widget.callbackLookupOverride ||
-          !_routeReady() ||
-          _routingGeneration() != generation) {
+          !requestContextCurrent()) {
         stopObsoleteRequest();
       }
     }
@@ -445,10 +450,15 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
       _activeControl = null;
       _handoff = handoff;
       _invoiceIdentityGeneration = identityGeneration;
+      // Preserve the acquisition snapshot after _activeControl is released.
+      // Comparing oldWidget.relays is insufficient if the caller edits the
+      // same list in place. Copy, QR exposure and launch all use this fence.
+      _invoiceContextCurrent = requestContextCurrent;
       // Check the immutable invoice locally; never poll a provider for payment
       // status or infer settlement from opening a wallet.
       _invoiceTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
-        if (identity.isMutatingCredentials ||
+        if (!requestContextCurrent() ||
+            identity.isMutatingCredentials ||
             identity.mutationGeneration != identityGeneration ||
             !handoff.isCurrent) {
           _invalidateInvoice();

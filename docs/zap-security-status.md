@@ -1,3 +1,31 @@
+# Current combined increment on `633cce5`
+
+The current source-only delta is based on
+`633cce55ccec4757161b94dfef37d9d3db696251`, which already contains the user's
+UI overhaul, restored Dev ribbon and Messages account-lifetime correction.
+See [wallet-zap-display-checkpoint.md](wallet-zap-display-checkpoint.md) for the
+combined wallet/receipt-display and relay-health/privacy-wording scope, current
+validation limits and deferred build gates. This supersedes older base-relative
+instructions below. Apply the new combined patch once, never the old wallet
+patch on top. No rebuild, data reset or real payment is included.
+
+---
+
+# Wallet/display source batch on `2d664e6`
+
+See [wallet-zap-display-checkpoint.md](wallet-zap-display-checkpoint.md) for the
+current source-only increment and its validation/rebuild gates. Both wallet
+paths remain explicit: external invoice context now survives as a frozen review
+snapshot, and the connected runtime also rejects relay-service replacement.
+
+The per-note verification control now displays overlapping **public request-key
+avatar placeholders plus an observed sats subtotal**, only after the explicit
+receipt check. No sender profile/photo lookup, automatic feed-wide provider
+check, persistent total, payment-response-derived badge or zap notification is
+enabled. Receipt checks are also scoped to account/configured relays and expire
+on inactive-only focus loss. The historical sections below must not be read as
+instructions to bypass these gates or simply flip an old disabled feature flag.
+
 # Current checkpoint: explicit, expiring receipt checks
 
 The current integration is `ZapReceiptSession` and the per-note

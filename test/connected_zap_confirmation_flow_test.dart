@@ -143,6 +143,20 @@ void main() {
     identity.finalRead = null;
   });
 
+  test('runtime refuses replacement relay service without resetting journal',
+      () async {
+    expect(
+        () => GuardedNwcRuntime.obtain(
+            identityService: identity,
+            routing: routing,
+            relayService: _Relays(relays.profile)),
+        throwsStateError);
+    expect(
+        await GuardedNwcRuntime.obtain(
+            identityService: identity, routing: routing, relayService: relays),
+        same(runtime));
+  });
+
   Future<void> start(WidgetTester tester) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     addTearDown(() => tester.binding

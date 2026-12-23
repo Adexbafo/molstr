@@ -18,6 +18,7 @@ class ZapReceiptSession extends ChangeNotifier {
   ZapReceiptSession({
     required this.target,
     required this.routing,
+    this.isContextCurrent,
     @visibleForTesting ZapRelayAdapter? adapterOverride,
     @visibleForTesting ZapProviderLookup? lookupOverride,
   }) {
@@ -31,6 +32,7 @@ class ZapReceiptSession extends ChangeNotifier {
       routingGeneration: () => routing.routingGeneration,
       isCurrentProfile: (author, id) =>
           !_disposed &&
+          _contextCurrent &&
           author == target.pubkey &&
           _profile?.id == id &&
           !_blocked.contains(author),
@@ -41,6 +43,18 @@ class ZapReceiptSession extends ChangeNotifier {
 
   final NostrEvent target;
   final TorProxyService routing;
+
+  /// Captured UI consent scope: account, relay list and foreground lifetime.
+  /// Checked before network work, after awaits and every aggregate read.
+  final bool Function()? isContextCurrent;
+  bool get _contextCurrent {
+    try {
+      return isContextCurrent?.call() ?? true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   late final ZapRelayAdapter _adapter;
   late final ZapProviderResolver _resolver;
   late final ZapVerificationWorkflow _workflow;
@@ -64,6 +78,7 @@ class ZapReceiptSession extends ChangeNotifier {
   DateTime? get observedAt => aggregate == null ? null : _observedAt;
   ZapObservedAggregate? get aggregate {
     if (_disposed ||
+        !_contextCurrent ||
         !_age.isRunning ||
         _age.elapsed >= const Duration(minutes: 2)) {
       return null;
@@ -91,6 +106,10 @@ class ZapReceiptSession extends ChangeNotifier {
   /// pressed the explicit verification action. Never call from init/build.
   Future<void> verify(List<String> configuredRelays) async {
     if (_disposed || _busy) return;
+    if (!_contextCurrent) {
+      cancelCurrent();
+      return;
+    }
     if (_globalBusy) {
       _message = 'Another receipt check is still settling. Try again shortly.';
       notifyListeners();
@@ -130,6 +149,7 @@ class ZapReceiptSession extends ChangeNotifier {
         timeout: Duration(seconds: routing.config.enabled ? 15 : 8),
       );
       if (_disposed ||
+          !_contextCurrent ||
           revision != _revision ||
           generation != routing.routingGeneration) {
         return;
@@ -155,6 +175,7 @@ class ZapReceiptSession extends ChangeNotifier {
         network: ZapInvoiceNetwork.bitcoin,
       );
       if (_disposed ||
+          !_contextCurrent ||
           revision != _revision ||
           generation != routing.routingGeneration) {
         return;
@@ -178,7 +199,7 @@ class ZapReceiptSession extends ChangeNotifier {
         });
       }
     } catch (_) {
-      if (!_disposed) {
+      if (!_disposed && revision == _revision && _contextCurrent) {
         _message =
             'Receipt check unavailable or incomplete. No subtotal is shown.';
       }

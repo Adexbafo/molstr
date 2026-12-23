@@ -255,7 +255,7 @@ void main() {
     );
 
     expect(find.byType(NavigationRail), findsOneWidget);
-    expect(find.text('Tor active'), findsOneWidget);
+    expect(find.text('Tor enabled'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

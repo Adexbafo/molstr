@@ -16,6 +16,7 @@ class GuardedNwcRuntime {
   static Future<GuardedNwcRuntime>? _instance;
   static IdentityService? _identity;
   static TorProxyService? _routing;
+  static RelayService? _relays;
 
   static Future<GuardedNwcRuntime> obtain({
     required IdentityService identityService,
@@ -24,13 +25,15 @@ class GuardedNwcRuntime {
   }) {
     if (_instance != null) {
       if (!identical(_identity, identityService) ||
-          !identical(_routing, routing)) {
+          !identical(_routing, routing) ||
+          !identical(_relays, relayService)) {
         throw StateError('NWC runtime context replaced. Restart required.');
       }
       return _instance!;
     }
     _identity = identityService;
     _routing = routing;
+    _relays = relayService;
     return _instance = _create(identityService, routing, relayService);
   }
 

@@ -1092,6 +1092,40 @@ void main() {
     expect(find.byType(MolStrQrBox), findsOneWidget);
     expect(h.lookup.callbackCalls, 1);
   });
+  for (final action in ['launch', 'copy']) {
+    testWidgets('displayed invoice rejects in-place relay edits before $action',
+        (tester) async {
+      final writes = <Object?>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') writes.add(call.arguments);
+        return null;
+      });
+      addTearDown(() =>
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      final h = await _mountHandoff(tester);
+      final staleAction = action == 'launch'
+          ? tester.widget<FilledButton>(_handoffButton).onPressed!
+          : tester
+              .widget<OutlinedButton>(
+                  find.widgetWithText(OutlinedButton, 'Copy'))
+              .onPressed!;
+      h.relays.add('wss://changed.example.com');
+      staleAction();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(h.launches, isEmpty);
+      expect(writes, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(find.byType(MolStrQrBox), findsNothing);
+      expect(find.textContaining('Invoice expired or payment context changed'),
+          findsOneWidget);
+      expect(h.lookup.callbackCalls, 1);
+    });
+  }
+
   for (final outcome in ['opened', 'false', 'unknown']) {
     testWidgets('Lightning $outcome launch consumes the whole sheet',
         (tester) async {

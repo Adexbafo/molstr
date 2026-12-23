@@ -31,10 +31,10 @@ class PrivacyStatusPill extends StatelessWidget {
 
     return Semantics(
       button: true,
-      label: 'Privacy status: ${torEnabled ? 'Tor active' : 'Tor off'}, '
+      label: 'Privacy status: ${torEnabled ? 'Tor enabled' : 'Tor off'}, '
           '${relays.length} relays configured. Opens details.',
       child: Tooltip(
-        message: 'Tor ${torEnabled ? 'active' : 'off'} · ${relays.length} '
+        message: 'Tor ${torEnabled ? 'enabled' : 'off'} · ${relays.length} '
             'relays — tap for details',
         child: InkWell(
           borderRadius: BorderRadius.circular(999),
@@ -182,7 +182,7 @@ class _InspectorBody extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      torEnabled ? 'Routing through Tor' : 'Direct connection',
+                      torEnabled ? 'Tor enabled' : 'Tor off',
                       style: textTheme.titleMedium,
                     ),
                   ),
@@ -191,9 +191,12 @@ class _InspectorBody extends StatelessWidget {
               const SizedBox(height: 4),
               Text(
                 torEnabled
-                    ? 'HTTP and WebSocket traffic go through your SOCKS5 proxy. '
-                        'If the proxy is unavailable, connections fail instead of '
-                        'falling back to a direct route.'
+                    ? 'Supported in-app HTTP and WebSocket connections are configured '
+                        'to use your SOCKS5 proxy. This setting does not verify '
+                        'proxy reachability or a working Tor connection. If the '
+                        'configured proxy is unavailable, supported connections '
+                        'fail rather than fall back to a direct route. External '
+                        'wallets and other apps are outside this setting.'
                     : 'Tor is off. Relays can see your IP address. Enable it in '
                         'Settings → Privacy.',
                 style: textTheme.bodySmall?.copyWith(color: tokens.textMuted),

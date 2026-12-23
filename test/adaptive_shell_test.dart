@@ -125,7 +125,7 @@ void main() {
     await tester.tap(find.text('Tor Off · 2'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Direct connection'), findsOneWidget);
+    expect(find.text('Tor off'), findsOneWidget);
     expect(find.text('Relays (2)'), findsOneWidget);
     expect(find.text('Relay settings'), findsOneWidget);
   });

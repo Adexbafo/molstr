@@ -949,6 +949,7 @@ class _MolStrShellState extends State<MolStrShell> {
         onDestinationSelected: _selectTab,
         body: pages,
         torEnabled: widget.torProxyService.config.enabled,
+        routing: widget.torProxyService,
         relays: widget.relays,
         onOpenRelaySettings: () => _selectTab(MolStrTab.settings.index),
         onCompose: _openComposer,

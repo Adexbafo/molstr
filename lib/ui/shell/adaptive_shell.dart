@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/navigation/molstr_tab.dart';
 import '../../core/nostr/relay_health.dart';
+import '../../core/nostr/relay_health_session.dart';
+import '../../core/network/tor_proxy_service.dart';
 import '../../core/nostr/identity_service.dart';
 import '../theme/app_design_tokens.dart';
 import '../widgets/nav_badge.dart';
@@ -25,9 +27,8 @@ const statusPaneWidth = 320.0;
 
 /// Cross-platform adaptive navigation shell.
 ///
-/// Owns no state: [body] is the (already stateful) IndexedStack of tab pages,
-/// and every callback comes from the caller, so existing state management and
-/// routing are untouched.
+/// The caller owns the tab pages and navigation. This shell owns only status
+/// pane visibility and explicitly requested, context-scoped relay observations.
 class AdaptiveShell extends StatefulWidget {
   const AdaptiveShell({
     super.key,
@@ -52,6 +53,8 @@ class AdaptiveShell extends StatefulWidget {
     this.wotStatus = 'none',
     this.loadImages = false,
     this.actionRefreshPending = false,
+    this.routing,
+    @visibleForTesting this.relayHealthOverride,
   }) : assert(
           labels.length == icons.length && labels.length == unreadCounts.length,
           'labels, icons and unreadCounts must have the same length',
@@ -86,6 +89,9 @@ class AdaptiveShell extends StatefulWidget {
   final String wotStatus;
   final bool loadImages;
   final bool actionRefreshPending;
+  final TorProxyService? routing;
+  @visibleForTesting
+  final RelayHealthService? relayHealthOverride;
 
   @override
   State<AdaptiveShell> createState() => _AdaptiveShellState();
@@ -95,15 +101,24 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
   static const _statusPanePreference = 'shell.statusPaneExpanded';
   bool _statusPaneExpanded = true;
 
-  Future<void> _pingPrivacyRelays(BuildContext context) async {
-    if (widget.relays.isEmpty) return;
-    final results = await RelayHealthService().measureAll(widget.relays);
+  late final RelayHealthSession _relayHealth;
+  bool get _torEnabled => widget.routing?.config.enabled ?? widget.torEnabled;
+
+  Future<void> _pingPrivacyRelays(BuildContext context, int revision) async {
+    final results = await _relayHealth.measure(expectedRevision: revision);
     if (!mounted || !context.mounted) return;
-    final reachable = results.where((result) => result.ok).length;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-          content: Text('$reachable of ${results.length} relays reachable')),
-    );
+    final observed = results == null ? null : _relayHealth.results;
+    final message = observed == null
+        ? _relayHealth.message
+        : '${observed.where((result) => result.ok).length} of '
+            '${observed.length} checked relays reachable (last check)';
+    if (message == null) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _healthChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -111,6 +126,25 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
     super.initState();
     _statusPaneExpanded =
         widget.preferences?.getBool(_statusPanePreference) ?? true;
+    _relayHealth = RelayHealthSession(
+      currentRelays: () => widget.relays,
+      currentRouting: () =>
+          widget.routing ?? TorProxyService.activeInstalledService,
+      service: widget.relayHealthOverride,
+    )..addListener(_healthChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant AdaptiveShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _relayHealth.refreshContext();
+  }
+
+  @override
+  void dispose() {
+    _relayHealth.removeListener(_healthChanged);
+    _relayHealth.dispose();
+    super.dispose();
   }
 
   @override
@@ -243,7 +277,8 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
             if (_statusPaneExpanded) ...[
               const VerticalDivider(width: 1),
               _StatusPane(
-                torEnabled: widget.torEnabled,
+                healthSession: _relayHealth,
+                torEnabled: _torEnabled,
                 relays: widget.relays,
                 onOpenRelaySettings: widget.onOpenRelaySettings,
                 onOpenDmRelays: widget.onOpenDmRelays,
@@ -304,6 +339,7 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
     final tokens = context.tokens;
     final textTheme = Theme.of(context).textTheme;
     final width = MediaQuery.sizeOf(context).width;
+    final healthRevision = _relayHealth.revision;
     final identity = BuildIdentityScope.identityOf(context);
     final appName = identity?.displayName ?? 'MolStr';
     final isCompactWidth = width < 520;
@@ -469,12 +505,13 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
         Padding(
           padding: EdgeInsets.only(right: isTightActions ? 4 : 12),
           child: PrivacyStatusPill(
-            torEnabled: widget.torEnabled,
+            torEnabled: _torEnabled,
             relays: widget.relays,
             onOpenRelaySettings: widget.onOpenRelaySettings,
             onOpenTorSettings: widget.onOpenRelaySettings,
             onOpenDmRelays: widget.onOpenDmRelays,
-            onPingRelays: () => unawaited(_pingPrivacyRelays(context)),
+            onPingRelays: () =>
+                unawaited(_pingPrivacyRelays(context, healthRevision)),
             compact: isTightActions,
           ),
         ),
@@ -519,6 +556,7 @@ class _BuildChip extends StatelessWidget {
 class _StatusPane extends StatefulWidget {
   const _StatusPane({
     required this.torEnabled,
+    required this.healthSession,
     required this.relays,
     required this.onOpenRelaySettings,
     this.onOpenDmRelays,
@@ -530,6 +568,7 @@ class _StatusPane extends StatefulWidget {
   });
 
   final bool torEnabled;
+  final RelayHealthSession healthSession;
   final List<String> relays;
   final VoidCallback onOpenRelaySettings;
   final VoidCallback? onOpenDmRelays;
@@ -544,39 +583,17 @@ class _StatusPane extends StatefulWidget {
 }
 
 class _StatusPaneState extends State<_StatusPane> {
-  final _healthService = RelayHealthService();
-  List<RelayHealth>? _health;
-  bool _measuring = false;
   int _segment = 0;
+  List<RelayHealth>? get _health => widget.healthSession.results;
+  bool get _measuring => widget.healthSession.busy;
 
-  @override
-  void didUpdateWidget(covariant _StatusPane oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.relays != widget.relays) {
-      _health = null;
-    }
+  Future<void> _measure(int revision) async {
+    await widget.healthSession.measure(expectedRevision: revision);
   }
 
-  Future<void> _measure() async {
-    if (_measuring || widget.relays.isEmpty) return;
-    setState(() => _measuring = true);
-    final results = await _healthService.measureAll(widget.relays);
-    if (!mounted) return;
-    setState(() {
-      _health = results;
-      _measuring = false;
-    });
-  }
-
-  Future<void> _measureRelay(String relay) async {
-    final result = await _healthService.measure(relay);
-    if (!mounted) return;
-    setState(() {
-      final next = List<RelayHealth>.of(_health ?? const []);
-      next.removeWhere((item) => item.relay == relay);
-      next.add(result);
-      _health = RelayHealth.sorted(next);
-    });
+  Future<void> _measureRelay(String relay, int revision) async {
+    await widget.healthSession
+        .measure(relay: relay, expectedRevision: revision);
   }
 
   String get _identityLabel {
@@ -630,6 +647,7 @@ class _StatusPaneState extends State<_StatusPane> {
     TextTheme textTheme,
   ) {
     final health = _health;
+    final revision = widget.healthSession.revision;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -639,10 +657,10 @@ class _StatusPaneState extends State<_StatusPane> {
               widget.torEnabled ? Icons.shield : Icons.shield_outlined,
               color: widget.torEnabled ? tokens.statusSecure : tokens.textMuted,
             ),
-            title: Text(widget.torEnabled ? 'Tor active' : 'Tor off'),
+            title: Text(widget.torEnabled ? 'Tor enabled' : 'Tor off'),
             subtitle: Text(
               widget.torEnabled
-                  ? 'Traffic goes through your SOCKS5 proxy.'
+                  ? 'SOCKS5 routing is configured; connectivity is not verified.'
                   : 'Relays can see your IP address.',
               style: textTheme.bodySmall?.copyWith(color: tokens.textMuted),
             ),
@@ -662,7 +680,7 @@ class _StatusPaneState extends State<_StatusPane> {
               _health == null
                   ? 'Tap Ping relays to measure reachability.'
                   : '${_health!.where((r) => r.ok).length} of '
-                      '${_health!.length} reachable',
+                      '${_health!.length} checked relays reachable (last check)',
               style: tabularStyle(
                 textTheme.bodySmall?.copyWith(color: tokens.textMuted),
               ),
@@ -675,7 +693,7 @@ class _StatusPaneState extends State<_StatusPane> {
           runSpacing: 8,
           children: [
             FilledButton.tonalIcon(
-              onPressed: _measuring ? null : _measure,
+              onPressed: _measuring ? null : () => _measure(revision),
               icon: _measuring
                   ? const SizedBox(
                       width: 16,
@@ -693,6 +711,10 @@ class _StatusPaneState extends State<_StatusPane> {
               ),
           ],
         ),
+        if (widget.healthSession.message != null)
+          Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(widget.healthSession.message!)),
         const SizedBox(height: 8),
         SizedBox(
           height: 180,
@@ -770,6 +792,7 @@ class _StatusPaneState extends State<_StatusPane> {
   ) {
     final tokens = context.tokens;
     final textTheme = Theme.of(context).textTheme;
+    final revision = widget.healthSession.revision;
     final match =
         health?.where((r) => r.relay == relay).toList(growable: false);
     final result = (match == null || match.isEmpty) ? null : match.first;
@@ -815,7 +838,7 @@ class _StatusPaneState extends State<_StatusPane> {
         tooltip: 'Relay actions',
         onSelected: (action) async {
           if (action == 'ping') {
-            await _measureRelay(relay);
+            await _measureRelay(relay, revision);
           } else if (action == 'copy') {
             await Clipboard.setData(ClipboardData(text: relay));
             if (context.mounted) {
@@ -827,10 +850,16 @@ class _StatusPaneState extends State<_StatusPane> {
             await widget.onRemoveRelay!(relay);
           }
         },
-        itemBuilder: (_) => const [
-          PopupMenuItem(value: 'ping', child: Text('Ping relay')),
-          PopupMenuItem(value: 'copy', child: Text('Copy URL')),
-          PopupMenuItem(value: 'remove', child: Text('Remove relay')),
+        itemBuilder: (_) => [
+          PopupMenuItem(
+              value: 'ping',
+              enabled: !_measuring,
+              child: const Text('Ping relay')),
+          const PopupMenuItem(value: 'copy', child: Text('Copy URL')),
+          PopupMenuItem(
+              value: 'remove',
+              enabled: widget.onRemoveRelay != null,
+              child: const Text('Remove relay')),
         ],
       ),
     );
