@@ -23,8 +23,10 @@ class ZapReceiptSession extends ChangeNotifier {
     @visibleForTesting ZapProviderLookup? lookupOverride,
   }) {
     _adapter = adapterOverride ?? ZapRelayAdapter(routing);
+    _lookup = _ReceiptLookup(
+        lookupOverride ?? ZapProviderHttpsLookup(routing: routing));
     _resolver = ZapProviderResolver(
-      lookup: lookupOverride ?? ZapProviderHttpsLookup(routing: routing),
+      lookup: _lookup,
       routingGeneration: () => routing.routingGeneration,
     );
     _workflow = ZapVerificationWorkflow(
@@ -47,14 +49,39 @@ class ZapReceiptSession extends ChangeNotifier {
   /// Captured UI consent scope: account, relay list and foreground lifetime.
   /// Checked before network work, after awaits and every aggregate read.
   final bool Function()? isContextCurrent;
-  bool get _contextCurrent {
+  bool get _liveContext {
     try {
-      return isContextCurrent?.call() ?? true;
+      return routing.isInstalled &&
+          (!routing.config.enabled || routing.isSupported) &&
+          (isContextCurrent?.call() ?? true);
     } catch (_) {
       return false;
     }
   }
 
+  // A failed observation permanently retires this consent/evidence revision.
+  // Restoring a callback or HTTP override is not a fresh verification action.
+  bool _scopeRevoked = false;
+  bool get _contextCurrent {
+    if (!_liveContext) _revokeScope();
+    return !_scopeRevoked;
+  }
+
+  // No notification here: evidence reads can occur while a widget is building.
+  void _revokeScope() {
+    if (_scopeRevoked) return;
+    _scopeRevoked = true;
+    _revision++;
+    _adapter.cancel();
+    _workflow.cancel();
+    _lookup.cancel();
+    _result = null;
+    // Keep an existing expiry tick long enough to notify display listeners.
+    // A getter may run during build, so it cannot notify them synchronously.
+    _age.stop();
+  }
+
+  late final _ReceiptLookup _lookup;
   late final ZapRelayAdapter _adapter;
   late final ZapProviderResolver _resolver;
   late final ZapVerificationWorkflow _workflow;
@@ -81,18 +108,16 @@ class ZapReceiptSession extends ChangeNotifier {
         !_contextCurrent ||
         !_age.isRunning ||
         _age.elapsed >= const Duration(minutes: 2)) {
+      if (_result != null) _revokeScope();
       return null;
     }
-    return _result?.currentAggregate();
+    final result = _result?.currentAggregate();
+    if (_result != null && result == null) _revokeScope();
+    return result;
   }
 
   void cancelCurrent() {
-    _revision++;
-    _adapter.cancel();
-    _workflow.cancel();
-    _result = null;
-    _expiry?.cancel();
-    _age.stop();
+    _revokeScope();
     if (!_disposed) {
       _message =
           'Receipt check cancelled or routing changed. Previous evidence was invalidated.';
@@ -106,7 +131,7 @@ class ZapReceiptSession extends ChangeNotifier {
   /// pressed the explicit verification action. Never call from init/build.
   Future<void> verify(List<String> configuredRelays) async {
     if (_disposed || _busy) return;
-    if (!_contextCurrent) {
+    if (!_liveContext) {
       cancelCurrent();
       return;
     }
@@ -116,6 +141,8 @@ class ZapReceiptSession extends ChangeNotifier {
       return;
     }
     _globalBusy = true;
+    // Only this explicit, newly admitted action renews the consent revision.
+    _scopeRevoked = false;
     final revision = ++_revision;
     _busy = true;
     _result = null;
@@ -204,10 +231,19 @@ class ZapReceiptSession extends ChangeNotifier {
             'Receipt check unavailable or incomplete. No subtotal is shown.';
       }
     } finally {
-      _globalBusy = false;
-      if (!_disposed) {
+      void release() {
+        _globalBusy = false;
         _busy = false;
-        notifyListeners();
+        if (!_disposed) notifyListeners();
+      }
+
+      if (_lookup.hasPending) {
+        // Resolver timeout/cancellation is a logical result, not proof that a
+        // provider socket settled. Disposing/reopening cannot create capacity.
+        if (!_disposed) notifyListeners();
+        unawaited(_lookup.settled.then((_) => release()));
+      } else {
+        release();
       }
     }
   }
@@ -218,9 +254,63 @@ class ZapReceiptSession extends ChangeNotifier {
     routing.removeRoutingListener(_routeChanged);
     _adapter.cancel();
     _workflow.cancel();
+    _lookup.cancel();
     _expiry?.cancel();
     _result = null;
     _age.stop();
     super.dispose();
+  }
+}
+
+/// Track actual provider completion separately from resolver logical deadlines.
+/// Private to the receipt-display boundary; payment/resolver behavior is not
+/// changed. No further requests are scheduled after the workflow has returned.
+class _ReceiptLookup implements ZapProviderLookup {
+  _ReceiptLookup(this._delegate);
+  final ZapProviderLookup _delegate;
+  final _pending = <_ReceiptOperation>{};
+  bool get hasPending => _pending.isNotEmpty;
+  Future<void> get settled => Future.wait(_pending.map((op) => op.settled));
+
+  @override
+  ZapProviderLookupOperation start(Uri url) {
+    final operation = _ReceiptOperation(_delegate.start(url));
+    _pending.add(operation);
+    unawaited(operation.settled.then((_) {
+      _pending.remove(operation);
+    }));
+    return operation;
+  }
+
+  void cancel() {
+    for (final operation in _pending.toList()) {
+      operation.cancel();
+    }
+  }
+}
+
+class _ReceiptOperation implements ZapProviderLookupOperation {
+  _ReceiptOperation(this._delegate) {
+    try {
+      result = _delegate.result;
+    } catch (_) {
+      // An operation started but exposed no trustworthy completion future.
+      // Fail closed: cancellation cannot prove it settled or free capacity.
+      result = Completer<ZapProviderLookupResponse>().future;
+    }
+    settled = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+  }
+  final ZapProviderLookupOperation _delegate;
+  @override
+  late final Future<ZapProviderLookupResponse> result;
+  late final Future<void> settled;
+  bool _cancelled = false;
+  @override
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    try {
+      _delegate.cancel();
+    } catch (_) {/* Still not settled. */}
   }
 }

@@ -105,8 +105,9 @@ Future<ZapRelaySnapshot?> _snapshot(NostrEvent target, TorProxyService route) {
 class _Route extends TorProxyService {
   _Route(SharedPreferences prefs) : super(preferences: prefs);
   int connects = 0;
+  bool installed = true;
   @override
-  bool get isInstalled => true;
+  bool get isInstalled => installed;
   @override
   RoutedWebSocket connectCancellableWebSocket(Uri uri,
       {SecurityContext? securityContext}) {
@@ -335,70 +336,96 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets(
-      'explicit authenticated snapshot alone creates key avatars and observed subtotal',
-      (tester) async {
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
-    final route = _Route(prefs);
-    final target = NostrEvent.fromJsonVerified(jsonDecode(
-            File('test/fixtures/zap_validation/target.json').readAsStringSync())
-        as Map<String, dynamic>)!;
-    final lookup = _Lookup();
-    final adapter = _Adapter(route, _snapshot(target, route));
-    late ZapReceiptSession session;
-    await tester.pumpWidget(MaterialApp(
-        home: InteractionsScope(
-            interactions: Interactions(
-                identityService: IdentityService(),
-                relayService: RelayService(),
-                relays: ['wss://relay.example'],
-                preferences: prefs,
-                canSign: false,
-                torProxyService: route),
-            child: Scaffold(
-                body: VerifiedZapButton(
-                    target: target,
-                    sessionFactory: (target, routing, current) => session =
-                        ZapReceiptSession(
-                            target: target,
-                            routing: routing,
-                            isContextCurrent: current,
-                            adapterOverride: adapter,
-                            lookupOverride: lookup))))));
-    expect(find.byType(ZapRequestAvatars), findsNothing);
-    expect(adapter.calls, 0);
-    await tester.tap(find.byTooltip('Verify zaps'));
-    await tester.pumpAndSettle();
-    expect(lookup.calls, 0);
-    await tester.ensureVisible(find.text('Check receipts now'));
-    await tester.tap(find.text('Check receipts now'));
-    // Invoice inspection uses a real worker isolate; wait without advancing TTL.
-    for (var i = 0; i < 100 && session.busy; i++) {
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await tester.pump();
-    }
-    expect(session.busy, isFalse);
-    expect(session.aggregate?.ignoredDuplicates, 1);
-    expect(lookup.calls, 1);
-    await tester.ensureVisible(find.text('Close'));
-    await tester.tap(find.text('Close'));
-    await tester.pumpAndSettle();
-    expect(find.text('21 sats observed'), findsOneWidget);
-    expect(find.byType(MolStrAvatar), findsOneWidget);
-    final avatar = tester.widget<MolStrAvatar>(find.byType(MolStrAvatar));
-    expect(avatar.picture, isNull);
-    expect(avatar.loadImages, isFalse);
-    expect(route.connects, 0);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pumpAndSettle();
-    expect(find.text('21 sats observed'), findsNothing);
-    expect(find.byType(MolStrAvatar), findsNothing);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+  for (final invalidation in ['inactive', 'route installation']) {
+    testWidgets(
+        'explicit authenticated snapshot displays request keys until $invalidation loss',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final route = _Route(prefs);
+        final target = NostrEvent.fromJsonVerified(jsonDecode(
+            File('test/fixtures/zap_validation/target.json')
+                .readAsStringSync()) as Map<String, dynamic>)!;
+        final lookup = _Lookup();
+        final adapter = _Adapter(route, _snapshot(target, route));
+        late ZapReceiptSession session;
+        await tester.pumpWidget(MaterialApp(
+            home: InteractionsScope(
+                interactions: Interactions(
+                    identityService: IdentityService(),
+                    relayService: RelayService(),
+                    relays: ['wss://relay.example'],
+                    preferences: prefs,
+                    canSign: false,
+                    torProxyService: route),
+                child: Scaffold(
+                    body: VerifiedZapButton(
+                        target: target,
+                        sessionFactory: (target, routing, current) => session =
+                            ZapReceiptSession(
+                                target: target,
+                                routing: routing,
+                                isContextCurrent: current,
+                                adapterOverride: adapter,
+                                lookupOverride: lookup))))));
+        expect(find.byType(ZapRequestAvatars), findsNothing);
+        expect(adapter.calls, 0);
+        await tester.tap(find.byTooltip('Verify zaps'));
+        await tester.pumpAndSettle();
+        expect(lookup.calls, 0);
+        await tester.ensureVisible(find.text('Check receipts now'));
+        await tester.tap(find.text('Check receipts now'));
+        // Invoice inspection uses a real worker isolate; wait without advancing TTL.
+        for (var i = 0; i < 100 && session.busy; i++) {
+          await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)));
+          await tester.pump();
+        }
+        expect(session.busy, isFalse);
+        expect(session.aggregate?.ignoredDuplicates, 1);
+        expect(lookup.calls, 1);
+        await tester.ensureVisible(find.text('Close'));
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+        expect(find.text('21 sats observed'), findsOneWidget);
+        expect(
+            find.bySemanticsLabel(
+                RegExp(r'1 public request key\(s\); not verified people')),
+            findsOneWidget);
+        expect(find.byType(MolStrAvatar), findsOneWidget);
+        final avatar = tester.widget<MolStrAvatar>(find.byType(MolStrAvatar));
+        expect(avatar.picture, isNull);
+        expect(avatar.loadImages, isFalse);
+        expect(route.connects, 0);
+        if (invalidation == 'inactive') {
+          tester.binding
+              .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          tester.binding
+              .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+          await tester.pumpAndSettle();
+        } else {
+          route.installed = false;
+          expect(session.aggregate, isNull);
+          route.installed = true;
+          // A passive getter cannot call setState during build. Its existing
+          // expiry tick must still retire the visible subtotal/avatar stack.
+          await tester.pump(const Duration(seconds: 2));
+          await tester.pumpAndSettle();
+          expect(adapter.calls, 1);
+          expect(lookup.calls, 1);
+        }
+        expect(find.text('21 sats observed'), findsNothing);
+        expect(find.byType(MolStrAvatar), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+      } finally {
+        semantics.dispose();
+      }
+    });
+  }
 
   testWidgets('key stack is deterministic, unique, bounded and RTL-aware',
       (tester) async {

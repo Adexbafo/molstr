@@ -1,3 +1,16 @@
+# Current receipt/display privacy increment on `21a64cc`
+
+The current source-only increment is based on
+`21a64cc4dd9edac0c1e767ef85ed93618857a436`. See
+[zap-receipt-privacy-checkpoint.md](zap-receipt-privacy-checkpoint.md) for
+irreversible observed-context retirement, pending-provider capacity tracking,
+public-request-key attribution limits, validation and retained deployment gates.
+No rebuild/install, real payment, credential/data migration, journal reset,
+validation relaxation or automatic feature enablement is included. Earlier
+checkpoint entries below are historical; do not reapply their patches here.
+
+---
+
 # Current NWC connection/read-lifetime increment on `85049fd`
 
 The current source-only increment is based on

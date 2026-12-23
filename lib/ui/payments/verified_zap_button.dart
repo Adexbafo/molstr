@@ -229,7 +229,9 @@ class _VerifiedZapButtonState extends State<VerifiedZapButton>
         senders.sort();
         final label = msats == null
             ? 'Verify zaps'
-            : 'Verify zaps — ${_sats(msats)} sats observed';
+            : 'Verify zaps — ${_sats(msats)} sats observed. '
+                '${senders.length} public request key(s); not verified people. '
+                'No profile pictures fetched.';
         return Tooltip(
           message: label,
           excludeFromSemantics: true,

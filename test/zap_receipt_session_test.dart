@@ -16,8 +16,9 @@ class _Route extends TorProxyService {
   _Route(SharedPreferences preferences) : super(preferences: preferences);
   int generation = 0;
   final listeners = <VoidCallback>{};
+  bool installed = true;
   @override
-  bool get isInstalled => true;
+  bool get isInstalled => installed;
   @override
   int get routingGeneration => generation;
   @override
@@ -77,6 +78,28 @@ class _Lookup implements ZapProviderLookup {
     calls++;
     expect(url.host, 'zaptest.example.org');
     return _Operation(provider);
+  }
+}
+
+class _HeldOperation implements ZapProviderLookupOperation {
+  final response = Completer<ZapProviderLookupResponse>();
+  int cancellations = 0;
+  @override
+  Future<ZapProviderLookupResponse> get result => response.future;
+  @override
+  void cancel() {
+    cancellations++;
+  } // Deliberately does not settle yet.
+}
+
+class _HeldLookup extends _Lookup {
+  _HeldLookup(super.provider);
+  final operation = _HeldOperation();
+  @override
+  ZapProviderLookupOperation start(Uri url) {
+    calls++;
+    expect(url.host, 'zaptest.example.org');
+    return operation;
   }
 }
 
@@ -141,15 +164,166 @@ void main() {
     expect(route.listeners, isEmpty);
   });
   ZapReceiptSession make(
-      {_Adapter? transport, bool Function()? contextCurrent}) {
+      {_Adapter? transport,
+      _Lookup? providerLookup,
+      bool Function()? contextCurrent}) {
     final session = ZapReceiptSession(
         target: target,
         routing: route,
         adapterOverride: transport ?? adapter,
-        lookupOverride: lookup,
+        lookupOverride: providerLookup ?? lookup,
         isContextCurrent: contextCurrent);
     sessions.add(session);
     return session;
+  }
+
+  for (final failure in [
+    'context',
+    'context exception',
+    'route installation'
+  ]) {
+    test('scope failure is irreversible until explicit verification: $failure',
+        () async {
+      var current = true;
+      var broken = false;
+      final session = make(contextCurrent: () {
+        if (broken) throw StateError('scope unavailable');
+        return current;
+      });
+      await session.verify(['wss://relay.example']);
+      expect(session.aggregate, isNotNull);
+      if (failure == 'context') current = false;
+      if (failure == 'context exception') broken = true;
+      if (failure == 'route installation') route.installed = false;
+      expect(session.aggregate, isNull);
+      expect(session.observedAt, isNull);
+      current = true;
+      broken = false;
+      route.installed = true;
+      // Restoring a getter/override is not fresh user consent.
+      expect(session.aggregate, isNull);
+      expect(adapter.calls, 1);
+      await session.verify(['wss://relay.example']);
+      expect(session.aggregate, isNotNull);
+      expect(adapter.calls, 2);
+    });
+  }
+
+  for (final failure in ['context', 'route installation']) {
+    test(
+        'observed $failure loss during collection cannot be undone by restoration',
+        () async {
+      var current = true;
+      final held = Completer<ZapRelaySnapshot?>();
+      adapter.snapshot = held.future;
+      final session = make(contextCurrent: () => current);
+      final pending = session.verify(['wss://relay.example']);
+      if (failure == 'context') current = false;
+      if (failure == 'route installation') route.installed = false;
+      expect(session.aggregate, isNull); // Observe/revoke the old consent.
+      current = true;
+      route.installed = true;
+      held.complete(await snapshot());
+      await pending;
+      expect(lookup.calls, 0);
+      expect(session.aggregate, isNull);
+    });
+  }
+
+  test('lost route installation after collection prevents provider lookup',
+      () async {
+    final held = Completer<ZapRelaySnapshot?>();
+    adapter.snapshot = held.future;
+    final session = make();
+    final pending = session.verify(['wss://relay.example']);
+    route.installed = false; // No routing-generation event was delivered.
+    held.complete(await snapshot());
+    await pending;
+    expect(lookup.calls, 0);
+    expect(session.aggregate, isNull);
+  });
+
+  test('logical provider timeout cannot admit a second session', () async {
+    final held = _HeldLookup(receipt.pubkey);
+    final first = make(providerLookup: held);
+    final pending = first.verify(['wss://relay.example']);
+    addTearDown(() async {
+      if (!held.operation.response.isCompleted) {
+        held.operation.response.completeError(StateError('fixture cleanup'));
+      }
+      await pending;
+      await Future<void>.delayed(Duration.zero);
+    });
+    await pending.timeout(const Duration(seconds: 12));
+    expect(held.calls, 1);
+    expect(held.operation.cancellations, 1);
+    expect(first.aggregate, isNull);
+    expect(first.busy, isTrue); // The provider future has not actually settled.
+    final nextTransport = _Adapter(route, snapshot());
+    final next = make(transport: nextTransport);
+    await next.verify(['wss://relay.example']);
+    expect(nextTransport.calls, 0);
+    held.operation.response
+        .completeError(StateError('late provider completion'));
+    for (var i = 0; i < 20 && first.busy; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(first.busy, isFalse);
+    await next.verify(['wss://relay.example']);
+    expect(next.aggregate, isNotNull);
+  });
+
+  for (final completion in ['success', 'error']) {
+    test(
+        'provider cancellation retains shared capacity until late $completion settles',
+        () async {
+      final held = _HeldLookup(receipt.pubkey);
+      final first = make(providerLookup: held);
+      final pending = first.verify(['wss://relay.example']);
+      addTearDown(() async {
+        if (!held.operation.response.isCompleted) {
+          held.operation.response.completeError(StateError('fixture cleanup'));
+        }
+        await pending;
+        await Future<void>.delayed(Duration.zero);
+      });
+      for (var i = 0; i < 300 && held.calls == 0; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(held.calls, 1);
+      first.cancelCurrent();
+      expect(held.operation.cancellations, 1);
+      final cancelledMessage = first.message;
+      // The resolver's bounded logical timeout does not prove the underlying
+      // operation settled. Dismiss/reopen cannot create another provider slot.
+      await pending.timeout(const Duration(seconds: 12));
+      expect(first.message, cancelledMessage);
+      expect(first.busy, isTrue);
+      sessions.remove(first);
+      first.dispose();
+      final secondTransport = _Adapter(route, snapshot());
+      final second = make(transport: secondTransport);
+      await second.verify(['wss://relay.example']);
+      expect(secondTransport.calls, 0);
+      if (completion == 'success') {
+        held.operation.response.complete(ZapProviderLookupResponse(
+            statusCode: 200,
+            body: jsonEncode(
+                {'allowsNostr': true, 'nostrPubkey': receipt.pubkey})));
+      } else {
+        held.operation.response
+            .completeError(StateError('late provider failure'));
+      }
+      for (var i = 0; i < 20 && first.busy; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(first.busy, isFalse);
+      expect(first.aggregate, isNull);
+      expect(held.operation.cancellations, 1);
+      await second.verify(['wss://relay.example']);
+      expect(secondTransport.calls, 1);
+      expect(second.aggregate, isNotNull);
+    });
   }
 
   test(
