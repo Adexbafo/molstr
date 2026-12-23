@@ -322,7 +322,7 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
             OutgoingZapPaymentStatus.matchingPreimageObserved =>
               'Wallet returned an authenticated matching preimage. Check wallet history. This is not an automatic receipt badge.',
             OutgoingZapPaymentStatus.unknownOutcome =>
-              'UNKNOWN OUTCOME — the wallet may have paid. Do NOT retry, generate another invoice or switch wallets to repeat this payment. Check wallet history. The attempt remains permanently reserved.',
+              'UNKNOWN OUTCOME — the wallet may have paid or a local reservation may exist without a send. Do NOT retry, generate another invoice or switch wallets to repeat this payment. Check the original wallet history. Any recorded reservation remains permanent; unavailable local state is not permission to retry.',
             OutgoingZapPaymentStatus.duplicateBlocked =>
               'Duplicate attempt blocked. Do NOT retry. Check the original wallet history.',
             OutgoingZapPaymentStatus.stoppedBeforeReservation =>

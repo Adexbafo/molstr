@@ -15,6 +15,9 @@ enum ZapNwcJournalResult {
   invalid,
   full,
   busy,
+
+  /// For reserve, failure to observe the result is not proof of no commit.
+  /// Callers must keep this outcome uncertain and must not authorize a retry.
   unavailable,
 }
 

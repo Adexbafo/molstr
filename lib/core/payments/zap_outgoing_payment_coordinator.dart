@@ -45,7 +45,7 @@ enum OutgoingZapPaymentStatus {
 
   /// Stopped cleanly before entering [ZapNwcAttemptJournal.reserve] (or after
   /// [ZapNwcAttemptJournal.reserve] cleanly returned a non-committing status
-  /// such as busy/full/unavailable before any wallet relay socket was opened).
+  /// such as busy/full/invalid before any wallet relay socket was opened).
   /// Neither a journal reservation nor a wallet publication was performed by
   /// this invocation.
   stoppedBeforeReservation,
@@ -57,11 +57,12 @@ enum OutgoingZapPaymentStatus {
   duplicateBlocked,
 
   /// Either [ZapNwcAttemptJournal.reserve] committed (or was in flight when an
-  /// interruption/cancellation occurred), OR `sendNwcRequest` attempted
-  /// publication without returning a verified matching preimage before timeout,
+  /// interruption/cancellation occurred, or its acknowledgement was unavailable),
+  /// OR `sendNwcRequest` attempted publication without returning a verified
+  /// matching preimage before timeout,
   /// cancellation, disconnect, early-response abort, or context invalidation.
-  /// The wallet MAY have paid and the reservation remains permanent. Check
-  /// wallet history; NEVER retry automatically.
+  /// A payment or reservation MAY exist. Any recorded reservation remains
+  /// permanent. Check wallet history; NEVER retry automatically.
   unknownOutcome,
 
   /// Publication was attempted and an authenticated response from the expected
@@ -146,11 +147,14 @@ class OutgoingZapPaymentOutcome {
   /// [OutgoingZapPaymentStatus.stoppedBeforeReservation].
   final OutgoingZapStopReason? stopReason;
 
+  /// True only when commitment was positively acknowledged. False on an
+  /// unknown outcome does NOT prove that the worker did not commit.
   final bool reservationCommitted;
   final bool publicationAttempted;
 
   /// True when an earlier or current attempt may have paid or reserved this
-  /// invoice, forbidding automatic retry.
+  /// invoice (including an unavailable reservation acknowledgement), forbidding
+  /// automatic retry.
   bool get requiresWalletHistoryCheck =>
       status == OutgoingZapPaymentStatus.unknownOutcome ||
       status == OutgoingZapPaymentStatus.duplicateBlocked;
@@ -1570,9 +1574,15 @@ class _CoordinatorAttemptRun {
         const OutgoingZapPaymentOutcome.stoppedBeforeReservation(
           OutgoingZapStopReason.journalFull,
         ),
-      ZapNwcJournalResult.created ||
-      ZapNwcJournalResult.invalid ||
+      // The worker may have committed even when its result cannot be observed.
+      // Never turn an unavailable acknowledgement into a clean pre-reserve stop.
       ZapNwcJournalResult.unavailable =>
+        const OutgoingZapPaymentOutcome.unknownOutcome(
+          reservationCommitted: false,
+          publicationAttempted: false,
+        ),
+      ZapNwcJournalResult.created ||
+      ZapNwcJournalResult.invalid =>
         const OutgoingZapPaymentOutcome.stoppedBeforeReservation(
           OutgoingZapStopReason.journalUnavailable,
         ),

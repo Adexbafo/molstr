@@ -111,6 +111,10 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
   Timer? _invoiceTimer;
   bool _handoffBusy = false;
   bool _walletLaunchAttempted = false;
+  // Choosing a connected flow permanently retires this external sheet, even
+  // when a recipient/service rebuild occurs while the nested sheet is open.
+  // Its outcome is independent of this parent's mutable presentation phase.
+  bool _connectedFlowOpened = false;
   bool _acceptUnboundInvoice = false;
   bool _checkingInvoiceAccount = false;
   bool _foreground = true;
@@ -132,6 +136,7 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
   bool get _manualInvoiceAllowed =>
       _foreground &&
       _phase == 'invoice' &&
+      !_connectedFlowOpened &&
       _invoiceContextCurrent?.call() == true &&
       !_walletLaunchAttempted &&
       !widget.identityService.isMutatingCredentials &&
@@ -164,7 +169,7 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
       _handoff?.invalidate();
       _invoiceTimer?.cancel();
       _invoice = '';
-      if (!_walletLaunchAttempted) _phase = 'form';
+      if (!_walletLaunchAttempted && !_connectedFlowOpened) _phase = 'form';
     }
   }
 
@@ -234,6 +239,7 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
     final target = widget.noteEvent;
     final routing = widget.torProxyService;
     if (_handoffBusy ||
+        _connectedFlowOpened ||
         _walletLaunchAttempted ||
         !_foreground ||
         _phase != 'form' ||
@@ -248,6 +254,7 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
     _handoff?.invalidate();
     _invoiceTimer?.cancel();
     setState(() {
+      _connectedFlowOpened = true;
       _phase = 'connected';
       _invoice = '';
     });
@@ -266,6 +273,7 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
 
   Future<void> _startZap() async {
     if (!_foreground ||
+        _connectedFlowOpened ||
         _handoffBusy ||
         _walletLaunchAttempted ||
         (_phase != 'form' && _phase != 'error')) {

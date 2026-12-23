@@ -1499,6 +1499,7 @@ void main() {
         environmentProxy: (_) => 'DIRECT',
       );
 
+      Future<void> Function()? beforeReserveHook;
       Future<void> Function()? afterReserveHook;
       late final OutgoingZapPaymentCoordinator coordinator;
       coordinator = OutgoingZapPaymentCoordinator.forTesting(
@@ -1526,6 +1527,10 @@ void main() {
         ),
         providerLookup: httpsLookup,
         callbackLookup: httpsLookup,
+        beforeJournalReserveForTesting: () async {
+          final hook = beforeReserveHook;
+          if (hook != null) await hook();
+        },
         afterJournalReserveForTesting: () async {
           final hook = afterReserveHook;
           if (hook != null) await hook();
@@ -1755,6 +1760,48 @@ void main() {
       expect(silentWallet.status, OutgoingZapPaymentStatus.unknownOutcome);
       expect(silentWallet.reservationCommitted, isTrue);
       expect(silentWallet.publicationAttempted, isTrue);
+      expect(walletRelay.publishedRequests, hasLength(2));
+
+      // H. An unavailable reserve acknowledgement cannot establish that no
+      // reservation committed (the worker may have lost its reply). Exercise
+      // the real reserve-unavailable path without any new production bypass:
+      // inject a sidecar only into this disposable test journal after open.
+      final journalPath =
+          resolveCanonicalZapNwcJournalPath(tempDir.path)!.databasePath;
+      final sidecar = File('$journalPath-wal');
+      beforeReserveHook = () async {
+        sidecar.writeAsStringSync('test-only unavailable reservation');
+      };
+      late OutgoingZapPaymentOutcome unavailableReservation;
+      final unavailableAction = coordinator.issueAction();
+      final unavailableRequest = OutgoingZapPaymentRequest(
+        target: target,
+        configuredRelays: relays,
+        amountMsats: 21000,
+        expectedRecipientProfile: profile,
+      );
+      try {
+        unavailableReservation = await coordinator.execute(
+          unavailableAction,
+          unavailableRequest,
+        );
+      } finally {
+        beforeReserveHook = null;
+        if (sidecar.existsSync()) sidecar.deleteSync();
+      }
+      expect(unavailableReservation.status,
+          OutgoingZapPaymentStatus.unknownOutcome);
+      // False means not confirmed, not proof that the worker did not commit.
+      expect(unavailableReservation.reservationCommitted, isFalse);
+      expect(unavailableReservation.publicationAttempted, isFalse);
+      expect(unavailableReservation.requiresWalletHistoryCheck, isTrue);
+      expect(walletRelay.publishedRequests, hasLength(2));
+      final callbacksBeforeReuse = invoiceCounter;
+      expect(
+          (await coordinator.execute(unavailableAction, unavailableRequest))
+              .status,
+          OutgoingZapPaymentStatus.alreadyUsed);
+      expect(invoiceCounter, callbacksBeforeReuse);
       expect(walletRelay.publishedRequests, hasLength(2));
     },
   );

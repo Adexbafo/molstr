@@ -1,3 +1,16 @@
+# Current wallet authorization increment on `85b11dd`
+
+The current source-only increment is based on
+`85b11ddf8196910c648c6ef557c917e10181679c` and is described in
+[wallet-authorization-reservation-checkpoint.md](wallet-authorization-reservation-checkpoint.md).
+It preserves connected-mode retirement across parent rebuilds and treats an
+unavailable reservation acknowledgement as uncertain. No rebuild/install,
+real payment, data/schema change, journal reset or feature-enablement approval
+is included. Earlier checkpoint entries below are historical; do not reapply
+previous patches already committed in this base.
+
+---
+
 # Current combined increment on `633cce5`
 
 The current source-only delta is based on
