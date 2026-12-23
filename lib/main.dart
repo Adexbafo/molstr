@@ -330,10 +330,12 @@ class _MolStrShellState extends State<MolStrShell> {
   int _profileRefreshToken = 0;
   Identity? _identity;
   WebOfTrustSnapshot? _wotSnapshot;
+  String _wotStatus = 'none';
   int _wotGeneration = 0;
   bool _identityLoading = true;
   int _identityLoadGeneration = 0;
   String? _identityError;
+  GlobalKey<MessagesPageState> _messagesKey = GlobalKey<MessagesPageState>();
 
   @override
   void initState() {
@@ -496,7 +498,10 @@ class _MolStrShellState extends State<MolStrShell> {
   void _updateWotSnapshot(WebOfTrustSnapshot snapshot) {
     if (!mounted) return;
     if (_identity?.pubkey.toLowerCase() != snapshot.viewerPubkey) return;
-    setState(() => _wotSnapshot = snapshot);
+    setState(() {
+      _wotSnapshot = snapshot;
+      _wotStatus = 'loaded';
+    });
   }
 
   Future<void> _syncWotFor(String pubkey) async {
@@ -511,13 +516,19 @@ class _MolStrShellState extends State<MolStrShell> {
       );
       if (!mounted || generation != _wotGeneration || loaded == null) return;
       if (_identity?.pubkey.toLowerCase() != loaded.viewerPubkey) return;
-      setState(() => _wotSnapshot = loaded);
+      setState(() {
+        _wotSnapshot = loaded;
+        _wotStatus = 'loaded';
+      });
     } catch (_) {}
   }
 
   Future<void> _loadIdentity() async {
     final generation = ++_identityLoadGeneration;
     setState(() {
+      // UI account lifetime: retire the previous Messages element.
+      // A loading placeholder must not retain another account's rows or callbacks.
+      _messagesKey = GlobalKey<MessagesPageState>();
       _identityLoading = true;
       _identityError = null;
     });
@@ -534,8 +545,12 @@ class _MolStrShellState extends State<MolStrShell> {
             )
           : null;
       setState(() {
+        // Activate a fresh page after the account read, even for a same-account reload.
+        // External signer pages still wait for explicit Load messages consent.
+        _messagesKey = GlobalKey<MessagesPageState>();
         _identity = identity;
         _wotSnapshot = cachedWot;
+        _wotStatus = cachedWot == null ? 'none' : 'cached';
         _identityLoading = false;
       });
       UnreadInbox.instance.activeDestination = _index;
@@ -549,6 +564,7 @@ class _MolStrShellState extends State<MolStrShell> {
       setState(() {
         _identity = null;
         _wotSnapshot = null;
+        _wotStatus = 'none';
         _identityLoading = false;
         _identityError = 'Could not read identity from secure storage.';
       });
@@ -663,10 +679,32 @@ class _MolStrShellState extends State<MolStrShell> {
 
   Widget _profilePage() {
     if (_identityLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: 10),
+            Text('Loading identity'),
+          ],
+        ),
+      );
     }
     if (_identityError != null) {
-      return Center(child: Text(_identityError!));
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_identityError!),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _loadIdentity,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Retry'),
+            ),
+          ],
+        ),
+      );
     }
 
     final identity = _identity;
@@ -691,6 +729,11 @@ class _MolStrShellState extends State<MolStrShell> {
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 16),
+                Chip(
+                  avatar: const Icon(Icons.person_off_outlined, size: 16),
+                  label: const Text('Signed out'),
+                ),
+                const SizedBox(height: 12),
                 FilledButton.icon(
                   onPressed: _openOnboarding,
                   icon: const Icon(Icons.key_outlined),
@@ -717,17 +760,78 @@ class _MolStrShellState extends State<MolStrShell> {
       );
     }
 
-    return ProfilePage(
-      key: ValueKey(identity.pubkey),
-      identity: identity,
-      identityService: _identityService,
-      relayService: widget.relayService,
-      relays: widget.relays,
-      loadImages: widget.loadImages,
-      onRemoveIdentity: _removeIdentity,
-      onAccountsChanged: _accountsChanged,
-      refreshToken: _profileRefreshToken,
-      onProfileChanged: () => _refreshAfterAction(refreshProfile: false),
+    final syncPending = _actionRefreshTimer != null ||
+        _pendingProfileRefresh ||
+        _pendingFeedRefresh;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ProfilePage(
+          key: ValueKey(identity.pubkey),
+          identity: identity,
+          identityService: _identityService,
+          relayService: widget.relayService,
+          relays: widget.relays,
+          loadImages: widget.loadImages,
+          onRemoveIdentity: _removeIdentity,
+          onAccountsChanged: _accountsChanged,
+          refreshToken: _profileRefreshToken,
+          onProfileChanged: () => _refreshAfterAction(refreshProfile: false),
+        ),
+        Positioned(
+          top: 8,
+          left: 12,
+          child: IgnorePointer(
+            child: Chip(
+              avatar: const Icon(Icons.badge_outlined, size: 16),
+              label: Text(
+                switch (identity.type) {
+                  IdentityType.localKey => 'Local',
+                  IdentityType.amber => 'Amber',
+                  IdentityType.bunker => 'Bunker',
+                },
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          top: 8,
+          right: 12,
+          child: IgnorePointer(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              child: syncPending
+                  ? Container(
+                      key: const ValueKey('syncing'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.surface,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: Theme.of(context).dividerColor,
+                        ),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          SizedBox(width: 6),
+                          Text('Sync queued'),
+                        ],
+                      ),
+                    )
+                  : const SizedBox.shrink(key: ValueKey('idle')),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -757,7 +861,7 @@ class _MolStrShellState extends State<MolStrShell> {
       index: _index,
       children: [
         HomeFeedPage(
-          key: ValueKey(('home', _identity?.pubkey, widget.relays.join('\n'))),
+          key: ValueKey(('home', _identity?.pubkey)),
           relays: widget.relays,
           relayService: widget.relayService,
           onOpenRelaySettings: () => _selectTab(MolStrTab.settings.index),
@@ -775,12 +879,12 @@ class _MolStrShellState extends State<MolStrShell> {
           viewerPubkey: _identity?.pubkey,
         ),
         MessagesPage(
-          key: ValueKey((_identity?.pubkey, _identity?.type)),
+          key: _messagesKey,
           identityService: _identityService,
           relayService: widget.relayService,
           relays: widget.relays,
-          pubkey: _identity?.pubkey,
-          identityType: _identity?.type,
+          pubkey: _identityLoading ? null : _identity?.pubkey,
+          identityType: _identityLoading ? null : _identity?.type,
           loadImages: widget.loadImages,
         ),
         NotificationsPage(
@@ -848,6 +952,17 @@ class _MolStrShellState extends State<MolStrShell> {
         relays: widget.relays,
         onOpenRelaySettings: () => _selectTab(MolStrTab.settings.index),
         onCompose: _openComposer,
+        onNewMessage: () =>
+            unawaited(_messagesKey.currentState?.startNewMessage()),
+        messagesFloatingActionButton: _index == MolStrTab.messages.index
+            ? FloatingActionButton(
+                tooltip: 'New message',
+                shape: const CircleBorder(),
+                onPressed: () =>
+                    unawaited(_messagesKey.currentState?.startNewMessage()),
+                child: const Icon(Icons.edit_outlined),
+              )
+            : null,
         floatingActionButton: _index == MolStrTab.home.index
             ? FloatingActionButton(
                 tooltip: 'Create note',
@@ -856,6 +971,15 @@ class _MolStrShellState extends State<MolStrShell> {
                 child: const Icon(Icons.add),
               )
             : null,
+        preferences: widget.preferences,
+        onRemoveRelay: widget.onRemoveRelay,
+        onOpenDmRelays: _openDmRelays,
+        identity: _identity,
+        wotStatus: _wotStatus,
+        loadImages: widget.loadImages,
+        actionRefreshPending: _actionRefreshTimer != null ||
+            _pendingProfileRefresh ||
+            _pendingFeedRefresh,
       ),
     );
   }

@@ -72,12 +72,16 @@ void main() {
       await tester
           .pumpWidget(framed(identity, GettingStartedPage(onFinished: () {})));
       expect(find.text('Welcome to $expectedName'), findsOneWidget);
-      expect(find.byType(Banner),
-          identity.isDevelopment ? findsOneWidget : findsNothing);
+      expect(
+        find.byType(Banner),
+        identity.isDevelopment ? findsOneWidget : findsNothing,
+      );
       if (identity.developmentNotice != null) {
         expect(find.text(identity.developmentNotice!), findsOneWidget);
-        expect(tester.widget<Banner>(find.byType(Banner)).message,
-            identity.ribbon);
+        expect(
+          tester.widget<Banner>(find.byType(Banner)).message,
+          identity.ribbon,
+        );
       }
       expect(
           find.textContaining(

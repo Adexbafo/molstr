@@ -51,11 +51,15 @@ void main() {
           find.textContaining(
               'Your existing MolStr installation is not migrated or replaced.'),
           mode == AppRuntimeMode.release ? findsNothing : findsOneWidget);
-      expect(find.byType(Banner),
-          mode == AppRuntimeMode.release ? findsNothing : findsOneWidget);
+      expect(
+        find.byType(Banner),
+        mode == AppRuntimeMode.release ? findsNothing : findsOneWidget,
+      );
       if (mode != AppRuntimeMode.release) {
-        expect(tester.widget<Banner>(find.byType(Banner)).message,
-            identity.ribbon);
+        expect(
+          tester.widget<Banner>(find.byType(Banner)).message,
+          identity.ribbon,
+        );
       }
       expect(tester.takeException(), isNull);
     });

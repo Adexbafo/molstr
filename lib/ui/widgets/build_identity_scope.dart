@@ -15,6 +15,8 @@ class BuildIdentityScope extends InheritedWidget {
   static String nameOf(BuildContext context) =>
       maybeOf(context)?.displayName ?? 'MolStr';
 
+  static AppBuildIdentity? identityOf(BuildContext context) => maybeOf(context);
+
   @override
   bool updateShouldNotify(BuildIdentityScope oldWidget) =>
       identity.mode != oldWidget.identity.mode ||
@@ -30,16 +32,19 @@ class BuildIdentityFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => BuildIdentityScope(
-      identity: identity,
-      child: identity.isDevelopment
-          ? Banner(
-              message: identity.ribbon,
-              location: BannerLocation.topEnd,
-              color: const Color(0xff6424a8),
-              textStyle: const TextStyle(
+        identity: identity,
+        child: identity.isDevelopment
+            ? Banner(
+                message: identity.ribbon,
+                location: BannerLocation.topEnd,
+                color: const Color(0xff6424a8),
+                textStyle: const TextStyle(
                   color: Colors.white,
                   fontSize: 10,
-                  fontWeight: FontWeight.bold),
-              child: child)
-          : child);
+                  fontWeight: FontWeight.bold,
+                ),
+                child: child,
+              )
+            : child,
+      );
 }

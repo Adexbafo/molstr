@@ -11,6 +11,8 @@ class PrivacyStatusPill extends StatelessWidget {
     required this.relays,
     required this.onOpenRelaySettings,
     this.onOpenTorSettings,
+    this.onOpenDmRelays,
+    this.onPingRelays,
     this.compact = false,
   });
 
@@ -18,6 +20,8 @@ class PrivacyStatusPill extends StatelessWidget {
   final List<String> relays;
   final VoidCallback onOpenRelaySettings;
   final VoidCallback? onOpenTorSettings;
+  final VoidCallback? onOpenDmRelays;
+  final VoidCallback? onPingRelays;
   final bool compact;
 
   @override
@@ -40,6 +44,8 @@ class PrivacyStatusPill extends StatelessWidget {
             relays: relays,
             onOpenRelaySettings: onOpenRelaySettings,
             onOpenTorSettings: onOpenTorSettings,
+            onOpenDmRelays: onOpenDmRelays,
+            onPingRelays: onPingRelays,
           ),
           child: Container(
             padding: EdgeInsets.symmetric(
@@ -61,11 +67,17 @@ class PrivacyStatusPill extends StatelessWidget {
                   color: dot,
                 ),
                 const SizedBox(width: 5),
-                Text(
-                  '${torEnabled ? 'Tor On' : 'Tor Off'} · ${relays.length}',
-                  style: tabularStyle(Theme.of(context).textTheme.labelSmall),
-                  maxLines: 1,
-                  softWrap: false,
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: compact ? 76 : 110,
+                  ),
+                  child: Text(
+                    '${torEnabled ? 'Tor On' : 'Tor Off'} · ${relays.length}',
+                    style: tabularStyle(Theme.of(context).textTheme.labelSmall),
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ],
             ),
@@ -84,6 +96,8 @@ Future<void> showPrivacyInspector({
   required List<String> relays,
   required VoidCallback onOpenRelaySettings,
   VoidCallback? onOpenTorSettings,
+  VoidCallback? onOpenDmRelays,
+  VoidCallback? onPingRelays,
 }) async {
   final compact = MediaQuery.sizeOf(context).width < 600;
   if (compact) {
@@ -95,6 +109,8 @@ Future<void> showPrivacyInspector({
         relays: relays,
         onOpenRelaySettings: onOpenRelaySettings,
         onOpenTorSettings: onOpenTorSettings,
+        onOpenDmRelays: onOpenDmRelays,
+        onPingRelays: onPingRelays,
       ),
     );
   } else {
@@ -109,6 +125,8 @@ Future<void> showPrivacyInspector({
             relays: relays,
             onOpenRelaySettings: onOpenRelaySettings,
             onOpenTorSettings: onOpenTorSettings,
+            onOpenDmRelays: onOpenDmRelays,
+            onPingRelays: onPingRelays,
           ),
         ),
         actions: [
@@ -128,12 +146,16 @@ class _InspectorBody extends StatelessWidget {
     required this.relays,
     required this.onOpenRelaySettings,
     this.onOpenTorSettings,
+    this.onOpenDmRelays,
+    this.onPingRelays,
   });
 
   final bool torEnabled;
   final List<String> relays;
   final VoidCallback onOpenRelaySettings;
   final VoidCallback? onOpenTorSettings;
+  final VoidCallback? onOpenDmRelays;
+  final VoidCallback? onPingRelays;
 
   @override
   Widget build(BuildContext context) {
@@ -230,6 +252,21 @@ class _InspectorBody extends StatelessWidget {
                     icon: const Icon(Icons.tune, size: 16),
                     label: const Text('Relay settings'),
                   ),
+                  if (onOpenDmRelays != null)
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        onOpenDmRelays!();
+                      },
+                      icon: const Icon(Icons.forum_outlined, size: 16),
+                      label: const Text('DM relays'),
+                    ),
+                  if (onPingRelays != null)
+                    OutlinedButton.icon(
+                      onPressed: onPingRelays,
+                      icon: const Icon(Icons.speed, size: 16),
+                      label: const Text('Ping relays'),
+                    ),
                   if (onOpenTorSettings != null)
                     OutlinedButton.icon(
                       onPressed: () {

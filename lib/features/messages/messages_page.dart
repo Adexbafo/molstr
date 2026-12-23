@@ -69,10 +69,12 @@ class MessagesPage extends StatefulWidget {
   final bool loadImages;
 
   @override
-  State<MessagesPage> createState() => _MessagesPageState();
+  MessagesPageState createState() => MessagesPageState();
 }
 
-class _MessagesPageState extends State<MessagesPage> {
+class MessagesPageState extends State<MessagesPage> {
+  Future<void> startNewMessage() => _startNewMessage();
+
   late final MessageService _service;
 
   List<Conversation> _conversations = const [];
