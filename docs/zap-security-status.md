@@ -1,3 +1,16 @@
+# Current NWC connection/read-lifetime increment on `85049fd`
+
+The current source-only increment is based on
+`85049fdf084b5669261965a80e0126ef40604127`. See
+[nwc-connection-lifetime-checkpoint.md](nwc-connection-lifetime-checkpoint.md)
+for credential-safe status display, advertised capability versus permission,
+bounded/cancellable reads, socket cleanup, validation and retained revocation
+limits. No rebuild/install, real payment, credential migration, journal reset,
+schema change or feature-enablement approval is included. Previous checkpoint
+entries below are historical; do not reapply their patches on this base.
+
+---
+
 # Current wallet authorization increment on `85b11dd`
 
 The current source-only increment is based on

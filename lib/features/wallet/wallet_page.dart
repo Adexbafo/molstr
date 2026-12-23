@@ -34,6 +34,34 @@ class WalletPage extends StatefulWidget {
   State<WalletPage> createState() => _WalletPageState();
 }
 
+String _relayEndpointLabel(String value) {
+  final uri = Uri.tryParse(value);
+  if (uri == null || uri.host.isEmpty) {
+    return 'Configured relay (details hidden)';
+  }
+  // Relay paths and queries may themselves contain bearer credentials.
+  return Uri(
+          scheme: uri.scheme,
+          host: uri.host,
+          port: uri.hasPort ? uri.port : null)
+      .toString();
+}
+
+const _displayableMethods = {
+  'get_info',
+  'get_balance',
+  'pay_invoice',
+  'make_invoice',
+  'lookup_invoice',
+  'list_transactions',
+  'pay_keysend',
+  'multi_pay_invoice',
+  'multi_pay_keysend',
+  'get_budget',
+  'get_permissions',
+  'sign_message',
+};
+
 class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
   final _store = NwcStore();
   final _uriController = TextEditingController();
@@ -46,6 +74,7 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
   String? _error;
   String? _balanceText;
   bool _canPay = false;
+  VoidCallback? _stopRead;
   DateTime? _statusAt;
 
   bool _foreground = true;
@@ -85,6 +114,7 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
   void _retire({bool deferNotification = false}) {
     if (!mounted || _retired) return;
     _retired = true;
+    _stopRead?.call();
     // Retirement is synchronous. Only overlay notification is deferred when
     // the parent is rebuilding; marking a sibling dialog dirty during that
     // build would violate Flutter's build-phase invariant.
@@ -260,6 +290,7 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _stopRead?.call();
     WidgetsBinding.instance.removeObserver(this);
     _revision.dispose();
     _uriController.dispose();
@@ -269,6 +300,35 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
   void _message(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  // Cancellation only stops read-only networking/waiting. It does not revoke
+  // a credential, clear a permanent attempt or cancel a wallet-side payment.
+  Future<T> _read<T>(_WalletReview review,
+      Future<T> Function(NwcPublicationControl) operation) async {
+    _require(review);
+    final control = NwcPublicationControl();
+    final route = review.routing;
+    var stopped = false;
+    void routeChanged() {
+      if (!_current(review)) _expire(review);
+    }
+
+    void stop() {
+      if (stopped) return;
+      stopped = true;
+      route?.removeRoutingListener(routeChanged);
+      control.cancel();
+      if (_stopRead == stop) _stopRead = null;
+    }
+
+    _stopRead = stop;
+    route?.addRoutingListener(routeChanged);
+    try {
+      return await operation(control);
+    } finally {
+      stop();
+    }
   }
 
   Future<void> _restore() async {
@@ -324,11 +384,17 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
         _failure(review, error.message);
         return;
       }
-      final probe = await (infoProbe?.call(connection) ??
-          probeWalletInfo(connection: connection));
+      final probe = await _read(
+          review,
+          (control) =>
+              infoProbe?.call(connection) ??
+              probeWalletInfo(
+                  connection: connection, publicationControl: control));
       _require(review);
       if (probe.info == null) {
         final reason = switch (probe.status) {
+          NwcInfoProbeStatus.cancelled =>
+            'The wallet information request was cancelled.',
           NwcInfoProbeStatus.connectionFailed =>
             'Could not establish a connection to the wallet relay.',
           NwcInfoProbeStatus.subscriptionClosed =>
@@ -361,7 +427,8 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
       setState(() {
         _connection = connection;
         _encryption = NwcEncryption.nip44V2;
-        _info = probe.info;
+        _info =
+            'Service information observed. Wallet status is not yet confirmed.';
         _balanceText = null;
         _canPay = false;
         _statusAt = null;
@@ -400,11 +467,15 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
         _require(review);
         NwcResponse? response;
         try {
-          response = await (getInfo?.call(connection, mode) ??
-              walletGetInfo(
-                  connection: connection,
-                  relayService: review.relay,
-                  encryption: mode));
+          response = await _read(
+              review,
+              (control) =>
+                  getInfo?.call(connection, mode) ??
+                  walletGetInfo(
+                      connection: connection,
+                      relayService: review.relay,
+                      encryption: mode,
+                      publicationControl: control));
           requestSent = true;
         } on NwcRequestUnavailable catch (error) {
           transportProblem = error;
@@ -418,29 +489,32 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
         _acceptMutation(review, committed);
         _encryption = mode;
         if (!response.success) {
-          final code = response.errorCode ?? 'unknown';
-          final message = response.errorMessage;
           setState(() {
             _canPay = false;
             _statusAt = null;
             _balanceText = null;
             _error =
-                'Wallet refused get_info: $code${message == null ? '' : ' — $message'}';
+                'Wallet refused get_info. Payment authorization is not confirmed. Check permissions in the wallet itself; remote error details are not displayed.';
           });
           return;
         }
         final methods = (response.result['methods'] as List?)
                 ?.whereType<String>()
+                .where(_displayableMethods.contains)
+                .toSet()
                 .toList() ??
             const <String>[];
         String? balanceText;
         if (methods.contains('get_balance')) {
           try {
             _require(review);
-            final balanceResponse = await walletGetBalance(
-                connection: connection,
-                relayService: review.relay,
-                encryption: mode);
+            final balanceResponse = await _read(
+                review,
+                (control) => walletGetBalance(
+                    connection: connection,
+                    relayService: review.relay,
+                    encryption: mode,
+                    publicationControl: control));
             _require(review);
             if (balanceResponse != null && balanceResponse.success) {
               final raw = balanceResponse.result['balance'];
@@ -701,13 +775,13 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      Text('Relay',
+                      Text('Relay endpoint (path/query hidden)',
                           style: theme.textTheme.labelMedium
                               ?.copyWith(color: tokens.textMuted)),
                       const SizedBox(height: 2),
                       for (final relay in connection.relays)
                         Text(
-                          relay,
+                          _relayEndpointLabel(relay),
                           style: tokens.mono.copyWith(
                             color: theme.colorScheme.onSurface,
                           ),
@@ -720,11 +794,14 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
                       Text(_encryption.label,
                           style: theme.textTheme.bodyMedium),
                       const SizedBox(height: 10),
-                      Text('Can pay invoices',
+                      Text('Advertised invoice-payment support',
                           style: theme.textTheme.labelMedium
                               ?.copyWith(color: tokens.textMuted)),
                       const SizedBox(height: 2),
-                      Text(_canPay ? 'Yes' : 'Not confirmed yet',
+                      Text(
+                          _canPay
+                              ? 'Advertised — not payment authorization'
+                              : 'Not confirmed yet',
                           style: theme.textTheme.bodyMedium),
                       const SizedBox(height: 10),
                       Text('Wallet info',
@@ -751,7 +828,8 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
               ],
               if (_statusAt != null) ...[
                 const SizedBox(height: 8),
-                Text('Status checked just now.',
+                Text(
+                    'Last wallet response: ${_statusAt!.toLocal()}. Not live monitoring.',
                     style: theme.textTheme.bodySmall),
               ],
               if (_error != null) ...[

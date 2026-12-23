@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:molstr/core/network/tor_proxy_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:molstr/core/nostr/identity_service.dart';
 import 'package:molstr/core/nostr/relay_service.dart';
 import 'package:molstr/core/payments/nwc.dart';
@@ -46,6 +49,22 @@ class _Relays extends RelayService {
       RelayQueryResult(events: const [], respondingRelays: 0);
 }
 
+class _TrackedRouting extends TorProxyService {
+  _TrackedRouting({required super.preferences});
+  final listeners = <VoidCallback>{};
+  @override
+  void addRoutingListener(VoidCallback listener) {
+    listeners.add(listener);
+    super.addRoutingListener(listener);
+  }
+
+  @override
+  void removeRoutingListener(VoidCallback listener) {
+    listeners.remove(listener);
+    super.removeRoutingListener(listener);
+  }
+}
+
 class _Fixture {
   _Identity identity = _Identity();
   _Relays relays = _Relays();
@@ -58,6 +77,8 @@ class _Fixture {
   int probes = 0;
   int checks = 0;
   bool verified = false;
+  NwcResponse? infoResponse;
+  String probeText = 'get_info';
 
   void seed() {
     stored[_uriKey(_alice)] = _uri('b');
@@ -104,11 +125,12 @@ class _Fixture {
                 verified
                     ? NwcInfoProbeStatus.found
                     : NwcInfoProbeStatus.connectionFailed,
-                info: verified ? 'get_info' : null);
+                info: verified ? probeText : null);
       },
       getInfo: (_, __) async {
         checks++;
         return heldInfo?.future ??
+            infoResponse ??
             const NwcResponse(
                 requestId: 'fixture',
                 success: true,
@@ -170,6 +192,119 @@ void main() {
     await tester.enterText(find.byType(TextField).first, _uri('b'));
     await _tap(tester, find.text('Connect wallet'));
   }
+
+  testWidgets('relay path and query credentials are hidden in wallet view',
+      (tester) async {
+    f.seed();
+    final relay =
+        'wss://wallet.example/private-relay-secret?token=query-secret';
+    f.stored[_uriKey(_alice)] = 'nostr+walletconnect://${'b' * 64}'
+        '?relay=${Uri.encodeComponent(relay)}&secret=${'c' * 64}';
+    await ready(tester);
+    expect(find.textContaining('private-relay-secret'), findsNothing);
+    expect(find.textContaining('query-secret'), findsNothing);
+    expect(find.text('wss://wallet.example'), findsOneWidget);
+  });
+
+  for (final trigger in ['route change', 'dispose']) {
+    testWidgets('pending status releases its route listener on $trigger',
+        (tester) async {
+      final previous = HttpOverrides.current;
+      SharedPreferences.setMockInitialValues({});
+      final route =
+          _TrackedRouting(preferences: await SharedPreferences.getInstance())
+            ..install();
+      addTearDown(() {
+        HttpOverrides.global = previous;
+      });
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      f.seed();
+      f.heldInfo = Completer<NwcResponse?>();
+      await f.mount(tester);
+      await _pump(tester);
+      expect(f.checks, 1);
+      expect(route.listeners, hasLength(1));
+      if (trigger == 'route change') {
+        await route.save(enabled: true, host: '127.0.0.1', port: 9);
+        await _pump(tester);
+        expect(find.textContaining('Wallet context changed or review expired.'),
+            findsOneWidget);
+      } else {
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+      expect(route.listeners, isEmpty);
+      f.heldInfo!.complete(const NwcResponse(
+          requestId: 'fixture',
+          success: true,
+          resultType: 'get_info',
+          result: {
+            'methods': ['pay_invoice']
+          }));
+      await tester.pumpAndSettle();
+      expect(f.mutations, isEmpty);
+      expect(f.checks, 1);
+      expect(route.listeners, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final code in ['UNAUTHORIZED', 'credential-echo']) {
+    testWidgets('wallet rejection suppresses remote text for $code',
+        (tester) async {
+      f.infoResponse = NwcResponse(
+        requestId: 'fixture',
+        success: false,
+        resultType: 'get_info',
+        errorCode: code == 'UNAUTHORIZED' ? code : _uri('b'),
+        errorMessage: 'remote echoed ${_uri('b')} and ${'c' * 64}',
+      );
+      await ready(tester, connected: true);
+      expect(find.textContaining(_uri('b')), findsNothing);
+      expect(find.textContaining('c' * 64), findsNothing);
+      expect(find.textContaining('Wallet refused get_info'), findsOneWidget);
+      expect(find.textContaining('Payment authorization is not confirmed'),
+          findsOneWidget);
+    });
+  }
+
+  testWidgets('unknown method strings are not displayed as wallet info',
+      (tester) async {
+    f.infoResponse = NwcResponse(
+      requestId: 'fixture',
+      success: true,
+      resultType: 'get_info',
+      result: {
+        'methods': ['pay_invoice', _uri('b'), 'c' * 64]
+      },
+    );
+    await ready(tester, connected: true);
+    expect(find.textContaining(_uri('b')), findsNothing);
+    expect(find.textContaining('c' * 64), findsNothing);
+    expect(find.text('Methods: pay_invoice'), findsOneWidget);
+    expect(find.text('Advertised — not payment authorization'), findsOneWidget);
+  });
+
+  testWidgets('signed service-info text is not echoed during a status check',
+      (tester) async {
+    f.verified = true;
+    f.probeText = 'get_info ${_uri('b')}';
+    f.heldInfo = Completer<NwcResponse?>();
+    await ready(tester);
+    await connect(tester);
+    await _pump(tester);
+    expect(f.checks, 1);
+    expect(find.textContaining(_uri('b')), findsNothing);
+    expect(find.textContaining('Service information observed'), findsOneWidget);
+    f.heldInfo!.complete(const NwcResponse(
+        requestId: 'fixture',
+        success: true,
+        resultType: 'get_info',
+        result: {
+          'methods': ['pay_invoice']
+        }));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(_uri('b')), findsNothing);
+  });
 
   for (final kind in [
     'account',
