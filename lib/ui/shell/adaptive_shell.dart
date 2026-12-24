@@ -298,11 +298,35 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
   Widget _rail(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
+        // Size for the longest destination in the current font/text scale.
+        // The fixed 76dp rail split "Notifications" over multiple lines.
+        final theme = Theme.of(context);
+        final railTheme = theme.navigationRailTheme;
+        var railWidth = 100.0;
+        for (final label in widget.labels) {
+          for (final style in [
+            railTheme.selectedLabelTextStyle ?? theme.textTheme.bodyMedium,
+            railTheme.unselectedLabelTextStyle ?? theme.textTheme.bodyMedium,
+          ]) {
+            final painter = TextPainter(
+              text: TextSpan(text: label, style: style),
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+              maxLines: 1,
+            )..layout();
+            final needed = painter.width + 32;
+            if (needed > railWidth) railWidth = needed;
+            painter.dispose();
+          }
+        }
+        // Preserve room for the content at medium widths and extreme scaling.
+        // Full labels remain available via tooltips if ellipsis is necessary.
+        railWidth = railWidth.clamp(100.0, 192.0);
         return SizedBox(
-          width: 76,
+          width: railWidth,
           height: constraints.maxHeight,
           child: NavigationRail(
-            minWidth: 76,
+            minWidth: railWidth,
             scrollable: true,
             selectedIndex: widget.currentIndex,
             labelType: NavigationRailLabelType.all,
@@ -326,7 +350,15 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
                     count: widget.unreadCounts[i],
                     child: Icon(widget.icons[i]),
                   ),
-                  label: Text(widget.labels[i]),
+                  label: Tooltip(
+                    message: widget.labels[i],
+                    child: Text(
+                      widget.labels[i],
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -344,9 +376,6 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
     final appName = identity?.displayName ?? 'MolStr';
     final isCompactWidth = width < 520;
     final isTightActions = width < 460;
-    final buildChip = identity?.isDevelopment == true && width >= 360
-        ? identity!.ribbon
-        : null;
 
     return AppBar(
       centerTitle: false,
@@ -382,10 +411,6 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      if (buildChip != null) ...[
-                        const SizedBox(width: 6),
-                        _BuildChip(label: buildChip),
-                      ],
                     ],
                   ),
                   Text(
@@ -409,10 +434,6 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
               maxLines: 1,
               softWrap: false,
             ),
-            if (buildChip != null) ...[
-              const SizedBox(width: 8),
-              _BuildChip(label: buildChip),
-            ],
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6),
               child: Text(
@@ -519,31 +540,6 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
       bottom: PreferredSize(
         preferredSize: const Size.fromHeight(1),
         child: Divider(height: 1, color: tokens.borderSubtle),
-      ),
-    );
-  }
-}
-
-class _BuildChip extends StatelessWidget {
-  const _BuildChip({required this.label});
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        color: tokens.surfaceCard,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.6,
-            ),
       ),
     );
   }

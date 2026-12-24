@@ -780,22 +780,6 @@ class _MolStrShellState extends State<MolStrShell> {
         ),
         Positioned(
           top: 8,
-          left: 12,
-          child: IgnorePointer(
-            child: Chip(
-              avatar: const Icon(Icons.badge_outlined, size: 16),
-              label: Text(
-                switch (identity.type) {
-                  IdentityType.localKey => 'Local',
-                  IdentityType.amber => 'Amber',
-                  IdentityType.bunker => 'Bunker',
-                },
-              ),
-            ),
-          ),
-        ),
-        Positioned(
-          top: 8,
           right: 12,
           child: IgnorePointer(
             child: AnimatedSwitcher(

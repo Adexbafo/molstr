@@ -56,6 +56,9 @@ class _ProfilePageState extends State<ProfilePage>
 
   late final TabController _tabs;
   FeedResult? _result;
+  ProfileMetadata? _displayProfile;
+  int _loadGeneration = 0;
+  late List<String> _scopeRelays;
   List<NostrEvent> _pinned = const [];
   Map<String, NoteEngagement> _engagement = const {};
   int _engagementGeneration = 0;
@@ -67,14 +70,34 @@ class _ProfilePageState extends State<ProfilePage>
   void initState() {
     super.initState();
     _tabs = TabController(length: 3, vsync: this);
+    _scopeRelays = List.unmodifiable(widget.relays);
     _load();
   }
 
   @override
   void didUpdateWidget(covariant ProfilePage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.refreshToken != widget.refreshToken ||
-        oldWidget.relays.join('\n') != widget.relays.join('\n')) {
+    final scopeChanged = oldWidget.identity.pubkey != widget.identity.pubkey ||
+        oldWidget.identity.type != widget.identity.type ||
+        !identical(oldWidget.relayService, widget.relayService) ||
+        _scopeRelays.join('\n') != widget.relays.join('\n');
+    if (scopeChanged) {
+      // Never let another account/relay scope's late feed, pins or metadata
+      // overwrite this header. Main also keys accounts, but this page is safe
+      // when retained directly or when its relay service/list is replaced.
+      _loadGeneration++;
+      _pinGeneration++;
+      _engagementGeneration++;
+      _scopeRelays = List.unmodifiable(widget.relays);
+      _result = null;
+      _displayProfile = null;
+      _pinned = const [];
+      _engagement = const {};
+      _loading = false;
+      _refreshPending = false;
+      _tabs.index = 0;
+      _load();
+    } else if (oldWidget.refreshToken != widget.refreshToken) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _load();
       });
@@ -92,19 +115,25 @@ class _ProfilePageState extends State<ProfilePage>
       _refreshPending = true;
       return;
     }
+    final generation = ++_loadGeneration;
+    _pinGeneration++;
+    _engagementGeneration++;
+    final pubkey = widget.identity.pubkey;
+    final service = widget.relayService;
+    final relays = List<String>.of(_scopeRelays);
     setState(() {
       _loading = true;
       _error = null;
     });
 
     try {
-      final result = await widget.relayService.fetchFeed(
-        widget.relays,
+      final result = await service.fetchFeed(
+        relays,
         limit: 50,
-        authors: [widget.identity.pubkey],
+        authors: [pubkey],
       );
 
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
 
       setState(() {
         // A transient Tor outage is not an empty profile. Retain the last
@@ -123,18 +152,46 @@ class _ProfilePageState extends State<ProfilePage>
       // timeout to first paint. Retain engagement on a transient relay outage.
       if (identical(_result, result)) unawaited(_loadEngagement(result));
       unawaited(_loadPins());
+      if (_profile == null) {
+        // Feed quorum is about notes, not kind-0 coverage. A cold account
+        // switch can return notes from a subset with no self metadata. Make
+        // one display-only query to the configured relays, rather than making
+        // the user Refresh the whole profile. No signer/provider call or loop.
+        unawaited(_loadDisplayProfile(generation, service, relays, pubkey));
+      }
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
 
       setState(() {
         _loading = false;
         _error = 'Could not load your profile from your relays.';
       });
     } finally {
-      if (mounted && _refreshPending) {
+      if (mounted && generation == _loadGeneration && _refreshPending) {
         _refreshPending = false;
         unawaited(_load());
       }
+    }
+  }
+
+  // Display-only signed metadata; never used as payment/provider authority.
+  ProfileMetadata? get _profile {
+    final pubkey = widget.identity.pubkey;
+    return widget.relayService.retainedDisplayProfiles([pubkey])[pubkey] ??
+        _result?.profiles[pubkey] ??
+        _displayProfile;
+  }
+
+  Future<void> _loadDisplayProfile(int generation, RelayService service,
+      List<String> relays, String pubkey) async {
+    try {
+      final profiles = await service.fetchDisplayProfiles(relays, [pubkey]);
+      if (!mounted || generation != _loadGeneration) return;
+      final profile = profiles[pubkey];
+      if (profile != null) setState(() => _displayProfile = profile);
+    } catch (_) {
+      // A failed optional lookup is not an empty identity. Manual refresh
+      // remains available; there is no timer, silent retry or new relay.
     }
   }
 
@@ -142,6 +199,7 @@ class _ProfilePageState extends State<ProfilePage>
   Future<void> _loadPins() async {
     final generation = ++_pinGeneration;
     final pubkey = widget.identity.pubkey;
+    final loadGeneration = _loadGeneration;
     try {
       final pins = await fetchPinnedNotes(
         relayService: widget.relayService,
@@ -150,6 +208,7 @@ class _ProfilePageState extends State<ProfilePage>
       );
       if (!mounted ||
           generation != _pinGeneration ||
+          loadGeneration != _loadGeneration ||
           widget.identity.pubkey != pubkey) {
         return;
       }
@@ -213,7 +272,9 @@ class _ProfilePageState extends State<ProfilePage>
         return PollCard(
           key: ValueKey('poll:${event.id}'),
           poll: poll,
-          profile: result.profiles[event.pubkey],
+          profile: event.pubkey == widget.identity.pubkey
+              ? _profile
+              : result.profiles[event.pubkey],
           provenance: relayProvenance(result.noteRelays[event.id]),
           loadImages: widget.loadImages,
           engagement: _engagement[event.id],
@@ -223,7 +284,9 @@ class _ProfilePageState extends State<ProfilePage>
     return NoteCard(
       key: ValueKey('note:${event.id}'),
       event: event,
-      profile: result.profiles[event.pubkey],
+      profile: event.pubkey == widget.identity.pubkey
+          ? _profile
+          : result.profiles[event.pubkey],
       provenance: relayProvenance(result.noteRelays[event.id]),
       loadImages: widget.loadImages,
       engagement: _engagement[event.id],
@@ -320,7 +383,9 @@ class _ProfilePageState extends State<ProfilePage>
           child: PollCard(
             key: ValueKey(poll.event.id),
             poll: poll,
-            profile: result.profiles[poll.event.pubkey],
+            profile: poll.event.pubkey == widget.identity.pubkey
+                ? _profile
+                : result.profiles[poll.event.pubkey],
             provenance: relayProvenance(result.noteRelays[poll.event.id]),
             loadImages: widget.loadImages,
             engagement: _engagement[poll.event.id],
@@ -333,7 +398,7 @@ class _ProfilePageState extends State<ProfilePage>
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final tokens = context.tokens;
-    final profile = _result?.profiles[widget.identity.pubkey];
+    final profile = _profile;
     final lud16 = profile?.lud16;
     final moneroAddress = profile?.moneroAddress;
     final name = profile?.bestName ?? shortNpub(widget.identity.npub);
@@ -391,13 +456,31 @@ class _ProfilePageState extends State<ProfilePage>
                   SizedBox(
                     height: hasBanner ? 104 : 64,
                     width: double.infinity,
-                    child: hasBanner
-                        ? Image.network(
-                            banner!.trim(),
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => _bannerGradient(),
-                          )
-                        : _bannerGradient(),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        hasBanner
+                            ? Image.network(
+                                banner!.trim(),
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => _bannerGradient(),
+                              )
+                            : _bannerGradient(),
+                        PositionedDirectional(
+                          top: 8,
+                          start: 12,
+                          child: Chip(
+                            key: const ValueKey('profile-identity-type'),
+                            avatar: const Icon(Icons.badge_outlined, size: 16),
+                            label: Text(switch (widget.identity.type) {
+                              IdentityType.localKey => 'Local',
+                              IdentityType.amber => 'Amber',
+                              IdentityType.bunker => 'Bunker',
+                            }),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
@@ -678,7 +761,7 @@ class _ProfilePageState extends State<ProfilePage>
           identityService: widget.identityService,
           relayService: widget.relayService,
           relays: widget.relays,
-          current: _result?.profiles[widget.identity.pubkey],
+          current: _profile,
           loadImages: widget.loadImages,
         ),
       ),
