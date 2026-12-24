@@ -1,3 +1,16 @@
+# Acceptance/consent review increment on `6816a15`
+
+The current source-only candidate is based on
+`6816a1509d4533f6a867e23b22626f32e902a764`. See
+[release-device-acceptance-6816a15.md](release-device-acceptance-6816a15.md) for
+the evidence matrix, external/connected consent-retirement gaps, APK checkout
+label rechecks, retained uncertainty/privacy rules and outstanding device/release
+gates. This is not a rebuild/install, provider lookup, payment, permission
+expansion, data migration or public-release authorization. Earlier patch entries
+below are historical; do not reapply them on this base.
+
+---
+
 # Current receipt/display privacy increment on `21a64cc`
 
 The current source-only increment is based on

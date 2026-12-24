@@ -85,7 +85,7 @@ class ArtifactChecks(unittest.TestCase):
             root = Path(temp)
             apk = root / "source.apk"
             apk.write_bytes(b"local fixture, not an APK")
-            responses = ["", "a" * 40 + "\n", manifest("debug"), signature(name="Android Debug")]
+            responses = ["", "a" * 40 + "\n", manifest("debug"), signature(name="Android Debug"), "", "a" * 40]
             args = ["--mode", "debug", "--apk", str(apk), "--output-dir", str(root / "exports")]
             with patch.object(module, "run", side_effect=responses):
                 module.main(args)
@@ -98,6 +98,19 @@ class ArtifactChecks(unittest.TestCase):
             with patch.object(module, "run", side_effect=responses), self.assertRaises(FileExistsError):
                 module.main(args)
             self.assertEqual(exported[0].read_bytes(), apk.read_bytes())
+
+    def test_source_rechecked_before_export(self):
+        for final_status, final_head in [(" M changed.dart", "a" * 40),
+                                         ("", "b" * 40), ("", "not-a-commit")]:
+            with self.subTest(status=final_status, head=final_head), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                apk = root / "input.apk"
+                apk.write_bytes(b"fixture, not an APK")
+                responses = ["", "a" * 40, manifest("debug"), signature(name="Android Debug"), final_status, final_head]
+                with patch.object(module, "run", side_effect=responses), self.assertRaises(ValueError):
+                    module.main(["--mode", "debug", "--apk", str(apk), "--output-dir", str(root / "out")])
+                self.assertFalse(list((root / "out").rglob("*.apk")))
+                self.assertFalse(list((root / "out").rglob("artifact.json")))
 
     def test_wrong_channel_never_exports_an_apk(self):
         with tempfile.TemporaryDirectory() as temp:

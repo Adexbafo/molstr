@@ -54,8 +54,14 @@ class _NoNetwork extends HttpOverrides {
 class _Routing extends TorProxyService {
   _Routing({required super.preferences, required this.blocker});
   final _NoNetwork blocker;
+  bool installed = true;
+  bool statusThrows = false;
   @override
-  bool get isInstalled => true;
+  bool get isInstalled {
+    if (statusThrows) throw StateError('Route status unavailable');
+    return installed;
+  }
+
   @override
   HttpOverrides get httpOverrides => blocker;
 }
@@ -258,6 +264,39 @@ void main() {
         isNull);
     expect(blocker.attempts, 0);
     await tester.pumpWidget(const SizedBox.shrink());
+
+    // An unavailable/throwing route without a generation notification must
+    // retire observed approval; restoring it cannot re-arm a queued callback.
+    for (final throwsStatus in [false, true]) {
+      identity.holdRead = null;
+      await start(tester);
+      await _until(
+          tester, () => find.text('Pay 100 sats once?').evaluate().isNotEmpty);
+      final queued = tester
+          .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Pay 100 sats once'))
+          .onPressed!;
+      final reads = identity.reads;
+      routing.installed = false;
+      routing.statusThrows = throwsStatus;
+      queued();
+      await tester.pump();
+      expect(find.text('Pay 100 sats once?'), findsOneWidget);
+      routing.installed = true;
+      routing.statusThrows = false;
+      queued();
+      await tester.pump();
+      expect(find.text('Pay 100 sats once?'), findsOneWidget);
+      expect(identity.reads, reads);
+      expect(runtime.coordinator.activeAttempts, 0);
+      expect(blocker.attempts, 0);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Payment review context changed'),
+          findsOneWidget);
+      expect(stored[SecureZapJournalContinuityStorage.storageKey], anchor);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
 
     // Hold the real coordinator at its initial identity read. Amber-style
     // inactive/resumed must not expire or cancel this already-started attempt.

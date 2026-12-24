@@ -150,29 +150,41 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
     final walletGeneration = _store.mutationGeneration;
     final routeGeneration = routing.routingGeneration;
     final reviewedAt = Stopwatch()..start();
-    bool current() =>
-        mounted &&
-        !_contextRetired &&
-        generation == _generation &&
-        identical(identityService, widget.identityService) &&
-        identical(relayService, widget.relayService) &&
-        identical(routing, widget.routing) &&
-        target.id == widget.target.id &&
-        target.pubkey == widget.target.pubkey &&
-        listEquals(configuredRelays, widget.relays) &&
-        _foreground &&
-        !identityService.isMutatingCredentials &&
-        !_store.isMutatingCredentials &&
-        identityService.mutationGeneration == signerGeneration &&
-        _store.mutationGeneration == walletGeneration &&
-        routing.routingGeneration == routeGeneration &&
-        reviewedAt.elapsed < const Duration(minutes: 2);
-    try {
-      if (!current() ||
-          !routing.isInstalled ||
-          (routing.config.enabled && !routing.isSupported)) {
-        return;
+    var contextInvalidated = false;
+    bool current() {
+      if (contextInvalidated) return false;
+      try {
+        if (mounted &&
+            !_contextRetired &&
+            generation == _generation &&
+            identical(identityService, widget.identityService) &&
+            identical(relayService, widget.relayService) &&
+            identical(routing, widget.routing) &&
+            target.id == widget.target.id &&
+            target.pubkey == widget.target.pubkey &&
+            listEquals(configuredRelays, widget.relays) &&
+            _foreground &&
+            !identityService.isMutatingCredentials &&
+            !_store.isMutatingCredentials &&
+            identityService.mutationGeneration == signerGeneration &&
+            _store.mutationGeneration == walletGeneration &&
+            routing.routingGeneration == routeGeneration &&
+            routing.isInstalled &&
+            (!routing.config.enabled || routing.isSupported) &&
+            reviewedAt.elapsed < const Duration(minutes: 2)) {
+          return true;
+        }
+      } catch (_) {
+        // Unavailable platform/scope readers cannot renew a reviewed action.
       }
+      // Do not notify here: this predicate also runs during dialog builds.
+      // Queue restoration alone must not revive approval from this review.
+      contextInvalidated = true;
+      return false;
+    }
+
+    try {
+      if (!current()) return;
       if (probeBolt11NativeRuntime() != Bolt11NativeRuntimeStatus.ready ||
           probeZapSqliteRuntime() != ZapSqliteRuntimeStatus.ready) {
         throw StateError(
@@ -340,6 +352,12 @@ class _ConnectedZapSheetState extends State<ConnectedZapSheet>
       }
     } finally {
       _provisioning = false;
+      // Predicate observations during a build must not synchronously notify.
+      // Once this review unwinds, make its terminal state explicit. Do not
+      // overwrite classification of an already-started payment attempt.
+      if (mounted && !_spent && contextInvalidated && !_contextRetired) {
+        _retireContext();
+      }
       if (mounted) setState(() => _busy = false);
     }
   }

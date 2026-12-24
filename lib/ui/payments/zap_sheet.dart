@@ -333,22 +333,35 @@ class _ZapSheetState extends State<ZapSheet> with WidgetsBindingObserver {
       throw const FormatException(contextError);
     }
 
-    bool requestContextCurrent() =>
-        mounted &&
-        identical(identity, widget.identityService) &&
-        !identity.isMutatingCredentials &&
-        identity.mutationGeneration == identityGeneration &&
-        recipientName == widget.recipientName &&
-        recipientAddress == widget.recipientLud16 &&
-        recipientPubkey == widget.recipientPubkeyHex &&
-        note?.id == widget.noteEvent?.id &&
-        relays.join('\n') == widget.relays.join('\n') &&
-        identical(relayService, widget.relayService) &&
-        identical(routing, widget.torProxyService) &&
-        discovery == widget.discoveryLookupOverride &&
-        callback == widget.callbackLookupOverride &&
-        _routeReady() &&
-        _routingGeneration() == generation;
+    bool requestContextCurrent() {
+      if (contextInvalidated) return false;
+      try {
+        if (mounted &&
+            identical(identity, widget.identityService) &&
+            !identity.isMutatingCredentials &&
+            identity.mutationGeneration == identityGeneration &&
+            recipientName == widget.recipientName &&
+            recipientAddress == widget.recipientLud16 &&
+            recipientPubkey == widget.recipientPubkeyHex &&
+            note?.id == widget.noteEvent?.id &&
+            relays.join('\n') == widget.relays.join('\n') &&
+            identical(relayService, widget.relayService) &&
+            identical(routing, widget.torProxyService) &&
+            discovery == widget.discoveryLookupOverride &&
+            callback == widget.callbackLookupOverride &&
+            _routeReady() &&
+            _routingGeneration() == generation) {
+          return true;
+        }
+      } catch (_) {
+        // An unavailable route/scope reader is a failed observation too.
+      }
+      // A failed observation retires this acquisition/display revision even
+      // before the timer runs. Restoring a shared list, callback or temporary
+      // credential state cannot renew QR/copy/launch authority.
+      contextInvalidated = true;
+      return false;
+    }
 
     void ensureRequestCurrent() {
       if (!identical(_activeControl, control) ||

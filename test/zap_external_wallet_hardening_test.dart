@@ -147,6 +147,7 @@ class _HandoffHarness {
   int signs = 0;
   int generation = 0;
   bool routeReady = true;
+  bool routeThrows = false;
   DateTime clock =
       DateTime.fromMillisecondsSinceEpoch(1700000100000, isUtc: true);
 }
@@ -216,7 +217,10 @@ Future<_HandoffHarness> _mountHandoff(
         discoveryLookupOverride: lookup,
         callbackLookupOverride: lookup,
         routingGenerationOverride: () => harness.generation,
-        isRouteReadyOverride: () => harness.routeReady,
+        isRouteReadyOverride: () {
+          if (harness.routeThrows) throw StateError('Route status unavailable');
+          return harness.routeReady;
+        },
         clockOverride: () => harness.clock,
         openWallet: (uri) async {
           harness.launches.add(uri);
@@ -1123,6 +1127,61 @@ void main() {
       expect(find.textContaining('Invoice expired or payment context changed'),
           findsOneWidget);
       expect(h.lookup.callbackCalls, 1);
+    });
+  }
+
+  for (final change in ['relays', 'mutating', 'route', 'throwing-route']) {
+    testWidgets(
+        'observed external scope failure stays retired after $change restoration',
+        (tester) async {
+      final writes = <Object?>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') writes.add(call.arguments);
+        return null;
+      });
+      addTearDown(() =>
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      final h = await _mountHandoff(tester);
+      final queuedCopy = tester
+          .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Copy'))
+          .onPressed!;
+      final queuedLaunch =
+          tester.widget<FilledButton>(_handoffButton).onPressed!;
+      switch (change) {
+        case 'relays':
+          h.relays.add('wss://changed.example');
+        case 'mutating':
+          h.identity.mutatingCredentials = true;
+        case 'route':
+          h.routeReady = false;
+        case 'throwing-route':
+          h.routeThrows = true;
+      }
+      queuedCopy(); // Observe the failed scope, before the periodic tick.
+      await tester.pump();
+      switch (change) {
+        case 'relays':
+          h.relays.removeLast();
+        case 'mutating':
+          h.identity.mutatingCredentials = false;
+        case 'route':
+          h.routeReady = true;
+        case 'throwing-route':
+          h.routeThrows = false;
+      }
+      queuedCopy();
+      queuedLaunch();
+      await tester.pumpAndSettle();
+      expect(writes, isEmpty);
+      expect(h.launches, isEmpty);
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(find.byType(MolStrQrBox), findsNothing);
+      expect(h.lookup.callbackCalls, 1);
+      expect(tester.takeException(), isNull);
     });
   }
 

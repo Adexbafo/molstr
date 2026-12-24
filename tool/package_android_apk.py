@@ -69,6 +69,15 @@ def inspect_signature(raw, mode, expected=None):
     return actual
 
 
+def clean_checkout_commit(root):
+    if run(["git", "status", "--porcelain"], root).strip():
+        raise ValueError("Commit/review source changes first; refusing a dirty checkout.")
+    commit = run(["git", "rev-parse", "HEAD"], root).strip()
+    if not re.fullmatch(r"[0-9a-f]{40,64}", commit):
+        raise ValueError("Cannot identify source commit.")
+    return commit
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=PACKAGES, required=True)
@@ -83,11 +92,7 @@ def main(argv=None):
         raise ValueError("Release export requires --expected-cert-sha256. Do not infer trust from the APK being checked.")
     if args.expected_cert_sha256:
         fingerprint(args.expected_cert_sha256)
-    if run(["git", "status", "--porcelain"], root).strip():
-        raise ValueError("Commit/review source changes first; refusing a dirty checkout.")
-    commit = run(["git", "rev-parse", "HEAD"], root).strip()
-    if not re.fullmatch(r"[0-9a-f]{40,64}", commit):
-        raise ValueError("Cannot identify source commit.")
+    commit = clean_checkout_commit(root)
     if not args.apk.is_file():
         raise ValueError("APK file not found.")
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -103,6 +108,10 @@ def main(argv=None):
             for chunk in iter(lambda: data.read(1024 * 1024), b""):
                 hasher.update(chunk)
         digest = hasher.hexdigest()
+        # Inspection tools can take time. Do not publish a stale checkout label
+        # if source changed during inspection; this is still not build attestation.
+        if clean_checkout_commit(root) != commit:
+            raise ValueError("Source commit changed during inspection; no artifact exported.")
         folder = args.output_dir / f"MolStr-{metadata['version']}+{metadata['build']}-{args.mode}-{commit[:12]}-{digest[:12]}"
         folder.mkdir()  # Fail if an export already exists; never overwrite it.
         try:
