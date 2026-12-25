@@ -102,6 +102,9 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
   bool _statusPaneExpanded = true;
 
   late final RelayHealthSession _relayHealth;
+  // Relay-list updates can arrive during an owner build. Notify an open modal
+  // after that frame rather than notifying listeners during build.
+  final _relayContextChanges = ValueNotifier<int>(0);
   bool get _torEnabled => widget.routing?.config.enabled ?? widget.torEnabled;
 
   Future<void> _pingPrivacyRelays(BuildContext context, int revision) async {
@@ -137,13 +140,20 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
   @override
   void didUpdateWidget(covariant AdaptiveShell oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final before = _relayHealth.revision;
     _relayHealth.refreshContext();
+    if (_relayHealth.revision != before) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _relayContextChanges.value = _relayHealth.revision;
+      });
+    }
   }
 
   @override
   void dispose() {
     _relayHealth.removeListener(_healthChanged);
     _relayHealth.dispose();
+    _relayContextChanges.dispose();
     super.dispose();
   }
 
@@ -533,6 +543,8 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
             onOpenDmRelays: widget.onOpenDmRelays,
             onPingRelays: () =>
                 unawaited(_pingPrivacyRelays(context, healthRevision)),
+            relayHealth: _relayHealth,
+            relayContextChanges: _relayContextChanges,
             compact: isTightActions,
           ),
         ),
