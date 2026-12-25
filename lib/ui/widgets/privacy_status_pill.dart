@@ -1,4 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import '../../core/nostr/relay_health_session.dart';
 
 import '../theme/app_design_tokens.dart';
 
@@ -13,6 +16,8 @@ class PrivacyStatusPill extends StatelessWidget {
     this.onOpenTorSettings,
     this.onOpenDmRelays,
     this.onPingRelays,
+    this.relayHealth,
+    this.relayContextChanges,
     this.compact = false,
   });
 
@@ -22,6 +27,8 @@ class PrivacyStatusPill extends StatelessWidget {
   final VoidCallback? onOpenTorSettings;
   final VoidCallback? onOpenDmRelays;
   final VoidCallback? onPingRelays;
+  final RelayHealthSession? relayHealth;
+  final Listenable? relayContextChanges;
   final bool compact;
 
   @override
@@ -46,6 +53,8 @@ class PrivacyStatusPill extends StatelessWidget {
             onOpenTorSettings: onOpenTorSettings,
             onOpenDmRelays: onOpenDmRelays,
             onPingRelays: onPingRelays,
+            relayHealth: relayHealth,
+            relayContextChanges: relayContextChanges,
           ),
           child: Container(
             padding: EdgeInsets.symmetric(
@@ -98,19 +107,26 @@ Future<void> showPrivacyInspector({
   VoidCallback? onOpenTorSettings,
   VoidCallback? onOpenDmRelays,
   VoidCallback? onPingRelays,
+  RelayHealthSession? relayHealth,
+  Listenable? relayContextChanges,
 }) async {
   final compact = MediaQuery.sizeOf(context).width < 600;
   if (compact) {
+    final snapshotRelays = List<String>.unmodifiable(relays);
+    final revision = relayHealth?.revision;
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
       builder: (_) => _InspectorBody(
         torEnabled: torEnabled,
-        relays: relays,
+        relays: snapshotRelays,
         onOpenRelaySettings: onOpenRelaySettings,
         onOpenTorSettings: onOpenTorSettings,
         onOpenDmRelays: onOpenDmRelays,
         onPingRelays: onPingRelays,
+        relayHealth: relayHealth,
+        relayContextChanges: relayContextChanges,
+        healthRevision: revision,
       ),
     );
   } else {
@@ -148,6 +164,9 @@ class _InspectorBody extends StatelessWidget {
     this.onOpenTorSettings,
     this.onOpenDmRelays,
     this.onPingRelays,
+    this.relayHealth,
+    this.relayContextChanges,
+    this.healthRevision,
   });
 
   final bool torEnabled;
@@ -156,9 +175,44 @@ class _InspectorBody extends StatelessWidget {
   final VoidCallback? onOpenTorSettings;
   final VoidCallback? onOpenDmRelays;
   final VoidCallback? onPingRelays;
+  final RelayHealthSession? relayHealth;
+  final Listenable? relayContextChanges;
+  final int? healthRevision;
+
+  bool get _healthCurrent {
+    final health = relayHealth;
+    return health != null &&
+        health.revision == healthRevision &&
+        listEquals(relays, health.currentRelays()) &&
+        (health.currentRouting()?.isInstalled ?? true);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final health = relayHealth;
+    if (health == null) return _body(context);
+    return ListenableBuilder(
+      listenable: Listenable.merge([health, relayContextChanges]),
+      builder: (context, _) => _body(context),
+    );
+  }
+
+  Widget _body(BuildContext context) {
+    final health = relayHealth;
+    final current = _healthCurrent;
+    final busy = health != null && current && health.busy;
+    final results = current ? health?.results : null;
+    final feedback = health == null
+        ? null
+        : !current
+            ? 'Relay or routing context changed. Close and reopen to check again.'
+            : busy
+                ? 'Checking configured relays…'
+                : health.message ??
+                    (results == null
+                        ? 'Tap Ping relays to check reachability.'
+                        : '${results.where((result) => result.ok).length} of '
+                            '${results.length} checked relays reachable (last check)');
     final tokens = context.tokens;
     final textTheme = Theme.of(context).textTheme;
 
@@ -266,9 +320,24 @@ class _InspectorBody extends StatelessWidget {
                     ),
                   if (onPingRelays != null)
                     OutlinedButton.icon(
-                      onPressed: onPingRelays,
-                      icon: const Icon(Icons.speed, size: 16),
-                      label: const Text('Ping relays'),
+                      onPressed: health == null
+                          ? onPingRelays
+                          : current && !busy && relays.isNotEmpty
+                              ? () {
+                                  // A captured callback cannot bypass a later
+                                  // context change or an admitted in-flight check.
+                                  if (_healthCurrent && !health.busy) {
+                                    onPingRelays!();
+                                  }
+                                }
+                              : null,
+                      icon: busy
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.speed, size: 16),
+                      label: Text(busy ? 'Checking…' : 'Ping relays'),
                     ),
                   if (onOpenTorSettings != null)
                     OutlinedButton.icon(
@@ -281,6 +350,14 @@ class _InspectorBody extends StatelessWidget {
                     ),
                 ],
               ),
+              if (feedback != null && onPingRelays != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(feedback, style: textTheme.bodySmall),
+                  ),
+                ),
             ],
           ),
         ),
