@@ -172,7 +172,9 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
   }
 
   bool _current(_WalletReview review,
-          {bool checkWallet = true, bool checkAge = true}) =>
+          {bool checkWallet = true,
+          bool checkAge = true,
+          bool checkIdentity = true}) =>
       mounted &&
       !_retired &&
       _foreground &&
@@ -180,8 +182,10 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
       identical(review.identity, widget.identityService) &&
       identical(review.relay, widget.relayService) &&
       listEquals(review.relays, widget.relays) &&
-      !review.identity.isMutatingCredentials &&
-      review.identity.mutationGeneration == review.identityGeneration &&
+      (!checkIdentity ||
+          (!review.identity.isMutatingCredentials &&
+              review.identity.mutationGeneration ==
+                  review.identityGeneration)) &&
       identical(review.routing, TorProxyService.activeInstalledService) &&
       review.routing?.routingGeneration == review.routingGeneration &&
       (!checkWallet ||
@@ -193,11 +197,12 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
     if (!_current(review)) throw const _WalletReviewExpired();
   }
 
-  _WalletReview? _begin({bool requireView = false}) {
+  _WalletReview? _begin(
+      {bool requireView = false, bool localInitialization = false}) {
     if (!mounted || _busy || _retired) return null;
     final review = _WalletReview(
         widget, _store.mutationGeneration, _revision.value, ++_operation);
-    if (!_current(review) ||
+    if (!_current(review, checkIdentity: !localInitialization) ||
         (requireView &&
             (_view == null || !_current(_view!, checkAge: false)))) {
       _retire();
@@ -337,10 +342,24 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
   // Mounting (including a hidden IndexedStack child) and explicit context
   // reload restore configuration only. They never authorize wallet traffic.
   Future<void> _restore() async {
-    final review = _begin();
-    if (review == null) return;
+    final pending = _begin(localInitialization: true);
+    if (pending == null) return;
+    var review = pending;
     try {
-      final me = await _readIdentity(review);
+      // No configuration has been displayed and no wallet action is approved.
+      // Finish only the recognized local initialization, then mint a NEW view.
+      // Existing status/connect/disconnect reviews never use this path.
+      final loaded = await pending.identity.readLocalIdentityForLoad(
+        isContextCurrent: () => _current(pending, checkIdentity: false),
+      );
+      if (!_current(pending, checkIdentity: false) ||
+          pending.identity.mutationGeneration != loaded.generation) {
+        throw const _WalletReviewExpired();
+      }
+      review = _WalletReview(widget, pending.walletGeneration, pending.revision,
+          pending.operation);
+      _require(review);
+      final me = loaded.identity;
       final connection = me == null ? null : await _store.load(me.pubkey);
       _require(review);
       final encryption = me == null

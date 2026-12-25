@@ -69,23 +69,29 @@ class _MoneroWalletSectionState extends State<MoneroWalletSection> {
     final identity = widget.identityService;
     final relay = widget.relayService;
     final relays = List<String>.unmodifiable(widget.relays);
-    final mutation = identity.mutationGeneration;
-    bool current() =>
+    var mutation = identity.mutationGeneration;
+    bool sameLoad() =>
         mounted &&
         revision == _revision &&
-        !identity.isMutatingCredentials &&
-        identity.mutationGeneration == mutation &&
         identity == widget.identityService &&
         relay == widget.relayService &&
         listEquals(relays, widget.relays);
+    bool current() =>
+        sameLoad() &&
+        !identity.isMutatingCredentials &&
+        identity.mutationGeneration == mutation;
     setState(() {
       _loading = true;
       _loadError = null;
     });
     try {
+      // Fresh display initialization only. Copy/edit/remove keep their strict
+      // pre-read generation fences and cannot rebase an existing approval.
+      final loaded =
+          await identity.readLocalIdentityForLoad(isContextCurrent: sameLoad);
+      mutation = loaded.generation;
       if (!current()) throw StateError('Context changed');
-      final me = await identity.currentIdentity();
-      if (!current()) throw StateError('Context changed');
+      final me = loaded.identity;
       if (me == null) {
         setState(() {
           _address = null;

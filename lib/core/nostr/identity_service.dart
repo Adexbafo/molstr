@@ -1,5 +1,6 @@
 // ignore_for_file: experimental_member_use
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:io';
@@ -115,27 +116,104 @@ class IdentityService {
     throw StateError('Could not generate a valid Nostr key.');
   }
 
-  /// Migrates single-key storage to multi-account format seamlessly.
-  Future<void> _migrateLegacy() async {
+  _LegacyIdentityInitialization? _legacyInitialization;
+  _LegacyIdentityInitialization? _completedLegacyInitialization;
+
+  /// Coalesce the existing local schema conversion on this service. Keep its
+  /// credential fence: a conversion must still invalidate all older approvals.
+  Future<void> _migrateLegacy() {
+    final pending = _legacyInitialization;
+    if (pending != null) return pending.done.future;
+    final run = _LegacyIdentityInitialization(
+        mutationGeneration, !isMutatingCredentials);
+    _legacyInitialization = run;
+    _migrateLegacyOnce(run).then((_) {
+      if (identical(_legacyInitialization, run)) _legacyInitialization = null;
+      run.done.complete();
+    }, onError: (Object error, StackTrace stack) {
+      if (identical(_legacyInitialization, run)) _legacyInitialization = null;
+      run.done.completeError(error, stack);
+    });
+    return run.done.future;
+  }
+
+  Future<void> _migrateLegacyOnce(_LegacyIdentityInitialization run) async {
+    void requireGeneration(int expected) {
+      // Nested ordinary credential mutations retain their existing behavior,
+      // but never issue an initialization receipt. A clean-start conversion
+      // cannot continue past an intervening account mutation.
+      if (run.startedIdle && mutationGeneration != expected) {
+        throw StateError(
+            'Account changed during local identity initialization.');
+      }
+    }
+
     final legacyNsec = await _storage.read(key: _legacyNsecStorageKey);
     if (legacyNsec != null && legacyNsec.isNotEmpty) {
+      requireGeneration(run.generation);
       await _mutateCredentials(() async {
         final identity = identityFromNsec(legacyNsec.trim());
+        requireGeneration(run.generation + 1);
         await _storage.write(
           key: '$_nsecPrefix${identity.pubkey}',
           value: legacyNsec.trim(),
         );
+        requireGeneration(run.generation + 1);
         await _storage.write(
           key: _accountsListStorageKey,
           value: jsonEncode([identity.pubkey]),
         );
+        requireGeneration(run.generation + 1);
         await _storage.write(
           key: _activePubkeyStorageKey,
           value: identity.pubkey,
         );
+        requireGeneration(run.generation + 1);
         await _storage.delete(key: _legacyNsecStorageKey);
+        requireGeneration(run.generation + 1);
       });
+      if (run.startedIdle &&
+          !isMutatingCredentials &&
+          mutationGeneration == run.generation + 2) {
+        run.completedGeneration = mutationGeneration;
+        _completedLegacyInitialization = run;
+      }
     }
+  }
+
+  /// Fresh local configuration load only, never an approval/consent rebase.
+  /// Accepts stable identity reads or exactly the fenced legacy conversion
+  /// performed/joined by this service. Any other credential change is a stop.
+  /// Overridden currentIdentity implementations retain their existing read seam.
+  Future<LocalIdentityLoadSnapshot> readLocalIdentityForLoad({
+    required bool Function() isContextCurrent,
+  }) async {
+    final before = mutationGeneration;
+    final pending = _legacyInitialization;
+    final wasMutating = isMutatingCredentials;
+    final canJoin = pending != null &&
+        pending.startedIdle &&
+        (before == pending.generation || before == pending.generation + 1);
+    final expectedStart = canJoin ? pending.generation : before;
+    final previous = _completedLegacyInitialization;
+    if (!isContextCurrent() || (wasMutating && !canJoin)) {
+      throw StateError('Local identity load context changed.');
+    }
+    final identity = await currentIdentity();
+    final after = mutationGeneration;
+    final completed = _completedLegacyInitialization;
+    final initializedHere = completed != null &&
+        !identical(completed, previous) &&
+        completed.startedIdle &&
+        completed.generation == expectedStart &&
+        completed.completedGeneration == expectedStart + 2 &&
+        after == completed.completedGeneration;
+    if (!isContextCurrent() ||
+        isMutatingCredentials ||
+        ((after != before || wasMutating) && !initializedHere)) {
+      throw StateError('Local identity load context changed.');
+    }
+    return LocalIdentityLoadSnapshot._(identity, after);
   }
 
   Future<List<Identity>> listIdentities() async {
@@ -846,4 +924,19 @@ class LocalIdentityRestoreException implements Exception {
   final String code;
   @override
   String toString() => 'Local identity restore unavailable ($code).';
+}
+
+/// Non-secret snapshot for a fresh local load, not a signing/payment approval.
+class LocalIdentityLoadSnapshot {
+  const LocalIdentityLoadSnapshot._(this.identity, this.generation);
+  final Identity? identity;
+  final int generation;
+}
+
+class _LegacyIdentityInitialization {
+  _LegacyIdentityInitialization(this.generation, this.startedIdle);
+  final int generation;
+  final bool startedIdle;
+  final done = Completer<void>();
+  int? completedGeneration;
 }
