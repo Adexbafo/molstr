@@ -20,6 +20,7 @@ class WalletPage extends StatefulWidget {
     required this.relays,
     this.infoProbe,
     this.getInfo,
+    this.getBalance,
   });
 
   final IdentityService identityService;
@@ -29,6 +30,8 @@ class WalletPage extends StatefulWidget {
   final Future<NwcInfoProbeResult> Function(NwcConnection)? infoProbe;
   @visibleForTesting
   final Future<NwcResponse?> Function(NwcConnection, NwcEncryption)? getInfo;
+  @visibleForTesting
+  final Future<NwcResponse?> Function(NwcConnection, NwcEncryption)? getBalance;
 
   @override
   State<WalletPage> createState() => _WalletPageState();
@@ -331,10 +334,11 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
     }
   }
 
+  // Mounting (including a hidden IndexedStack child) and explicit context
+  // reload restore configuration only. They never authorize wallet traffic.
   Future<void> _restore() async {
     final review = _begin();
     if (review == null) return;
-    var check = false;
     try {
       final me = await _readIdentity(review);
       final connection = me == null ? null : await _store.load(me.pubkey);
@@ -349,7 +353,6 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
         _connection = connection;
         _encryption = encryption;
       });
-      check = connection != null;
     } on _WalletReviewExpired {
       _expire(review);
     } catch (_) {
@@ -358,7 +361,6 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
     } finally {
       _finish(review);
     }
-    if (check && _current(review)) await _checkStatus();
   }
 
   Future<void> _connect() async {
@@ -366,7 +368,6 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
     if (review == null) return;
     final uri = _uriController.text.trim();
     final infoProbe = widget.infoProbe;
-    var check = false;
     try {
       if (uri.isEmpty) {
         _failure(review, 'Paste a nostr+walletconnect:// connection string.');
@@ -433,8 +434,8 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
         _canPay = false;
         _statusAt = null;
       });
-      _message('Wallet configuration saved. Checking status…');
-      check = true;
+      _message(
+          'Wallet configuration saved. Use Check wallet status for an explicit read.');
     } on _WalletReviewExpired {
       _expire(review);
     } catch (_) {
@@ -443,15 +444,22 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
     } finally {
       _finish(review);
     }
-    if (check && _current(review)) await _checkStatus();
   }
 
-  Future<void> _checkStatus() async {
+  Future<void> _checkStatus(_WalletReview expectedView) async {
+    // Capture the rendered configuration view, not merely this State object.
+    // A queued button callback cannot become fresh consent after a reload.
+    if (!identical(expectedView, _view)) return;
+    if (!_current(expectedView, checkAge: false)) {
+      _expire(expectedView);
+      return;
+    }
     final connection = _connection;
     if (connection == null) return;
     final review = _begin(requireView: true);
     if (review == null) return;
     final getInfo = widget.getInfo;
+    final getBalance = widget.getBalance;
     try {
       final me = await _readIdentity(review, expected: _owner, compare: true);
       if (me == null) throw const _WalletReviewExpired();
@@ -465,6 +473,7 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
       var requestSent = false;
       for (final mode in modes) {
         _require(review);
+        await _verifyConnection(review, me.pubkey, connection);
         NwcResponse? response;
         try {
           response = await _read(
@@ -483,6 +492,7 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
         _require(review);
         if (response == null) continue;
         await _readIdentity(review, expected: me, compare: true);
+        await _verifyConnection(review, me.pubkey, connection);
         final committed = await _store.saveEncryptionReviewed(me.pubkey, mode,
             expectedGeneration: review.walletGeneration,
             isContextCurrent: () => _current(review, checkWallet: false));
@@ -508,13 +518,16 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
         if (methods.contains('get_balance')) {
           try {
             _require(review);
+            await _verifyConnection(review, me.pubkey, connection);
             final balanceResponse = await _read(
                 review,
-                (control) => walletGetBalance(
-                    connection: connection,
-                    relayService: review.relay,
-                    encryption: mode,
-                    publicationControl: control));
+                (control) =>
+                    getBalance?.call(connection, mode) ??
+                    walletGetBalance(
+                        connection: connection,
+                        relayService: review.relay,
+                        encryption: mode,
+                        publicationControl: control));
             _require(review);
             if (balanceResponse != null && balanceResponse.success) {
               final raw = balanceResponse.result['balance'];
@@ -726,6 +739,7 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
     }
 
     final connection = _connection!;
+    final statusView = _view;
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
       children: [
@@ -838,7 +852,9 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
               ],
               const SizedBox(height: 16),
               FilledButton.icon(
-                onPressed: _busy || _retired ? null : _checkStatus,
+                onPressed: _busy || _retired || statusView == null
+                    ? null
+                    : () => _checkStatus(statusView),
                 icon: _busy
                     ? const SizedBox(
                         width: 16,
@@ -858,7 +874,11 @@ class _WalletPageState extends State<WalletPage> with WidgetsBindingObserver {
               Text(
                 'Guarded connected-wallet zaps require explicit per-payment review, '
                 'confirmation and a permanent attempt journal. Wallet status uses '
-                'read-only status and balance checks. For external-wallet zaps, verify the amount '
+                'explicit status and balance checks only. Opening this page or reloading '
+                'its context does not check the wallet. Check wallet status contacts '
+                'the wallet service, may try both supported encryption modes and saves '
+                'the responding mode. It does not send a payment. '
+                'For external-wallet zaps, verify the amount '
                 'and recipient in your wallet and check wallet history before '
                 'retrying an uncertain payment.',
                 style: theme.textTheme.bodySmall,

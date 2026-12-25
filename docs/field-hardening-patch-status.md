@@ -1,3 +1,38 @@
+# Bounded local-identity restore — replacement R2 source increment
+
+On top of c46fb911 plus the validated uncommitted explicit Wallet-status batch.
+See [migration design and supported-data matrix](restore-migration-design-c46fb911.md).
+
+R2 reconstructs the missing initial restore handoff and has fresh validation and
+checksums. It is not byte-identical to the lost patch. One encrypted local identity
+can be explicitly reviewed/imported only into an empty identity registry. Existing,
+legacy, malformed or recovered-target conflicting credentials stop without merge,
+overwrite or signer replacement. Full app migration, legacy replacement, Linux
+keyring transfer and payment-journal/anchor portability remain blocked.
+
+Preserve the pending Wallet batch and all existing irreplaceable Android/Linux
+state. No production files, keyring/journal reset, payment, broader permissions,
+build/install, source commit/push or migration execution is authorized. See the R2
+handoff for new fixture evidence; earlier lost-package counts are not R2 evidence.
+
+---
+
+# Explicit Wallet status increment on c46fb911
+
+Source-only follow-up: hidden Wallet startup, local context reload and configuration
+save no longer chain into NWC status/balance checks. The separate Check wallet
+status action captures its reviewed view and rechecks exact stored connection
+before requests and mode persistence. See
+[scope, regressions and device boundaries](wallet-explicit-status-c46fb911.md).
+
+Restore implementation and legacy/full-app migration remain explicitly deferred.
+All existing Android/Linux state remains irreplaceable. This source increment is
+not an app build/install, live wallet/provider read, payment, permission expansion,
+journal reset or publication authorization. Candidate evidence is recorded in
+the separate handoff; older results below remain historical.
+
+---
+
 # Acceptance/consent review increment on `6816a15`
 
 The current source-only candidate is based on

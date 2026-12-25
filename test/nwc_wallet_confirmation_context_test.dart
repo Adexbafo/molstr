@@ -222,6 +222,8 @@ void main() {
       f.heldInfo = Completer<NwcResponse?>();
       await f.mount(tester);
       await _pump(tester);
+      expect(f.checks, 0);
+      await _tap(tester, find.text('Check wallet status'));
       expect(f.checks, 1);
       expect(route.listeners, hasLength(1));
       if (trigger == 'route change') {
@@ -259,6 +261,7 @@ void main() {
         errorMessage: 'remote echoed ${_uri('b')} and ${'c' * 64}',
       );
       await ready(tester, connected: true);
+      await _tap(tester, find.text('Check wallet status'));
       expect(find.textContaining(_uri('b')), findsNothing);
       expect(find.textContaining('c' * 64), findsNothing);
       expect(find.textContaining('Wallet refused get_info'), findsOneWidget);
@@ -278,6 +281,7 @@ void main() {
       },
     );
     await ready(tester, connected: true);
+    await _tap(tester, find.text('Check wallet status'));
     expect(find.textContaining(_uri('b')), findsNothing);
     expect(find.textContaining('c' * 64), findsNothing);
     expect(find.text('Methods: pay_invoice'), findsOneWidget);
@@ -292,6 +296,8 @@ void main() {
     await ready(tester);
     await connect(tester);
     await _pump(tester);
+    expect(f.checks, 0);
+    await _tap(tester, find.text('Check wallet status'));
     expect(f.checks, 1);
     expect(find.textContaining(_uri('b')), findsNothing);
     expect(find.textContaining('Service information observed'), findsOneWidget);
@@ -512,7 +518,7 @@ void main() {
     await _tap(tester, _saveApproval);
     await tester.pumpAndSettle();
     expect(f.stored[_uriKey(_alice)], _uri('b'));
-    expect(find.text('Wallet connected'), findsOneWidget);
+    expect(find.text('Wallet configured'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -587,7 +593,7 @@ void main() {
     await _pump(tester);
     expect(f.stored, before);
     expect(f.mutations, isEmpty);
-    expect(find.text('Wallet connected'), findsOneWidget);
+    expect(find.text('Wallet configured'), findsOneWidget);
     expect(find.text('Reload wallet context'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });

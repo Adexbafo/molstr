@@ -135,8 +135,7 @@ void main() {
     expect(stored[bobModeKey], before[bobModeKey]);
     expect(mutations, ['write:$aliceUriKey', 'write:$aliceModeKey']);
     expect(probes, 2);
-    expect(
-        infoCalls, 2); // Existing read-only compatibility check, no response.
+    expect(infoCalls, 0); // Saving is not consent for a wallet status request.
     expect(find.text('Wallet configured'), findsOneWidget);
     expect(find.text('Wallet connected'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());

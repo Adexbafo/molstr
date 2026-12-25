@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:molstr_bolt11/molstr_bolt11.dart';
 
 import '../../core/nostr/identity_service.dart';
+import 'hybrid_restore_page.dart';
 
 /// Deliberately separate exports: no clipboard, share sheet, server or password.
 /// Recovery is tested here without exposing/importing the decrypted private key.
@@ -304,6 +305,17 @@ class _HybridBackupPageState extends State<HybridBackupPage>
           OutlinedButton(
               onPressed: _busy ? null : _testRecovery,
               child: const Text('Test recovery from exported files')),
+          OutlinedButton(
+              onPressed: _busy ? null : () async {
+                _clear('In-app backup bytes cleared before opening restore.');
+                final restored = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute<bool>(builder: (_) => HybridRestorePage(identityService: widget.identityService)),
+                );
+                if (restored == true && mounted) {
+                  _clear('Local identity restored. Reopen MolStr to load it in the app shell. No app-data migration was performed.');
+                }
+              },
+              child: const Text('Restore encrypted local identity')),
           if (_busy) const LinearProgressIndicator(),
           if (_status.isNotEmpty)
             Padding(
