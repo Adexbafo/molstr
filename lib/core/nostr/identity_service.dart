@@ -1,5 +1,6 @@
 // ignore_for_file: experimental_member_use
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:io';
@@ -13,6 +14,7 @@ import 'bunker_session.dart';
 import 'nip19.dart';
 import 'nostr_event.dart';
 import 'note_pow.dart';
+import '../security/context_mutation_fence.dart';
 
 enum IdentityType {
   localKey,
@@ -49,6 +51,18 @@ class GeneratedIdentity {
 }
 
 class IdentityService {
+  static final _credentialFence = ContextMutationFence();
+  static bool _restoreInProgress = false;
+
+  static Future<T> _mutateCredentials<T>(Future<T> Function() mutation) {
+    if (_restoreInProgress) {
+      throw const LocalIdentityRestoreException('restore-busy');
+    }
+    return _credentialFence.mutate(mutation);
+  }
+
+  int get mutationGeneration => _credentialFence.generation;
+  bool get isMutatingCredentials => _credentialFence.isMutating;
   static const _legacyNsecStorageKey = 'molstr.identity.nsec';
   static const _activePubkeyStorageKey = 'molstr.active.pubkey';
   static const _accountsListStorageKey = 'molstr.accounts.list';
@@ -102,25 +116,104 @@ class IdentityService {
     throw StateError('Could not generate a valid Nostr key.');
   }
 
-  /// Migrates single-key storage to multi-account format seamlessly.
-  Future<void> _migrateLegacy() async {
+  _LegacyIdentityInitialization? _legacyInitialization;
+  _LegacyIdentityInitialization? _completedLegacyInitialization;
+
+  /// Coalesce the existing local schema conversion on this service. Keep its
+  /// credential fence: a conversion must still invalidate all older approvals.
+  Future<void> _migrateLegacy() {
+    final pending = _legacyInitialization;
+    if (pending != null) return pending.done.future;
+    final run = _LegacyIdentityInitialization(
+        mutationGeneration, !isMutatingCredentials);
+    _legacyInitialization = run;
+    _migrateLegacyOnce(run).then((_) {
+      if (identical(_legacyInitialization, run)) _legacyInitialization = null;
+      run.done.complete();
+    }, onError: (Object error, StackTrace stack) {
+      if (identical(_legacyInitialization, run)) _legacyInitialization = null;
+      run.done.completeError(error, stack);
+    });
+    return run.done.future;
+  }
+
+  Future<void> _migrateLegacyOnce(_LegacyIdentityInitialization run) async {
+    void requireGeneration(int expected) {
+      // Nested ordinary credential mutations retain their existing behavior,
+      // but never issue an initialization receipt. A clean-start conversion
+      // cannot continue past an intervening account mutation.
+      if (run.startedIdle && mutationGeneration != expected) {
+        throw StateError(
+            'Account changed during local identity initialization.');
+      }
+    }
+
     final legacyNsec = await _storage.read(key: _legacyNsecStorageKey);
     if (legacyNsec != null && legacyNsec.isNotEmpty) {
-      final identity = identityFromNsec(legacyNsec.trim());
-      await _storage.write(
-        key: '$_nsecPrefix${identity.pubkey}',
-        value: legacyNsec.trim(),
-      );
-      await _storage.write(
-        key: _accountsListStorageKey,
-        value: jsonEncode([identity.pubkey]),
-      );
-      await _storage.write(
-        key: _activePubkeyStorageKey,
-        value: identity.pubkey,
-      );
-      await _storage.delete(key: _legacyNsecStorageKey);
+      requireGeneration(run.generation);
+      await _mutateCredentials(() async {
+        final identity = identityFromNsec(legacyNsec.trim());
+        requireGeneration(run.generation + 1);
+        await _storage.write(
+          key: '$_nsecPrefix${identity.pubkey}',
+          value: legacyNsec.trim(),
+        );
+        requireGeneration(run.generation + 1);
+        await _storage.write(
+          key: _accountsListStorageKey,
+          value: jsonEncode([identity.pubkey]),
+        );
+        requireGeneration(run.generation + 1);
+        await _storage.write(
+          key: _activePubkeyStorageKey,
+          value: identity.pubkey,
+        );
+        requireGeneration(run.generation + 1);
+        await _storage.delete(key: _legacyNsecStorageKey);
+        requireGeneration(run.generation + 1);
+      });
+      if (run.startedIdle &&
+          !isMutatingCredentials &&
+          mutationGeneration == run.generation + 2) {
+        run.completedGeneration = mutationGeneration;
+        _completedLegacyInitialization = run;
+      }
     }
+  }
+
+  /// Fresh local configuration load only, never an approval/consent rebase.
+  /// Accepts stable identity reads or exactly the fenced legacy conversion
+  /// performed/joined by this service. Any other credential change is a stop.
+  /// Overridden currentIdentity implementations retain their existing read seam.
+  Future<LocalIdentityLoadSnapshot> readLocalIdentityForLoad({
+    required bool Function() isContextCurrent,
+  }) async {
+    final before = mutationGeneration;
+    final pending = _legacyInitialization;
+    final wasMutating = isMutatingCredentials;
+    final canJoin = pending != null &&
+        pending.startedIdle &&
+        (before == pending.generation || before == pending.generation + 1);
+    final expectedStart = canJoin ? pending.generation : before;
+    final previous = _completedLegacyInitialization;
+    if (!isContextCurrent() || (wasMutating && !canJoin)) {
+      throw StateError('Local identity load context changed.');
+    }
+    final identity = await currentIdentity();
+    final after = mutationGeneration;
+    final completed = _completedLegacyInitialization;
+    final initializedHere = completed != null &&
+        !identical(completed, previous) &&
+        completed.startedIdle &&
+        completed.generation == expectedStart &&
+        completed.completedGeneration == expectedStart + 2 &&
+        after == completed.completedGeneration;
+    if (!isContextCurrent() ||
+        isMutatingCredentials ||
+        ((after != before || wasMutating) && !initializedHere)) {
+      throw StateError('Local identity load context changed.');
+    }
+    return LocalIdentityLoadSnapshot._(identity, after);
   }
 
   Future<List<Identity>> listIdentities() async {
@@ -164,92 +257,224 @@ class IdentityService {
     );
   }
 
-  Future<void> switchAccount(String pubkey) async {
-    final normalized = pubkey.trim().toLowerCase();
-    final current = await _storage.read(key: _activePubkeyStorageKey);
-    if (current != normalized && _bunkerSession?.pubkey == current) {
-      await _disposeBunkerSession();
+  Future<void> switchAccount(String pubkey) => _mutateCredentials(() async {
+        final normalized = pubkey.trim().toLowerCase();
+        final current = await _storage.read(key: _activePubkeyStorageKey);
+        if (current != normalized && _bunkerSession?.pubkey == current) {
+          await _disposeBunkerSession();
+        }
+        await _storage.write(key: _activePubkeyStorageKey, value: normalized);
+      });
+
+  Future<Identity> saveIdentity(String nsec) => _mutateCredentials(() async {
+        await _migrateLegacy();
+        final normalized = nsec.trim();
+        final identity = identityFromNsec(normalized);
+        if (_bunkerSession?.pubkey == identity.pubkey) {
+          await _disposeBunkerSession();
+        }
+
+        await _storage.write(
+          key: '$_nsecPrefix${identity.pubkey}',
+          value: normalized,
+        );
+        await _storage.write(
+          key: '$_typePrefix${identity.pubkey}',
+          value: IdentityType.localKey.name,
+        );
+        await _storage.delete(key: '$_amberPackagePrefix${identity.pubkey}');
+        await _storage.delete(key: '$_bunkerPrefix${identity.pubkey}');
+        await _storage.delete(key: '$_bunkerSessionPrefix${identity.pubkey}');
+
+        final existing = await listIdentities();
+        final pubkeys = existing.map((i) => i.pubkey).toSet()
+          ..add(identity.pubkey);
+        await _storage.write(
+          key: _accountsListStorageKey,
+          value: jsonEncode(pubkeys.toList()),
+        );
+
+        await switchAccount(identity.pubkey);
+        return identity;
+      });
+
+  /// Read-only review of a single-key restore. Never invokes legacy migration,
+  /// external signers, account replacement, wallet storage or payment journals.
+  Future<LocalIdentityRestoreReview> reviewLocalIdentityRestore(
+    String nsec, {
+    required bool Function() isContextCurrent,
+  }) async {
+    final generation = mutationGeneration;
+    void requireCurrent() {
+      if (!isContextCurrent() ||
+          isMutatingCredentials ||
+          _restoreWriteFailed ||
+          mutationGeneration != generation ||
+          _restoreInProgress) {
+        throw const LocalIdentityRestoreException('context-changed');
+      }
     }
-    await _storage.write(key: _activePubkeyStorageKey, value: normalized);
+
+    requireCurrent();
+    final identity = identityFromNsec(nsec);
+    final snapshot = await _readEmptyRestoreTarget(identity.pubkey);
+    requireCurrent();
+    return LocalIdentityRestoreReview._(this, identity, generation, snapshot);
   }
 
-  Future<Identity> saveIdentity(String nsec) async {
-    await _migrateLegacy();
-    final normalized = nsec.trim();
-    final identity = identityFromNsec(normalized);
-    if (_bunkerSession?.pubkey == identity.pubkey) {
-      await _disposeBunkerSession();
+  Future<String?> _readEmptyRestoreTarget(String pubkey) async {
+    // Do not use listIdentities/currentIdentity: those may migrate legacy state
+    // or treat malformed account lists as empty. Presence is not permission to
+    // adopt, repair, clear or overwrite it.
+    final legacy = await _storage.read(key: _legacyNsecStorageKey);
+    final accounts = await _storage.read(key: _accountsListStorageKey);
+    final active = await _storage.read(key: _activePubkeyStorageKey);
+    if (legacy != null || active != null) {
+      throw const LocalIdentityRestoreException('destination-not-empty');
     }
-
-    await _storage.write(
-      key: '$_nsecPrefix${identity.pubkey}',
-      value: normalized,
-    );
-    await _storage.write(
-      key: '$_typePrefix${identity.pubkey}',
-      value: IdentityType.localKey.name,
-    );
-    await _storage.delete(key: '$_amberPackagePrefix${identity.pubkey}');
-    await _storage.delete(key: '$_bunkerPrefix${identity.pubkey}');
-    await _storage.delete(key: '$_bunkerSessionPrefix${identity.pubkey}');
-
-    final existing = await listIdentities();
-    final pubkeys = existing.map((i) => i.pubkey).toSet()..add(identity.pubkey);
-    await _storage.write(
-      key: _accountsListStorageKey,
-      value: jsonEncode(pubkeys.toList()),
-    );
-
-    await switchAccount(identity.pubkey);
-    return identity;
+    if (accounts != null) {
+      Object? decoded;
+      try {
+        decoded = jsonDecode(accounts);
+      } catch (_) {
+        throw const LocalIdentityRestoreException('destination-not-empty');
+      }
+      if (decoded is! List || decoded.isNotEmpty) {
+        throw const LocalIdentityRestoreException('destination-not-empty');
+      }
+    }
+    for (final prefix in [
+      _nsecPrefix,
+      _typePrefix,
+      _amberPackagePrefix,
+      _bunkerPrefix,
+      _bunkerSessionPrefix
+    ]) {
+      if (await _storage.read(key: '$prefix$pubkey') != null) {
+        throw const LocalIdentityRestoreException('destination-not-empty');
+      }
+    }
+    return accounts;
   }
 
-  Future<Identity> connectAmber() async {
-    if (!Platform.isAndroid) {
-      throw UnsupportedError('Amber sign-in is available only on Android.');
+  /// Imports only into an empty identity registry after a fresh explicit review.
+  /// Secure-storage writes are not an OS transaction. Once a write is admitted,
+  /// cancellation cannot undo it. Failure leaves any written markers in place,
+  /// blocks another restore on the same service, and never deletes/rolls back.
+  Future<Identity> restoreLocalIdentityReviewed(
+    String nsec, {
+    required LocalIdentityRestoreReview review,
+    required bool Function() isContextCurrent,
+  }) async {
+    if (!identical(review._service, this) ||
+        review._consumed ||
+        review._age.elapsed >= const Duration(minutes: 2) ||
+        !isContextCurrent() ||
+        isMutatingCredentials ||
+        _restoreInProgress ||
+        mutationGeneration != review._generation ||
+        _restoreWriteFailed) {
+      throw const LocalIdentityRestoreException('context-changed');
     }
-    final account = await _amberSigner.getPublicKey();
-    final pubkey = account.pubkey.toLowerCase();
-    _validatePubkey(pubkey);
-    final identity = Identity(
-      pubkey: pubkey,
-      npub: Nip19.npubFromHex(pubkey),
-      type: IdentityType.amber,
-    );
-    await _saveExternalIdentity(
-      identity,
-      providerKey: '$_amberPackagePrefix$pubkey',
-      providerValue: account.packageName,
-    );
-    return identity;
-  }
-
-  Future<Identity> connectBunker(String connectionString) async {
-    final normalized = connectionString.trim();
-    validateBunkerConnectionString(normalized);
-    final session = await _bunkerSessionFactory(normalized);
+    final identity = identityFromNsec(nsec);
+    if (identity.pubkey != review.identity.pubkey) {
+      throw const LocalIdentityRestoreException('context-changed');
+    }
+    review._consumed = true;
+    _restoreInProgress = true;
+    var writesStarted = false;
     try {
-      final pubkey = session.pubkey.toLowerCase();
-      _validatePubkey(pubkey);
-      final identity = Identity(
-        pubkey: pubkey,
-        npub: Nip19.npubFromHex(pubkey),
-        type: IdentityType.bunker,
-      );
-      await _saveExternalIdentity(
-        identity,
-        providerKey: '$_bunkerPrefix$pubkey',
-        providerValue: normalized,
-        bunkerSessionState: session.sessionState,
-      );
-      await _disposeBunkerSession();
-      _bunkerSession = session;
-      return identity;
+      return await _credentialFence.mutate(() async {
+        void requireCurrent() {
+          if (!isContextCurrent() ||
+              mutationGeneration != review._generation + 1 ||
+              review._age.elapsed >= const Duration(minutes: 2)) {
+            throw const LocalIdentityRestoreException('context-changed');
+          }
+        }
+
+        requireCurrent();
+        final snapshot = await _readEmptyRestoreTarget(identity.pubkey);
+        requireCurrent();
+        if (snapshot != review._accountsSnapshot) {
+          throw const LocalIdentityRestoreException('context-changed');
+        }
+        Future<void> write(String key, String value) async {
+          requireCurrent();
+          writesStarted = true;
+          await _storage.write(key: key, value: value);
+          requireCurrent();
+        }
+
+        await write('$_nsecPrefix${identity.pubkey}', nsec.trim());
+        await write(
+            '$_typePrefix${identity.pubkey}', IdentityType.localKey.name);
+        await write(_accountsListStorageKey, jsonEncode([identity.pubkey]));
+        // The public confirmation explicitly authorizes selecting this identity
+        // on an empty registry. Existing active accounts are never replaced.
+        await write(_activePubkeyStorageKey, identity.pubkey);
+        return identity;
+      });
     } catch (_) {
-      await session.dispose();
+      if (writesStarted) {
+        _restoreWriteFailed = true;
+        throw const LocalIdentityRestoreException('partial-write');
+      }
       rethrow;
+    } finally {
+      _restoreInProgress = false;
     }
   }
+
+  bool _restoreWriteFailed = false;
+
+  Future<Identity> connectAmber() => _mutateCredentials(() async {
+        if (!Platform.isAndroid) {
+          throw UnsupportedError('Amber sign-in is available only on Android.');
+        }
+        final account = await _amberSigner.getPublicKey();
+        final pubkey = account.pubkey.toLowerCase();
+        _validatePubkey(pubkey);
+        final identity = Identity(
+          pubkey: pubkey,
+          npub: Nip19.npubFromHex(pubkey),
+          type: IdentityType.amber,
+        );
+        await _saveExternalIdentity(
+          identity,
+          providerKey: '$_amberPackagePrefix$pubkey',
+          providerValue: account.packageName,
+        );
+        return identity;
+      });
+
+  Future<Identity> connectBunker(String connectionString) =>
+      _mutateCredentials(() async {
+        final normalized = connectionString.trim();
+        validateBunkerConnectionString(normalized);
+        final session = await _bunkerSessionFactory(normalized);
+        try {
+          final pubkey = session.pubkey.toLowerCase();
+          _validatePubkey(pubkey);
+          final identity = Identity(
+            pubkey: pubkey,
+            npub: Nip19.npubFromHex(pubkey),
+            type: IdentityType.bunker,
+          );
+          await _saveExternalIdentity(
+            identity,
+            providerKey: '$_bunkerPrefix$pubkey',
+            providerValue: normalized,
+            bunkerSessionState: session.sessionState,
+          );
+          await _disposeBunkerSession();
+          _bunkerSession = session;
+          return identity;
+        } catch (_) {
+          await session.dispose();
+          rethrow;
+        }
+      });
 
   Future<void> _saveExternalIdentity(
     Identity identity, {
@@ -308,40 +533,42 @@ class IdentityService {
         await currentNsecHex() != null;
   }
 
-  Future<void> signOut() async {
-    final active = await currentIdentity();
-    if (active?.type == IdentityType.bunker) {
-      await _removeIdentityStorage(active!.pubkey);
-      await _storage.delete(key: _activePubkeyStorageKey);
-      await _disposeBunkerSession();
-      return;
-    }
-    await _storage.delete(key: _activePubkeyStorageKey);
-  }
+  Future<void> signOut() => _mutateCredentials(() async {
+        final active = await currentIdentity();
+        if (active?.type == IdentityType.bunker) {
+          await _removeIdentityStorage(active!.pubkey);
+          await _storage.delete(key: _activePubkeyStorageKey);
+          await _disposeBunkerSession();
+          return;
+        }
+        await _storage.delete(key: _activePubkeyStorageKey);
+      });
 
-  Future<void> removeAccount(String pubkey) async {
-    final active = await _storage.read(key: _activePubkeyStorageKey);
-    await _removeIdentityStorage(pubkey);
-    final existing = await listIdentities();
-    final updated =
-        existing.where((i) => i.pubkey != pubkey).map((i) => i.pubkey).toList();
+  Future<void> removeAccount(String pubkey) => _mutateCredentials(() async {
+        final active = await _storage.read(key: _activePubkeyStorageKey);
+        await _removeIdentityStorage(pubkey);
+        final existing = await listIdentities();
+        final updated = existing
+            .where((i) => i.pubkey != pubkey)
+            .map((i) => i.pubkey)
+            .toList();
 
-    await _storage.write(
-      key: _accountsListStorageKey,
-      value: jsonEncode(updated),
-    );
+        await _storage.write(
+          key: _accountsListStorageKey,
+          value: jsonEncode(updated),
+        );
 
-    if (_bunkerSession?.pubkey == pubkey) {
-      await _disposeBunkerSession();
-    }
-    if (active == pubkey) {
-      if (updated.isNotEmpty) {
-        await switchAccount(updated.first);
-      } else {
-        await signOut();
-      }
-    }
-  }
+        if (_bunkerSession?.pubkey == pubkey) {
+          await _disposeBunkerSession();
+        }
+        if (active == pubkey) {
+          if (updated.isNotEmpty) {
+            await switchAccount(updated.first);
+          } else {
+            await signOut();
+          }
+        }
+      });
 
   Future<void> _removeIdentityStorage(String pubkey) async {
     await _storage.delete(key: '$_nsecPrefix$pubkey');
@@ -358,12 +585,12 @@ class IdentityService {
     );
   }
 
-  Future<void> deleteIdentity() async {
-    final active = await currentIdentity();
-    if (active != null) {
-      await removeAccount(active.pubkey);
-    }
-  }
+  Future<void> deleteIdentity() => _mutateCredentials(() async {
+        final active = await currentIdentity();
+        if (active != null) {
+          await removeAccount(active.pubkey);
+        }
+      });
 
   Future<void> _disposeBunkerSession() async {
     final session = _bunkerSession;
@@ -677,4 +904,39 @@ class IdentityService {
     }
     return event;
   }
+}
+
+/// Public metadata only: no recovered key or recovery-file material is retained.
+class LocalIdentityRestoreReview {
+  LocalIdentityRestoreReview._(
+      this._service, this.identity, this._generation, this._accountsSnapshot);
+  final IdentityService _service;
+  final Identity identity;
+  final int _generation;
+  final String? _accountsSnapshot;
+  final Stopwatch _age = Stopwatch()..start();
+  bool _consumed = false;
+}
+
+/// Stable, non-secret reason. Never contains input keys, paths or raw errors.
+class LocalIdentityRestoreException implements Exception {
+  const LocalIdentityRestoreException(this.code);
+  final String code;
+  @override
+  String toString() => 'Local identity restore unavailable ($code).';
+}
+
+/// Non-secret snapshot for a fresh local load, not a signing/payment approval.
+class LocalIdentityLoadSnapshot {
+  const LocalIdentityLoadSnapshot._(this.identity, this.generation);
+  final Identity? identity;
+  final int generation;
+}
+
+class _LegacyIdentityInitialization {
+  _LegacyIdentityInitialization(this.generation, this.startedIdle);
+  final int generation;
+  final bool startedIdle;
+  final done = Completer<void>();
+  int? completedGeneration;
 }

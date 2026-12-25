@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/nostr/identity_service.dart';
 import '../../ui/theme/app_design_tokens.dart';
+import '../settings/hybrid_restore_page.dart';
 
 class ImportKeyPage extends StatefulWidget {
   const ImportKeyPage({super.key});
@@ -108,6 +109,22 @@ class _ImportKeyPageState extends State<ImportKeyPage> {
                       )
                     : const Icon(Icons.login),
                 label: Text(_saving ? 'Importing...' : 'Import key'),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: _saving
+                    ? null
+                    : () async {
+                        final restored = await Navigator.of(context).push<bool>(
+                          MaterialPageRoute<bool>(
+                              builder: (_) =>
+                                  HybridRestorePage(identityService: _service)),
+                        );
+                        if (restored == true && context.mounted) {
+                          Navigator.of(context).pop<bool>(true);
+                        }
+                      },
+                child: const Text('Restore encrypted local identity'),
               ),
             ],
           ),

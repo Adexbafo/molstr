@@ -11,9 +11,9 @@ import '../nostr/nostr_event.dart';
 import '../nostr/safe_json.dart';
 import 'zap_relay_collection.dart';
 
-/// Experimental explicitly invoked adapter; no production caller exists. Relays
-/// must come from trusted user configuration, never from receipt data. EOSE
-/// does not prove completeness. Full privacy and Tor review is still required.
+/// Explicitly invoked adapter, also used by manual ZapReceiptSession checks.
+/// Relays must come from trusted user configuration, never receipt data. EOSE
+/// does not prove completeness. Do not use for automatic provider enrollment.
 class ZapRelayAdapter {
   ZapRelayAdapter(TorProxyService routing)
       : _connect = ((uri) {

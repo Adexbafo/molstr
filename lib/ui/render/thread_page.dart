@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/nostr/interactions.dart';
+import '../../core/nostr/engagement_observations.dart';
 import '../../core/nostr/nip19.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/note_engagement.dart';
@@ -27,6 +28,7 @@ class ThreadPage extends StatefulWidget {
     this.onReplySent,
     this.showReplyContext = false,
     this.initialTab = 0,
+    this.initialEngagement,
   });
 
   final NostrEvent parent;
@@ -36,6 +38,7 @@ class ThreadPage extends StatefulWidget {
   final VoidCallback? onReplySent;
   final bool showReplyContext;
   final int initialTab;
+  final NoteEngagement? initialEngagement;
 
   @override
   State<ThreadPage> createState() => _ThreadPageState();
@@ -45,6 +48,8 @@ class _ThreadPageState extends State<ThreadPage> {
   static const _countBatchSize = 60;
 
   final _controller = TextEditingController();
+  final _nestedScroll = GlobalKey<NestedScrollViewState>();
+  final _threadScroll = ScrollController(keepScrollOffset: false);
   NoteInteractions? _interactions;
   Map<String, NoteEngagement> _childEngagement = const {};
   int _engagementGeneration = 0;
@@ -88,6 +93,7 @@ class _ThreadPageState extends State<ThreadPage> {
 
   @override
   void dispose() {
+    _threadScroll.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -99,6 +105,7 @@ class _ThreadPageState extends State<ThreadPage> {
 
   Future<void> _load() async {
     final generation = ++_loadGeneration;
+    final observationScope = widget.interactions.engagementScope;
     if (mounted) setState(() => _loading = true);
     try {
       final data = await widget.interactions.relayService.fetchNoteInteractions(
@@ -106,6 +113,12 @@ class _ThreadPageState extends State<ThreadPage> {
         widget.interactions.relays,
       );
       if (!mounted || generation != _loadGeneration) return;
+      if (!widget.interactions.isEngagementScopeCurrent(observationScope)) {
+        setState(() => _loading = false);
+        return;
+      }
+      widget.interactions
+          .observeThread(observationScope, widget.parent.id, data);
       // Show verified interactions immediately, even if author metadata is slow.
       setState(() {
         _interactions = data;
@@ -115,6 +128,7 @@ class _ThreadPageState extends State<ThreadPage> {
       final enriched = await _withParentProfile(data);
       if (!mounted ||
           generation != _loadGeneration ||
+          !widget.interactions.isEngagementScopeCurrent(observationScope) ||
           identical(enriched, data)) {
         return;
       }
@@ -149,7 +163,8 @@ class _ThreadPageState extends State<ThreadPage> {
           widget.interactions.relays,
           onPartial: (partial) {
             if (!mounted || generation != _engagementGeneration) return;
-            setState(() => _childEngagement = {..._childEngagement, ...partial});
+            setState(
+                () => _childEngagement = {..._childEngagement, ...partial});
           },
         );
         if (!mounted || generation != _engagementGeneration) return;
@@ -469,18 +484,29 @@ class _ThreadPageState extends State<ThreadPage> {
     final reposts = data?.reposts ?? const <NostrEvent>[];
     final quotes = data?.quotes ?? const <NostrEvent>[];
 
-    final parentEngagement = data != null
+    final observedParent = data != null
         ? NoteEngagement(
             replies: replies.length,
+            replyEventIds:
+                Set<String>.unmodifiable(replies.map((event) => event.id)),
             likes: likes.length,
+            likeAuthors:
+                Set<String>.unmodifiable(likes.map((event) => event.pubkey)),
             reposts: reposts.length,
             quotes: quotes.length,
+            quoteEventIds:
+                Set<String>.unmodifiable(quotes.map((event) => event.id)),
+            repostAuthors:
+                Set<String>.unmodifiable(reposts.map((event) => event.pubkey)),
             zapSats: data.totalZapSats,
             // Day-3 beta #7: name the verified zap senders on the parent
             // card too (receipts carry the kind-9734 sender pubkey).
             zapSenders: _zapSenders(data),
           )
         : null;
+
+    final parentEngagement =
+        reconcileEngagement(observedParent, widget.initialEngagement);
 
     return DefaultTabController(
       initialIndex: widget.initialTab,
@@ -489,6 +515,25 @@ class _ThreadPageState extends State<ThreadPage> {
         appBar: AppBar(
           title: const Text('Thread & Interactions'),
           actions: [
+            IconButton(
+              tooltip: 'Show original note',
+              icon: const Icon(Icons.vertical_align_top),
+              onPressed: () {
+                // NestedScrollView has independent outer/header and inner/tab
+                // positions. Reset both; a scrolled inner list otherwise keeps
+                // the original collapsed despite moving only the outer one.
+                final state = _nestedScroll.currentState;
+                if (state == null) return;
+                for (final position
+                    in state.innerController.positions.toList()) {
+                  position.jumpTo(position.minScrollExtent);
+                }
+                for (final position
+                    in state.outerController.positions.toList()) {
+                  position.jumpTo(position.minScrollExtent);
+                }
+              },
+            ),
             IconButton(
               tooltip: 'Refresh',
               onPressed: _loading ? null : _load,
@@ -512,6 +557,8 @@ class _ThreadPageState extends State<ThreadPage> {
                 children: [
                   Expanded(
                     child: NestedScrollView(
+                      key: _nestedScroll,
+                      controller: _threadScroll,
                       headerSliverBuilder: (context, _) => [
                         SliverToBoxAdapter(
                           child: Padding(

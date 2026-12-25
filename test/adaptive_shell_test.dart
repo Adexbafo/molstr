@@ -38,9 +38,12 @@ Future<void> _pumpAtSize(WidgetTester tester, Size size, Widget child) async {
 void main() {
   testWidgets('compact layout (<600dp) uses a bottom NavigationBar',
       (tester) async {
-    await _pumpAtSize(tester, const Size(480, 800), _shell(
-      onCompose: () {},
-    ));
+    await _pumpAtSize(
+        tester,
+        const Size(480, 800),
+        _shell(
+          onCompose: () {},
+        ));
 
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.byType(NavigationRail), findsNothing);
@@ -49,20 +52,25 @@ void main() {
 
   testWidgets('medium layout (600–840dp) uses a rail and no status pane',
       (tester) async {
-    await _pumpAtSize(tester, const Size(760, 800), _shell(
-      onCompose: () {},
-    ));
+    await _pumpAtSize(
+        tester,
+        const Size(760, 800),
+        _shell(
+          onCompose: () {},
+        ));
 
     expect(find.byType(NavigationRail), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
     expect(find.text('Status'), findsNothing);
   });
 
-  testWidgets('expanded layout (>=840dp) adds the status pane',
-      (tester) async {
-    await _pumpAtSize(tester, const Size(1100, 800), _shell(
-      onCompose: () {},
-    ));
+  testWidgets('expanded layout (>=840dp) adds the status pane', (tester) async {
+    await _pumpAtSize(
+        tester,
+        const Size(1100, 800),
+        _shell(
+          onCompose: () {},
+        ));
 
     expect(find.byType(NavigationRail), findsOneWidget);
     expect(find.text('Status'), findsOneWidget);
@@ -75,9 +83,12 @@ void main() {
   testWidgets(
       'compact bottom bar shows the six primary destinations, icons only',
       (tester) async {
-    await _pumpAtSize(tester, const Size(480, 800), _shell(
-      onCompose: () {},
-    ));
+    await _pumpAtSize(
+        tester,
+        const Size(480, 800),
+        _shell(
+          onCompose: () {},
+        ));
 
     expect(find.byType(NavigationDestination), findsNWidgets(6));
     // Day-3 beta #4: Games is a direct top-bar icon next to the Settings
@@ -104,23 +115,29 @@ void main() {
 
   testWidgets('privacy pill opens the inspector sheet on compact windows',
       (tester) async {
-    await _pumpAtSize(tester, const Size(480, 800), _shell(
-      onCompose: () {},
-    ));
+    await _pumpAtSize(
+        tester,
+        const Size(480, 800),
+        _shell(
+          onCompose: () {},
+        ));
 
     await tester.tap(find.text('Tor Off · 2'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Direct connection'), findsOneWidget);
+    expect(find.text('Tor off'), findsOneWidget);
     expect(find.text('Relays (2)'), findsOneWidget);
     expect(find.text('Relay settings'), findsOneWidget);
   });
 
   testWidgets('pressing N composes a new note', (tester) async {
     var composed = false;
-    await _pumpAtSize(tester, const Size(760, 800), _shell(
-      onCompose: () => composed = true,
-    ));
+    await _pumpAtSize(
+        tester,
+        const Size(760, 800),
+        _shell(
+          onCompose: () => composed = true,
+        ));
 
     await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
     await tester.pumpAndSettle();
@@ -151,9 +168,12 @@ void main() {
   });
 
   testWidgets('Escape on the shell itself is a safe no-op', (tester) async {
-    await _pumpAtSize(tester, const Size(760, 800), _shell(
-      onCompose: () {},
-    ));
+    await _pumpAtSize(
+        tester,
+        const Size(760, 800),
+        _shell(
+          onCompose: () {},
+        ));
 
     // Nothing is on the navigation stack above home: Esc must not throw or
     // navigate anywhere.

@@ -24,7 +24,7 @@ void main() {
     );
     expect(
       find.textContaining(
-        'Connected-wallet zaps and receipt totals remain disabled.',
+        'Connected-wallet zaps require explicit review and confirmation.',
       ),
       findsOneWidget,
     );

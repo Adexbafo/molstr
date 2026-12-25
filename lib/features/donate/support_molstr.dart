@@ -3,10 +3,12 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/payments/monero.dart';
+import '../../ui/payments/monero_sheet.dart';
 import '../../ui/theme/app_design_tokens.dart';
 import '../../ui/widgets/molstr_qr_box.dart';
 
-const molstrLightning = 'MolStr@rizful.com';
+const molstrLightning = 'molstrspt@rizful.com';
 const molstrMonero =
     '47MejNNfkM939AbAsaNMWX3Scf87G5LzLPoFfaDsV8oiLhyj3CrMxGDebVKN6JLz38aJJjucDr9fBUZAMtVknmGPGUZM6LX';
 const molstrGithub = 'https://github.com/Adexbafo/molstr';
@@ -27,6 +29,10 @@ class SupportMolStrPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final tokens = context.tokens;
+    final validMonero = isValidMoneroAddress(molstrMonero);
+    final moneroUri = validMonero
+        ? buildMoneroUri(address: molstrMonero, description: 'MolStr Donation')
+        : null;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Support MolStr')),
@@ -42,7 +48,8 @@ class SupportMolStrPage extends StatelessWidget {
                   'MolStr is free and open source. Donations support project '
                   'development. MolStr adds no donation fee; wallet, provider, '
                   'or network fees may apply.',
-                  style: textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
+                  style:
+                      textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
                 ),
                 const SizedBox(height: 20),
 
@@ -114,18 +121,22 @@ class SupportMolStrPage extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 16),
-                        Center(
-                          child: LayoutBuilder(
-                            builder: (context, constraints) => MolStrQrBox(
-                              data: 'monero:$molstrMonero',
-                              size: math.min(
-                                160.0,
-                                math.max(120.0, constraints.maxWidth - 24),
+                        if (moneroUri != null)
+                          Center(
+                            child: LayoutBuilder(
+                              builder: (context, constraints) => MolStrQrBox(
+                                data: moneroUri,
+                                size: math.min(
+                                  160.0,
+                                  math.max(120.0, constraints.maxWidth - 24),
+                                ),
                               ),
                             ),
                           ),
-                        ),
                         const SizedBox(height: 12),
+                        if (!validMonero)
+                          const Text(
+                              'Support address failed mainnet encoding/checksum validation. No payment link is offered.'),
                         SelectableText(
                           molstrMonero,
                           textAlign: TextAlign.center,
@@ -141,18 +152,23 @@ class SupportMolStrPage extends StatelessWidget {
                           runSpacing: 8,
                           children: [
                             OutlinedButton.icon(
-                              onPressed: () => _copy(context, molstrMonero),
+                              onPressed: validMonero
+                                  ? () => _copy(context, molstrMonero)
+                                  : null,
                               icon: const Icon(Icons.copy, size: 18),
                               label: const Text('Copy'),
                             ),
                             OutlinedButton.icon(
-                              onPressed: () => launchUrl(
-                                Uri.parse(
-                                    'monero:$molstrMonero?tx_description=MolStr%20Donation'),
-                                mode: LaunchMode.externalApplication,
-                              ),
+                              onPressed: validMonero
+                                  ? () => showMoneroSheet(
+                                        context: context,
+                                        recipientName: 'MolStr support',
+                                        moneroAddress: molstrMonero,
+                                        initialDescription: 'MolStr Donation',
+                                      )
+                                  : null,
                               icon: const Icon(Icons.open_in_new, size: 18),
-                              label: const Text('Open Wallet'),
+                              label: const Text('Review Monero donation'),
                             ),
                           ],
                         ),

@@ -33,8 +33,7 @@ void main() {
     });
 
     test('labels stay unique across all presets', () {
-      final labels =
-          MolStrPreset.values.map((p) => p.label).toSet();
+      final labels = MolStrPreset.values.map((p) => p.label).toSet();
       expect(labels.length, MolStrPreset.values.length);
       expect(MolStrPreset.system.label, 'Follow system');
     });

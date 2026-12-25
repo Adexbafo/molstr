@@ -2,11 +2,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/app_build_identity.dart';
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/interactions.dart';
 import '../../core/nostr/nip19.dart';
 import '../../core/nostr/relay_service.dart';
 import '../../core/nostr/user_relays.dart';
+import '../../core/nostr/account_relay_import.dart';
+import 'account_relay_import_dialog.dart';
 import '../../core/network/tor_proxy_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
@@ -17,20 +20,25 @@ import '../../core/notifications/system_notifier.dart';
 import '../profile/user_profile_page.dart';
 import '../donate/support_molstr.dart';
 import 'export_key_page.dart';
+import 'hybrid_backup_page.dart';
+import 'moderation_page.dart';
 import 'tor_proxy_settings_card.dart';
 import 'zap_verification_privacy_notice.dart';
+import 'manual_update_card.dart';
 
 /// Public profile supplied by the MolStr developer for private feedback.
 const molstrFeedbackNpub =
-    'npub1j6ema38etmt2dxyppllf2k9djxk2wq9024utqa0gwltsearg2zrq6jz8gn';
+    'npub1rl4wwdpx49fsxwy8u7j6vsa40jlk0n22j9da5ys5svrqjrmlpy2qggd78y';
 
 Future<String> _installedVersion() async {
   try {
     final info = await PackageInfo.fromPlatform();
-    if (info.version.isEmpty) return 'Version unavailable';
-    return info.buildNumber.isEmpty
-        ? info.version
-        : '${info.version} (build ${info.buildNumber})';
+    return AppBuildIdentity.current().describeInstalledBuild(
+      version: info.version,
+      buildNumber: info.buildNumber,
+      installedAppName: info.appName,
+      packageMetadata: info.packageName,
+    );
   } catch (_) {
     return 'Version unavailable';
   }
@@ -499,36 +507,68 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _syncAccountRelays() async {
     if (_syncingRelays) return;
     setState(() => _syncingRelays = true);
+    final generation = widget.identityService.mutationGeneration;
+    final routingGeneration = widget.torProxyService.routingGeneration;
+    final configured = List<String>.of(widget.relays);
+    bool unchanged() =>
+        mounted &&
+        !widget.identityService.isMutatingCredentials &&
+        generation == widget.identityService.mutationGeneration &&
+        routingGeneration == widget.torProxyService.routingGeneration &&
+        configured.length == widget.relays.length &&
+        configured.every(widget.relays.contains);
     try {
       final identity = await widget.identityService.currentIdentity();
       if (identity == null) throw StateError('Connect an account first.');
+      if (!unchanged()) {
+        throw StateError('Account or routing changed. Try again.');
+      }
       final service = UserRelayService(
         relayService: widget.relayService,
         identityService: widget.identityService,
         preferences: widget.preferences,
       );
-      final list = await service.fetchRelayList(
+      final report = await inspectAccountRelayImport(
+        service: widget.relayService,
         pubkey: identity.pubkey,
-        selectedRelays: widget.relays,
+        selected: configured,
+        directories: service.loadGlobalRelays(),
       );
       final current = await widget.identityService.currentIdentity();
-      if (current?.pubkey != identity.pubkey) {
-        throw StateError('Account changed during relay sync. Try again.');
-      }
-      if (list == null || list.isEmpty) {
+      if (!unchanged() || current?.pubkey != identity.pubkey) {
         throw StateError(
-            'No published relay list was found on reachable relays.');
+            'Account, relay settings or routing changed. Try again.');
       }
       if (!mounted) return;
-      await _applyRelayAdditions(
-          list.relaysForReading(), 'Import account relays');
+      final additions = report.list == null
+          ? <String>[]
+          : accountRelayAdditions(report.list!, configured);
+      final approved =
+          await showAccountRelayImportDialog(context, report, additions);
+      if (!approved || !mounted) return;
+      final afterApproval = await widget.identityService.currentIdentity();
+      if (!unchanged() || afterApproval?.pubkey != identity.pubkey) {
+        throw StateError(
+            'Account, relay settings or routing changed. Nothing was added.');
+      }
+      final merge = widget.onMergeRelays;
+      if (merge == null) {
+        throw StateError('Relay import is unavailable in this view.');
+      }
+      final count = await merge(additions);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(
+                'Added $count relay(s) on this device. Existing relays kept.')),
+      );
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
               content: Text(error is StateError
                   ? error.message
-                  : 'Could not sync account relays.')),
+                  : 'Could not import account relays. No success confirmed.')),
         );
       }
     } finally {
@@ -853,6 +893,18 @@ class _SettingsPageState extends State<SettingsPage> {
           child: Column(
             children: [
               ListTile(
+                leading: const Icon(Icons.enhanced_encryption_outlined),
+                title: const Text('Hybrid encrypted backup'),
+                subtitle: const Text(
+                    'Experimental offline local-key backup and recovery test'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) =>
+                      HybridBackupPage(identityService: widget.identityService),
+                )),
+              ),
+              const Divider(height: 1),
+              ListTile(
                 leading: const Icon(Icons.vpn_key_outlined),
                 title: const Text('Export private key'),
                 subtitle:
@@ -912,6 +964,25 @@ class _SettingsPageState extends State<SettingsPage> {
               : 'Not supported on this platform.',
         ),
         const SizedBox(height: 24),
+        ListTile(
+          leading: const Icon(Icons.block),
+          title: const Text('Muted & blocked'),
+          subtitle:
+              const Text('Manage muted users, notes and local user blocks'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => ModerationPage(
+              interactions: InteractionsScope.of(context) ??
+                  Interactions(
+                    identityService: widget.identityService,
+                    relayService: widget.relayService,
+                    relays: widget.relays,
+                    preferences: widget.preferences,
+                    canSign: true,
+                  ),
+            ),
+          )),
+        ),
         Text('Privacy', style: textTheme.headlineSmall),
         const SizedBox(height: 10),
         _SettingsToggleCard(
@@ -941,6 +1012,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       Text(snapshot.data ?? 'Checking installed version…'),
                 ),
               ),
+              const Divider(height: 1),
+              ManualUpdateCard(routing: widget.torProxyService),
               const Divider(height: 1),
               const ListTile(
                 leading: Icon(Icons.people_outline),

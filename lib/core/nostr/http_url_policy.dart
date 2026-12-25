@@ -265,6 +265,9 @@ class BoundedHttpResponse {
   String get bodyUtf8 => utf8.decode(bodyBytes, allowMalformed: true);
 }
 
+/// Diagnostic checkpoints, not proof of how many request bytes reached a host.
+enum BoundedHttpPhase { openingRequest, sendingRequest, readingResponse }
+
 /// Performs an outbound HTTP(S) request with:
 /// - `followRedirects = false` (blocks redirect-based SSRF / NIP-05 spoofing /
 ///   Authorization header forwarding),
@@ -280,6 +283,7 @@ Future<BoundedHttpResponse> fetchBoundedHttpBytes(
   Duration timeout = const Duration(seconds: 10),
   bool allowLoopbackHttp = false,
   HttpClient Function()? clientFactory,
+  void Function(BoundedHttpPhase phase)? onPhase,
 }) async {
   if (maxBytes <= 0) {
     throw const FormatException('Invalid HTTP response byte limit.');
@@ -323,12 +327,14 @@ Future<BoundedHttpResponse> fetchBoundedHttpBytes(
   try {
     return await (() async {
       checkRouting();
+      onPhase?.call(BoundedHttpPhase.openingRequest);
       final request = await client.openUrl(method.toUpperCase(), validatedUri);
       request.followRedirects = false;
       request.maxRedirects = 0;
       if (headers != null) {
         headers.forEach(request.headers.set);
       }
+      onPhase?.call(BoundedHttpPhase.sendingRequest);
       if (body != null && body.isNotEmpty) {
         request.contentLength = body.length;
         request.add(body);
@@ -336,6 +342,7 @@ Future<BoundedHttpResponse> fetchBoundedHttpBytes(
 
       final response = await request.close();
       checkRouting();
+      onPhase?.call(BoundedHttpPhase.readingResponse);
 
       if (response.contentLength > maxBytes) {
         throw const FormatException(

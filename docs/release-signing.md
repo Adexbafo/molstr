@@ -63,13 +63,17 @@ keytool -list -v -keystore "$HOME/molstr-release-key.jks" -alias molstr-release
 
 Compare the APK signing certificate's SHA-256 fingerprint with the certificate
 from the keystore. The fingerprint is public; the keystore and passwords are
-not. Test a release-signed APK on a device before distribution. A debug-signed
-beta and release-signed APK generally cannot update one another; an uninstall
-may be necessary. Securely back up any necessary account keys and app data
-before uninstalling. Never delete a user's only copy of their keys, and never
-uninstall an on-device build holding unbacked-up Nostr keys or payment-journal
-continuity state (`ZapNwcJournalContinuity`) merely to bypass a debug/release
-signature mismatch.
+not. Test a release-signed APK on a device before distribution. New debug/profile builds have distinct package IDs and labels; see
+[Android build channels](android-build-channels.md) for verified artifact export
+and the **legacy-debug transition gate**. Do not use the debug key for release.
+The existing legacy debug app may still occupy `com.rizful.molstr`; a differently
+signed release cannot ordinarily replace it. Keep it and its data untouched.
+Installing MolStr Dev creates a separate empty sandbox, not a migration.
+Identity export/reimport is not a complete backup of chats, attachment keys,
+settings or payment journals. Never uninstall an on-device build holding
+unbacked-up keys or payment-journal continuity (`ZapNwcJournalContinuity`) merely
+to bypass a signature mismatch. Full migration/restore and pending-payment
+reconciliation require a separate verified procedure before any removal.
 
 ## Native assets and SQLite packaging
 
@@ -83,17 +87,26 @@ signature mismatch.
   the bundle `lib/` directory (`$ORIGIN/lib`). Run `probeBolt11NativeRuntime()`
   in release smoke checks to confirm the native library loaded and passed
   positive, checksum-tampered, and high-S BOLT11 vectors.
-- **`sqlite3` (`zap_sqlite_library.dart`):** `pubspec.yaml` currently declares
-  `sqlite3: 2.9.4` without `sqlite3_flutter_libs`. On Linux, `zapSqlite` prefers
-  a registered `sqlite3_flutter_libs` symbol and otherwise loads
-  `libsqlite3.so.0` (falling back to `libsqlite3.so`). On Android, `zapSqlite`
-  overrides `OperatingSystem.android` with `openAndroidSqliteBundled` so it only
-  loads `libsqlite3.so` from the APK's verified native library namespace (and
-  never guesses paths from `/proc/self/cmdline` or `/system/lib*`). Until
-  `libsqlite3.so` is bundled into the Android APK (for example via a separately
-  reviewed `sqlite3_flutter_libs` dependency addition), `probeZapSqliteRuntime()`
-  will report `unavailable` on Android and SQLite-backed NWC journals remain
-  disabled in production.
+- **Experimental hybrid backup:** The same native asset now exports ML-KEM-768 +
+  X25519 / HKDF-SHA256 / AES-256-GCM entry points. Run
+  `probeHybridBackupRuntime()` and cross-device file recovery before release.
+  Diagnostics cover a public known-answer vector, round trip and tamper rejection,
+  not an independent audit or FIPS certification. Keep the secret recovery file
+  offline and separate. See `docs/quantum-security.md` for exact format/limitations.
+- **`sqlite3` (`zap_sqlite_library.dart`):** Dart remains pinned to
+  `sqlite3: 2.9.4`. Android now declares the exact Maven native AAR
+  `eu.simonbinder:sqlite3-native-library:3.52.0`, which supplies
+  `jni/{arm64-v8a,armeabi-v7a,x86_64}/libsqlite3.so`. No obsolete Flutter
+  packaging plugin is added. The verified download's SHA-256 was
+  `ff67b2bad158b93f660616d6cc1f8a73bfc6cb1e10dfdd9e682a05122571cb58`;
+  this is a review reference, not an enforced Gradle dependency-verification rule.
+  Before release, inspect each generated APK for its matching `libsqlite3.so`
+  and run Security Runtime Diagnostics on physical devices. Source-level
+  bundling is not proof that a particular APK loads successfully.
+  Linux retains its existing system `libsqlite3.so.0` / `libsqlite3.so` fallback.
+  Neither platform bypasses the native minimum-version and integrity probes.
+  Guarded NWC requires separate explicit journal and payment confirmation;
+  bundling alone is never authorization to enable spending.
 
 ## Zapstore
 
@@ -123,17 +136,25 @@ or establish Flathub compliance.
 
 ## Current beta safety limitations
 
-Zap receipt verification is temporarily unavailable: zap totals, senders and
-zap notifications are suppressed, not asserted to be zero. Connected-wallet
-zap payments are blocked pending the remaining safety, Android SQLite bundling,
-and real-device integration checks; Wallet NWC connections perform read-only
-status and balance checks only. External wallets may still be opened or sent a
-copied invoice after `ZapProviderHttpsLookup` and `inspectOutgoingZapInvoice`
-verify the callback transport, Bech32 checksum, Bitcoin mainnet network, exact
-millisatoshi amount, expiry, SHA-256 `description_hash` request commitment, and
-`molstr_bolt11` secp256k1 invoice signature. Those checks still do **not**
-authenticate the human payee or prove settlement, and Lightning addresses from
-relay metadata remain unauthenticated. Check the amount and any recipient
-information in the external wallet before confirming, and check wallet history
-before retrying an uncertain payment. A NIP-57 receipt, even after the planned
-checks, is a provider assertion and not independent proof of settlement.
+On-demand receipt verification is available only through **Verify zaps → Check
+receipts now**. The expiring badge is an authenticated provider-assertion
+subtotal, not independent settlement proof or a complete global total. Refresh
+replaces snapshots rather than adding them. Automatic totals and zap
+notifications remain disabled. Connected-wallet spending is opt-in through the
+separate review sheet, with native probes, context fences, permanent journal and
+final confirmation. Physical-device acceptance remains mandatory; merely bundling
+SQLite is not authorization to spend.
+
+External-wallet quotes use `ZapProviderHttpsLookup` and
+`inspectExternalWalletZapInvoice`. The strict `inspectOutgoingZapInvoice` helper
+also exists for request-committed outgoing preflight. Manual quotes classify
+request-committed, provider-proxied and standard LNURL payments; a proxied invoice
+without exact signed-request commitment is not exposed for handoff until the user
+acknowledges that limitation. All exposed invoices require mainnet, exact amount,
+expiry and native BOLT11 checks. Live handoff checks account and routing context
+and removes stale QR data. No automatic payment retry is added. These checks do
+not authenticate the human payee or prove settlement. Check the wallet amount,
+recipient information and history; do not retry an uncertain payment blindly.
+
+See `field-hardening-patch-status.md` for incomplete work and the precise
+validation boundaries of the current source checkpoint.

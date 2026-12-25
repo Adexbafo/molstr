@@ -596,10 +596,12 @@ void main() {
     fixedEpoch * 1000,
     isUtc: true,
   );
+  TestWidgetsFlutterBinding.ensureInitialized();
   HttpOverrides? savedHttpOverrides;
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
     savedHttpOverrides = HttpOverrides.current;
   });
 
@@ -608,7 +610,7 @@ void main() {
   });
 
   test(
-    'dark/unwired guard and production constructor: no other lib/ file imports coordinator and uninstalled TorProxyService or unsafe relays fail closed',
+    'explicit integration allowlist and production constructor and uninstalled TorProxyService or unsafe relays fail closed',
     () async {
       final libDir = Directory('lib');
       var coordinatorFileCount = 0;
@@ -621,16 +623,24 @@ void main() {
             coordinatorFileCount++;
             continue;
           }
+          if ({
+            'lib/core/payments/guarded_nwc_runtime.dart',
+            'lib/ui/payments/connected_zap_sheet.dart',
+          }.contains(normalized)) {
+            continue;
+          }
           final content = entity.readAsStringSync();
           expect(
             content,
             isNot(contains('zap_outgoing_payment_coordinator.dart')),
-            reason: '$normalized must not wire coordinator into app/UI yet',
+            reason:
+                '$normalized is outside the explicit coordinator integration allowlist',
           );
           expect(
             content,
             isNot(contains('OutgoingZapPaymentCoordinator')),
-            reason: '$normalized must not reference coordinator yet',
+            reason:
+                '$normalized must use the explicit guarded runtime, not create a payment coordinator',
           );
         }
       }
@@ -1489,6 +1499,7 @@ void main() {
         environmentProxy: (_) => 'DIRECT',
       );
 
+      Future<void> Function()? beforeReserveHook;
       Future<void> Function()? afterReserveHook;
       late final OutgoingZapPaymentCoordinator coordinator;
       coordinator = OutgoingZapPaymentCoordinator.forTesting(
@@ -1516,6 +1527,10 @@ void main() {
         ),
         providerLookup: httpsLookup,
         callbackLookup: httpsLookup,
+        beforeJournalReserveForTesting: () async {
+          final hook = beforeReserveHook;
+          if (hook != null) await hook();
+        },
         afterJournalReserveForTesting: () async {
           final hook = afterReserveHook;
           if (hook != null) await hook();
@@ -1552,7 +1567,8 @@ void main() {
       // Restore sender A, test A -> B -> A revision bump during signing.
       identity.activeSecretHex = _senderSecretA;
       identity.beforeSignReturn = () async {
-        coordinator.notifySignerChanged();
+        await identity.switchAccount(bip340.getPublicKey(_senderSecretB));
+        await identity.switchAccount(bip340.getPublicKey(_senderSecretA));
       };
       final bouncedSigner = await coordinator.execute(
         coordinator.issueAction(),
@@ -1594,6 +1610,28 @@ void main() {
         OutgoingZapStopReason.walletUnavailableOrChanged,
       );
       await nwcStore.saveEncryption(senderA, NwcEncryption.nip44V2);
+
+      // A different NwcStore instance mutating A -> B -> A still invalidates
+      // the production process-wide fence, even if final values look equal.
+      identity.beforeSignReturn = () async {
+        final other = NwcStore(secretStorage: _MemoryNwcSecretStorage());
+        await other.saveEncryption(senderA, NwcEncryption.nip04);
+        await other.saveEncryption(senderA, NwcEncryption.nip44V2);
+      };
+      final bouncedWallet = await coordinator.execute(
+        coordinator.issueAction(),
+        OutgoingZapPaymentRequest(
+          target: target,
+          configuredRelays: relays,
+          amountMsats: 21000,
+          expectedRecipientProfile: profile,
+        ),
+      );
+      expect(bouncedWallet.status,
+          OutgoingZapPaymentStatus.stoppedBeforeReservation);
+      expect(bouncedWallet.stopReason,
+          OutgoingZapStopReason.walletUnavailableOrChanged);
+      expect(walletRelay.socketsOpened, 0);
 
       // C. Tor routing generation bumps during external signing -> stops!
       identity.beforeSignReturn = () async {
@@ -1722,6 +1760,48 @@ void main() {
       expect(silentWallet.status, OutgoingZapPaymentStatus.unknownOutcome);
       expect(silentWallet.reservationCommitted, isTrue);
       expect(silentWallet.publicationAttempted, isTrue);
+      expect(walletRelay.publishedRequests, hasLength(2));
+
+      // H. An unavailable reserve acknowledgement cannot establish that no
+      // reservation committed (the worker may have lost its reply). Exercise
+      // the real reserve-unavailable path without any new production bypass:
+      // inject a sidecar only into this disposable test journal after open.
+      final journalPath =
+          resolveCanonicalZapNwcJournalPath(tempDir.path)!.databasePath;
+      final sidecar = File('$journalPath-wal');
+      beforeReserveHook = () async {
+        sidecar.writeAsStringSync('test-only unavailable reservation');
+      };
+      late OutgoingZapPaymentOutcome unavailableReservation;
+      final unavailableAction = coordinator.issueAction();
+      final unavailableRequest = OutgoingZapPaymentRequest(
+        target: target,
+        configuredRelays: relays,
+        amountMsats: 21000,
+        expectedRecipientProfile: profile,
+      );
+      try {
+        unavailableReservation = await coordinator.execute(
+          unavailableAction,
+          unavailableRequest,
+        );
+      } finally {
+        beforeReserveHook = null;
+        if (sidecar.existsSync()) sidecar.deleteSync();
+      }
+      expect(unavailableReservation.status,
+          OutgoingZapPaymentStatus.unknownOutcome);
+      // False means not confirmed, not proof that the worker did not commit.
+      expect(unavailableReservation.reservationCommitted, isFalse);
+      expect(unavailableReservation.publicationAttempted, isFalse);
+      expect(unavailableReservation.requiresWalletHistoryCheck, isTrue);
+      expect(walletRelay.publishedRequests, hasLength(2));
+      final callbacksBeforeReuse = invoiceCounter;
+      expect(
+          (await coordinator.execute(unavailableAction, unavailableRequest))
+              .status,
+          OutgoingZapPaymentStatus.alreadyUsed);
+      expect(invoiceCounter, callbacksBeforeReuse);
       expect(walletRelay.publishedRequests, hasLength(2));
     },
   );

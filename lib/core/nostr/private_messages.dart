@@ -14,6 +14,7 @@ import 'dart:math';
 import 'package:ndk/shared/nips/nip44/nip44.dart' as nip44;
 
 import 'nip19.dart';
+import 'encrypted_attachment.dart';
 import 'nostr_event.dart';
 import '../log.dart';
 import 'safe_json.dart';
@@ -61,6 +62,7 @@ class PrivateMessage {
     required this.content,
     required this.createdAt,
     required this.giftWrapId,
+    this.attachment,
   });
 
   /// Id of the unsigned chat message. The same for every copy.
@@ -77,6 +79,8 @@ class PrivateMessage {
 
   /// Id of the gift wrap this copy arrived in. Used to drop duplicates.
   final String giftWrapId;
+
+  final EncryptedAttachment? attachment;
 
   /// The other person in a one-to-one chat, seen from [myPubkey].
   String? partnerFor(String myPubkey) {
@@ -107,16 +111,18 @@ Map<String, dynamic> buildRumorJson({
   required String content,
   required int createdAt,
   String? replyToId,
+  EncryptedAttachment? attachment,
 }) {
   final sender = normalizePubkey(senderPubkey);
   final tags = <List<String>>[
     for (final recipient in recipients) ['p', normalizePubkey(recipient)],
     if (replyToId != null) ['e', replyToId, '', 'reply'],
+    ...?attachment?.tags,
   ];
   final id = NostrEvent.computeId(
     pubkey: sender,
     createdAt: createdAt,
-    kind: kChatMessageKind,
+    kind: attachment == null ? kChatMessageKind : 15,
     tags: tags,
     content: content,
   );
@@ -125,7 +131,7 @@ Map<String, dynamic> buildRumorJson({
     'id': id,
     'pubkey': sender,
     'created_at': createdAt,
-    'kind': kChatMessageKind,
+    'kind': attachment == null ? kChatMessageKind : 15,
     'tags': tags,
     'content': content,
   };
@@ -208,6 +214,7 @@ Future<List<NostrEvent>> wrapPrivateMessage({
   required List<String> recipients,
   required String content,
   String? replyToId,
+  EncryptedAttachment? attachment,
   int? nowSeconds,
 }) async {
   return _wrapPrivateMessage(
@@ -215,6 +222,7 @@ Future<List<NostrEvent>> wrapPrivateMessage({
     recipients: recipients,
     content: content,
     replyToId: replyToId,
+    attachment: attachment,
     nowSeconds: nowSeconds,
     encryptor: (plaintext, recipientPubkey) => nip44.Nip44.encryptMessage(
       plaintext,
@@ -244,6 +252,7 @@ Future<List<NostrEvent>> wrapPrivateMessageWithSigner({
   required Nip44Encryptor encryptor,
   required IdentityEventSigner signer,
   String? replyToId,
+  EncryptedAttachment? attachment,
   int? nowSeconds,
 }) {
   return _wrapPrivateMessage(
@@ -251,6 +260,7 @@ Future<List<NostrEvent>> wrapPrivateMessageWithSigner({
     recipients: recipients,
     content: content,
     replyToId: replyToId,
+    attachment: attachment,
     nowSeconds: nowSeconds,
     encryptor: encryptor,
     signer: signer,
@@ -264,6 +274,7 @@ Future<List<NostrEvent>> _wrapPrivateMessage({
   required Nip44Encryptor encryptor,
   required IdentityEventSigner signer,
   String? replyToId,
+  EncryptedAttachment? attachment,
   int? nowSeconds,
 }) async {
   final sender = normalizePubkey(senderPubkey);
@@ -292,6 +303,7 @@ Future<List<NostrEvent>> _wrapPrivateMessage({
     content: text,
     createdAt: now,
     replyToId: replyToId,
+    attachment: attachment,
   );
 
   final wraps = <NostrEvent>[];
@@ -387,7 +399,7 @@ Future<PrivateMessage?> _unwrapPrivateMessage({
     if (rumorId is! String ||
         rumorPubkey is! String ||
         rumorCreatedAt is! int ||
-        rumorKind != kChatMessageKind ||
+        (rumorKind != kChatMessageKind && rumorKind != 15) ||
         rumorContent is! String ||
         rumorTags == null) {
       return null;
@@ -402,11 +414,16 @@ Future<PrivateMessage?> _unwrapPrivateMessage({
     final expectedId = NostrEvent.computeId(
       pubkey: author,
       createdAt: rumorCreatedAt,
-      kind: kChatMessageKind,
+      kind: rumorKind as int,
       tags: rumorTags,
       content: rumorContent,
     );
     if (expectedId != rumorId) return null;
+
+    final attachment = rumorKind == 15
+        ? EncryptedAttachment.parse(rumorContent, rumorTags)
+        : null;
+    if (rumorKind == 15 && attachment == null) return null;
 
     return PrivateMessage(
       id: rumorId,
@@ -418,6 +435,7 @@ Future<PrivateMessage?> _unwrapPrivateMessage({
       content: rumorContent,
       createdAt: rumorCreatedAt,
       giftWrapId: giftWrap.id,
+      attachment: attachment,
     );
   } catch (error) {
     debugLog('MolStr: could not open private message ${giftWrap.id}: $error');

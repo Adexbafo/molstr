@@ -31,15 +31,13 @@ void main() {
       expect(tokens.statusSecure, const Color(0xFF059669));
     });
 
-    testWidgets('high contrast keeps a fully opaque border',
-        (tester) async {
+    testWidgets('high contrast keeps a fully opaque border', (tester) async {
       final theme = MolStrTheme.forPreset(MolStrPreset.highContrast);
       final tokens = theme.extension<AppDesignTokens>()!;
       expect(tokens.borderSubtle, Colors.white);
     });
 
-    testWidgets('mono token uses the bundled monospace family',
-        (tester) async {
+    testWidgets('mono token uses the bundled monospace family', (tester) async {
       final theme = MolStrTheme.forPreset(MolStrPreset.orchid);
       final tokens = theme.extension<AppDesignTokens>()!;
       expect(tokens.mono.fontFamily, 'JetBrains Mono');

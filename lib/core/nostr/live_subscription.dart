@@ -16,6 +16,11 @@ Duration reconnectDelay(int attempt) {
   return Duration(seconds: seconds);
 }
 
+// Keep the canonical validation unchanged, but never execute its expensive
+// work in a live socket callback on the UI isolate.
+NostrEvent? _verifyLiveEvent(Map<String, dynamic> json) =>
+    NostrEvent.fromJsonVerified(json);
+
 int _unixNow() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
 /// Gift wraps (kind 1059) for [pubkey]. NIP-59 backdates wrap timestamps by
@@ -65,8 +70,12 @@ class LiveSubscription {
   TorProxyService? _observedTorService;
   VoidCallback? _routingListener;
   bool _running = false;
+  Future<void>? _verificationTail;
 
   bool get isRunning => _running;
+
+  @visibleForTesting
+  bool get hasPendingVerification => _verificationTail != null;
 
   void start() {
     if (_running) return;
@@ -129,8 +138,14 @@ class LiveSubscription {
         Uri.parse(targetUrl),
       );
       _routedChannels[relay] = routed;
-      _subs[relay] = routed.channel.stream.listen(
-        (raw) => _handle(relay, routed, raw),
+      // asyncMap pauses this relay's delivery while its frame is processed.
+      // Together with the shared tail below, there is at most one verification
+      // worker per LiveSubscription and one admitted frame per relay stream.
+      _subs[relay] = routed.channel.stream
+          .asyncMap(
+              (raw) => _handle(relay, routed, torService, connectGen, raw))
+          .listen(
+        (_) {},
         onError: (_) {
           if (_routedChannels[relay] == routed) _scheduleReconnect(relay);
         },
@@ -158,11 +173,17 @@ class LiveSubscription {
     }
   }
 
-  void _handle(String relay, RoutedWebSocket routed, dynamic raw) {
-    if (raw is! String ||
-        !_running ||
-        _routedChannels[relay] != routed ||
-        !IngressLimits.acceptMessage(raw)) {
+  bool _owns(String relay, RoutedWebSocket routed) =>
+      _running && identical(_routedChannels[relay], routed);
+
+  Future<void> _handle(String relay, RoutedWebSocket routed,
+      TorProxyService? routing, int? generation, dynamic raw) async {
+    bool current() =>
+        _owns(relay, routed) &&
+        identical(routing, TorProxyService.activeInstalledService) &&
+        routing?.routingGeneration == generation;
+
+    if (raw is! String || !current() || !IngressLimits.acceptMessage(raw)) {
       return;
     }
     try {
@@ -178,13 +199,32 @@ class LiveSubscription {
         final id = json['id'];
         if (id is! String || _seenIds.contains(id)) return;
 
-        // Do not let an invalid event poison the deduplication set: another
-        // relay may subsequently deliver the authentic event with that ID.
-        final event = NostrEvent.fromJsonVerified(json);
-        if (event == null) return;
-        _seenIds.add(event.id);
-        if (_seenIds.length > 5000) _seenIds.remove(_seenIds.first);
-        onEvent(event, relay);
+        final previous = _verificationTail;
+        final finished = Completer<void>();
+        _verificationTail = finished.future;
+        try {
+          if (previous != null) await previous;
+          // A close/restart/routing change can retire a queued socket while
+          // another relay is being verified. Never start its obsolete work.
+          if (!current() || _seenIds.contains(id)) return;
+          final event = await compute(_verifyLiveEvent, json,
+              debugLabel: 'molstr-live-event-verification');
+          // Workers cannot be recalled. Admission is checked again before
+          // publishing any verified result to UI/unread observers.
+          if (event == null || !current() || _seenIds.contains(event.id)) {
+            return;
+          }
+          // Invalid deliveries never enter the deduplication set; an authentic
+          // event with the same claimed ID can still arrive from another relay.
+          _seenIds.add(event.id);
+          if (_seenIds.length > 5000) _seenIds.remove(_seenIds.first);
+          onEvent(event, relay);
+        } finally {
+          if (identical(_verificationTail, finished.future)) {
+            _verificationTail = null;
+          }
+          finished.complete(); // Failure/retirement must not poison the queue.
+        }
       } else if (message[0] == 'CLOSED') {
         onStatus?.call(relay, 'closed by relay');
       }

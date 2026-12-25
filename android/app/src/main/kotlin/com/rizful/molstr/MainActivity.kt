@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.view.WindowManager
+import android.widget.TextView
+import android.graphics.Typeface
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -18,6 +20,25 @@ class MainActivity : FlutterActivity() {
     private val identityChannel = "com.rizful.molstr/identity"
     private val amberRequestCode = 8614
     private var pendingAmberResult: MethodChannel.Result? = null
+    private var amberCompletionAfterResume: (() -> Unit)? = null
+
+    override fun onPostResume() {
+        super.onPostResume()
+        val completion = amberCompletionAfterResume
+        amberCompletionAfterResume = null
+        if (completion != null) {
+            // Post to the resumed window; never bypass Tor or retry a payment.
+            window.decorView.post { completion() }
+        }
+    }
+
+    override fun onDestroy() {
+        amberCompletionAfterResume = null
+        val pending = pendingAmberResult
+        pendingAmberResult = null
+        pending?.error("amber_interrupted", "Signer activity was interrupted.", null)
+        super.onDestroy()
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -38,12 +59,18 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, appearanceChannel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "getSystemFontBytes" -> {
+                        // A native TextView captures OEM/theme default overrides.
+                        val typeface = TextView(this).typeface ?: Typeface.DEFAULT
+                        Thread {
+                            val bytes = SystemFontBytes.read(typeface)
+                            runOnUiThread { result.success(bytes) }
+                        }.start()
+                    }
                     "getSystemFontFamily" -> {
-                        // Prefer user/OEM configured font family if exposed in
-                        // Settings.System; otherwise return "sans-serif", which
-                        // Skia/Android maps to the active system UI typeface
-                        // (including One UI, HyperOS, ColorOS, and custom ROMs)
-                        // rather than forcing stock Roboto.
+                        // Family-name fallback only. A Flutter alias does not
+                        // guarantee the OEM typeface; getSystemFontBytes is
+                        // preferred on API 31+ to register the actual font.
                         var detected: String? = null
                         for (key in listOf("font_family", "system_locales_font", "oem_font_family")) {
                             try {
@@ -231,22 +258,25 @@ class MainActivity : FlutterActivity() {
         if (requestCode != amberRequestCode) return
 
         val result = pendingAmberResult ?: return
-        pendingAmberResult = null
         if (resultCode != Activity.RESULT_OK) {
+            pendingAmberResult = null
             result.error("amber_failed", "Amber could not complete the request.", null)
             return
         }
         if (data?.getBooleanExtra("rejected", false) == true) {
+            pendingAmberResult = null
             result.error("amber_rejected", "The request was rejected in Amber.", null)
             return
         }
 
-        result.success(
-            mapOf(
-                "result" to data?.getStringExtra("result"),
-                "event" to data?.getStringExtra("event"),
-                "package" to data?.getStringExtra("package"),
-            ),
+        val response = mapOf(
+            "result" to data?.getStringExtra("result"),
+            "event" to data?.getStringExtra("event"),
+            "package" to data?.getStringExtra("package"),
         )
+        amberCompletionAfterResume = {
+            pendingAmberResult = null
+            result.success(response)
+        }
     }
 }

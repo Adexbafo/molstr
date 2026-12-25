@@ -10,8 +10,7 @@ void main() {
   final socketPath = Platform.environment['MOLSTR_SMOKE_SOCKET'];
   final token = Platform.environment['MOLSTR_SMOKE_TOKEN'];
   final phase = Platform.environment['MOLSTR_SMOKE_PHASE'];
-  final enabled =
-      Platform.isLinux &&
+  final enabled = Platform.isLinux &&
       socketPath != null &&
       token != null &&
       (phase == 'sender' || phase == 'observer');

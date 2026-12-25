@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/nostr/interactions.dart';
+import '../../core/nostr/identity_service.dart';
+import '../../core/nostr/nostr_lists.dart';
 import '../../core/nostr/nip19.dart';
 import '../../core/nostr/nostr_event.dart';
 import '../../core/nostr/note_engagement.dart';
@@ -83,6 +85,7 @@ class NoteCard extends StatelessWidget {
       MaterialPageRoute<void>(
         builder: (_) => ThreadPage(
           parent: event,
+          initialEngagement: engagement,
           showReplyContext: showReplyContext,
           parentProfile: profile,
           interactions: interactions,
@@ -235,7 +238,7 @@ class NoteCard extends StatelessWidget {
     final wotScore =
         InteractionsScope.of(context)?.wotSnapshot?.scoreFor(event.pubkey);
 
-    return GestureDetector(
+    final card = GestureDetector(
       onSecondaryTapUp: (details) =>
           _showContextMenu(context, details.globalPosition),
       child: Card(
@@ -309,13 +312,20 @@ class NoteCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Copy author npub',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () =>
-                          _copy(context, npub, 'Author npub copied.'),
-                      icon: const Icon(Icons.copy, size: 16),
-                    ),
+                    if (event.kind == 1)
+                      NoteActionBar(
+                        event: event,
+                        profile: profile,
+                        loadImages: loadImages,
+                        overflowOnly: true,
+                      )
+                    else
+                      IconButton(
+                        tooltip: 'Copy author npub',
+                        onPressed: () =>
+                            _copy(context, npub, 'Author npub copied.'),
+                        icon: const Icon(Icons.copy, size: 16),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -405,6 +415,7 @@ class NoteCard extends StatelessWidget {
                 ),
                 if (event.kind == 1)
                   NoteActionBar(
+                    showOverflow: false,
                     event: event,
                     profile: profile,
                     loadImages: loadImages,
@@ -418,6 +429,78 @@ class NoteCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+    return _ModerationGate(event: event, inThread: inThread, child: card);
+  }
+}
+
+class _ModerationGate extends StatelessWidget {
+  const _ModerationGate(
+      {required this.event, required this.inThread, required this.child});
+  final bool inThread;
+
+  Widget hidden(String message) => inThread
+      ? Padding(padding: const EdgeInsets.all(16), child: Text(message))
+      : const SizedBox.shrink();
+  final NostrEvent event;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final interactions = InteractionsScope.of(context);
+    if (interactions == null) return child;
+    final prefs = interactions.preferences;
+    final hasModeration = prefs.getKeys().any((key) =>
+        (key.startsWith('molstr.blocks.v1.') ||
+            key.startsWith('molstr.lists.v1.10000.')) &&
+        (prefs.getStringList(key)?.isNotEmpty ?? false));
+    if (!hasModeration) return child;
+    Widget forViewer(String? pubkey) {
+      if (pubkey == null) return child;
+      final lists = NostrListService(
+        identityService: interactions.identityService,
+        relayService: interactions.relayService,
+        preferences: prefs,
+      );
+      final blocked =
+          prefs.getStringList('molstr.blocks.v1.$pubkey') ?? const <String>[];
+      if (blocked.contains(event.pubkey) ||
+          lists
+              .cachedIds(pubkey, kMuteListKind, tagName: 'p')
+              .contains(event.pubkey) ||
+          lists.cachedIds(pubkey, kMuteListKind).contains(event.id)) {
+        return hidden('Note hidden by your moderation settings.');
+      }
+      return child;
+    }
+
+    final viewer = interactions.moderationViewer;
+    if (viewer != null) {
+      // Never replace all cards with zero-height widgets for a fresh storage
+      // Future on every scope rebuild. The shell already resolved this identity.
+      // Fail closed during an account transition; never borrow another viewer.
+      if (viewer.loading ||
+          interactions.identityService.isMutatingCredentials ||
+          viewer.generation !=
+              interactions.identityService.mutationGeneration) {
+        return hidden(
+            'Note hidden while the active account is being resolved.');
+      }
+      return forViewer(viewer.pubkey);
+    }
+
+    // Standalone/legacy scopes without a shell snapshot still fail closed
+    // while resolving identity. Production feed scopes use the sync path above.
+    return FutureBuilder<Identity?>(
+      future: interactions.identityService.currentIdentity(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done ||
+            snapshot.hasError) {
+          return hidden(
+              'Note hidden while the active account is being resolved.');
+        }
+        return forViewer(snapshot.data?.pubkey);
+      },
     );
   }
 }

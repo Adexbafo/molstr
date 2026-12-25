@@ -29,8 +29,16 @@ Future<void> signal(String value) async {
 }
 
 Future<void> pause(String mode) async {
-  await signal('ZAP_RECOVERY_READY:$mode');
-  await Completer<void>().future;
+  // An unresolved Future alone does not keep a standalone Dart VM alive.
+  // Keep this intentional crash boundary live until the parent kills us,
+  // including checkpoints before any loopback server/socket exists.
+  final keepAlive = Timer.periodic(const Duration(seconds: 1), (_) {});
+  try {
+    await signal('ZAP_RECOVERY_READY:$mode');
+    await Completer<void>().future;
+  } finally {
+    keepAlive.cancel();
+  }
 }
 
 Future<void> main(List<String> args) async {

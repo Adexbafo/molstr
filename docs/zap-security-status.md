@@ -1,3 +1,247 @@
+# Current receipt/display privacy increment on `21a64cc`
+
+The current source-only increment is based on
+`21a64cc4dd9edac0c1e767ef85ed93618857a436`. See
+[zap-receipt-privacy-checkpoint.md](zap-receipt-privacy-checkpoint.md) for
+irreversible observed-context retirement, pending-provider capacity tracking,
+public-request-key attribution limits, validation and retained deployment gates.
+No rebuild/install, real payment, credential/data migration, journal reset,
+validation relaxation or automatic feature enablement is included. Earlier
+checkpoint entries below are historical; do not reapply their patches here.
+
+---
+
+# Current NWC connection/read-lifetime increment on `85049fd`
+
+The current source-only increment is based on
+`85049fdf084b5669261965a80e0126ef40604127`. See
+[nwc-connection-lifetime-checkpoint.md](nwc-connection-lifetime-checkpoint.md)
+for credential-safe status display, advertised capability versus permission,
+bounded/cancellable reads, socket cleanup, validation and retained revocation
+limits. No rebuild/install, real payment, credential migration, journal reset,
+schema change or feature-enablement approval is included. Previous checkpoint
+entries below are historical; do not reapply their patches on this base.
+
+---
+
+# Current wallet authorization increment on `85b11dd`
+
+The current source-only increment is based on
+`85b11ddf8196910c648c6ef557c917e10181679c` and is described in
+[wallet-authorization-reservation-checkpoint.md](wallet-authorization-reservation-checkpoint.md).
+It preserves connected-mode retirement across parent rebuilds and treats an
+unavailable reservation acknowledgement as uncertain. No rebuild/install,
+real payment, data/schema change, journal reset or feature-enablement approval
+is included. Earlier checkpoint entries below are historical; do not reapply
+previous patches already committed in this base.
+
+---
+
+# Current combined increment on `633cce5`
+
+The current source-only delta is based on
+`633cce55ccec4757161b94dfef37d9d3db696251`, which already contains the user's
+UI overhaul, restored Dev ribbon and Messages account-lifetime correction.
+See [wallet-zap-display-checkpoint.md](wallet-zap-display-checkpoint.md) for the
+combined wallet/receipt-display and relay-health/privacy-wording scope, current
+validation limits and deferred build gates. This supersedes older base-relative
+instructions below. Apply the new combined patch once, never the old wallet
+patch on top. No rebuild, data reset or real payment is included.
+
+---
+
+# Wallet/display source batch on `2d664e6`
+
+See [wallet-zap-display-checkpoint.md](wallet-zap-display-checkpoint.md) for the
+current source-only increment and its validation/rebuild gates. Both wallet
+paths remain explicit: external invoice context now survives as a frozen review
+snapshot, and the connected runtime also rejects relay-service replacement.
+
+The per-note verification control now displays overlapping **public request-key
+avatar placeholders plus an observed sats subtotal**, only after the explicit
+receipt check. No sender profile/photo lookup, automatic feed-wide provider
+check, persistent total, payment-response-derived badge or zap notification is
+enabled. Receipt checks are also scoped to account/configured relays and expire
+on inactive-only focus loss. The historical sections below must not be read as
+instructions to bypass these gates or simply flip an old disabled feature flag.
+
+# Current checkpoint: explicit, expiring receipt checks
+
+The current integration is `ZapReceiptSession` and the per-note
+`VerifiedZapButton`. It requires a second explicit **Check receipts now** action
+after a privacy notice. It uses the strict relay adapter, latest observed signed
+profile selection, pinned provider resolver, native BOLT11/NIP-57 workflow and
+single-snapshot deduplication. Provider assertions are not settlement proof or
+complete global totals. Conflicts are excluded; refreshing replaces the previous
+subtotal. There is no persisted running total, automatic provider enrollment,
+notification authority or payment authority.
+
+Capacity is shared and held through cancellation until underlying work settles.
+Routing/background/cancellation/disposal invalidates evidence, and badges expire
+within two minutes or sooner on resolver invalidation. No receipt-supplied URL
+is followed. Legacy `validateZapReceipt` still returns null; old tally/watch paths
+must not be revived to bypass this manual verification boundary.
+
+External-wallet invoices have account/route/expiry handoff guards and explicit
+acknowledgment before exposing provider-proxied, non-request-committed invoices.
+No automatic wallet launch retry or spending fallback is added.
+
+## Connected-wallet review context
+
+`ConnectedZapSheet` retires the entire sheet's consent when its target,
+identity service, relay service, routing service or configured relay list is
+replaced. The relay-list snapshot also catches in-place mutations, including
+queued callbacks before a parent rebuild. Returning to the original context
+does not re-arm a retired sheet. Route notifications retire consent and the
+route listener is transferred/removed with widget replacement/disposal.
+
+Preparation captures the target, relay list and services before asynchronous
+work. Existing generation/account/wallet/foreground/timeout checks additionally
+bind to that snapshot, rather than rereading replacement widget services.
+Late results/errors from retired context do not overwrite the retirement
+notice or appear as a new recipient's outcome. The sheet initializes its
+foreground state from the lifecycle already observed at mount.
+
+These are UI consent/scope fences, not a replacement for the process-wide
+coordinator, permanent attempt reservations or continuity anchor. Cancellation
+cannot undo a wallet request already published; backend classification continues
+under existing rules. The retired sheet cannot repeat the attempt, and the
+user is directed to the original wallet history. No new permission, spending
+fallback, automatic retry, journal reset, cryptographic change or settlement
+claim is introduced. Amber focus handling is unchanged: non-resumed signing
+activity is not blanket-cancelled. Network/signer work already started may
+finish; this increment does not promise transactional rollback across services.
+
+## External Lightning acquisition context
+
+`ZapSheet` snapshots the identity service, credential mutation generation,
+recipient, note, relay list and transport context before its first account read.
+It checks that context after asynchronous account reads and at acquisition
+stages. Discovery from an obsolete context cannot open a new signer; a signed
+result completed after credential mutation (including A→B→A), sender, recipient,
+relay or routing changes is not sent to the invoice provider. Account reads and
+signing stay bound to the captured identity service, not a replacement widget's
+service. The shared acquisition helper also rechecks cancellation/routing after
+its post-sign account read, before entering the callback stage.
+
+No automatic retry is added. When these guards detect obsolete context, the
+sheet requires a deliberate fresh request. Parent replacement/disposal still
+retires the request using the existing cancellation path. Signing already
+started may finish, and network requests already sent cannot be recalled; late
+results are discarded rather than reused. This is not a transaction across
+account, signer and provider, or a payment/settlement or duplicate-payment
+proof. Sender reads without an identity mutation notification cannot observe an
+unreported change away and back between reads; credential generation guards
+cover mutations reported by `IdentityService`.
+
+Focus loss alone does not cancel loading/signing: Amber activity transitions
+remain supported, with the existing foreground-only invoice display gate.
+Support's Lightning address remains QR/copy-only; no launch action is added.
+Connected-wallet payments, receipt rules, invoice validation and cryptographic
+implementations are unchanged. Regression coverage uses fixture identities,
+loopback/mock providers and injected launches, not live payments or hardware
+signer acceptance.
+
+## External Lightning wallet handoff
+
+`ZapSheet` now requires a separate **Open external Lightning wallet?** confirmation
+before platform dispatch. The scrollable review snapshots the recipient name,
+Lightning address, public key, optional note ID, exact sats amount, commitment
+category and full verified invoice. It explains that the external wallet is
+outside MolStr's Tor routing and that opening it is not payment confirmation.
+Recipient identity and fees must still be independently checked in that wallet.
+Provider-proxied invoices still require the existing explicit acknowledgment;
+confirmation does not upgrade them to request-committed invoices or connected-
+wallet authority. Standard tips do not promise a Nostr zap receipt.
+
+The displayed invoice is tied to the sender's credential mutation generation,
+including pending mutations and A→B→A changes, as well as existing account,
+routing and expiry checks. After confirmation, the same immutable handoff and
+current account/context are rechecked after asynchronous reads and immediately
+before the platform call. Queued launch/copy callbacks cannot use a replacement
+handoff, even if its invoice text is identical. Recipient/view/service changes
+invalidate undispatched invoice context; lifecycle interruptions at any observed
+non-resumed state, including inactive-only, retire a displayed invoice and its
+pending confirmation authority. An already-open review may still show its
+captured invoice text until dismissed; it is not renewed authority, and the
+post-dialog checks reject dispatch from an invalidated context.
+
+Loading/signing is not blanket-cancelled on focus loss, since Amber can open an
+activity. A signer interruption returning to resumed before quote completion can
+continue; a quote completing while MolStr is non-foreground is not exposed and
+is not silently revived on return. Existing provider requests may still finish;
+this is a manual-presentation/dispatch gate, not a promise to cancel every
+background HTTP/signing operation. Amber/Orbot timing still needs device testing.
+
+A sheet owns **at most one platform launch attempt**, consumed before dispatch
+whether the launcher returns true, false or throws. Its invoice QR/text/copy and
+further request/connected-wallet actions disappear, the local invoice timer is
+cancelled, and it remains terminal across parent updates and lifecycle events.
+A persistent message says payment is unconfirmed and to check wallet history
+before closing and deliberately starting another request. Cancel before launch
+is inert and does not consume the invoice or request another one. Stale launch
+completion notices are not attributed to changed/disposed context. Clipboard
+failures are handled without wallet launch; a write already handed to the
+platform cannot be recalled, but queued stale writes are rejected.
+
+This is a **local sheet-instance safeguard**, not a durable/global duplicate-
+payment journal. Copying/scanning an invoice, reopening a new sheet or actions
+in another app are outside the one-shot launch guard. MolStr does not know
+whether an external payment occurred. No automatic retry, settlement badge,
+provider polling, spending fallback, new invoice-validation algorithm or extra
+NWC permission is added. The connected-wallet coordinator and its permanent
+journal are unchanged. Tests use existing public invoice/request fixtures,
+injected launch functions and mocked clipboard operations; they do not launch
+a real wallet or authorize payment.
+
+## Explicit connected-wallet integration
+
+`ConnectedZapSheet` is the only spending UI. It is separate from external invoice
+display, collects explicit privacy/no-retry consent, opens the existing permanent
+journal (or offers confirmed first-install provisioning), and fetches a signed
+recipient profile before final amount/address/wallet confirmation. It passes the
+exact expected profile and sender to the coordinator; the coordinator must
+reconfirm that profile on its own bounded relay snapshot before paying.
+
+`GuardedNwcRuntime` retains one process-wide coordinator/capacity domain. Reopening
+a sheet does not free unsettled capacity or reset retained profile observations.
+`IdentityService` and **all** `NwcStore` instances now bump process-wide credential
+fences synchronously before mutation and on completion/failure. The coordinator
+checks both pending mutations and generations, including after signing and at the
+publication boundary. A→B→A cannot resurrect authority. Replacing the runtime's
+identity/routing objects fails closed until restart.
+
+Only exact-request-committed invoices pass the connected path. Rizful's upstream
+provider-proxied invoices may work in the acknowledged manual flow while being
+intentionally rejected here. A permanent journal reservation precedes attempted
+wallet publication. No retry, missing-store recreation or reset UI is provided.
+Cancellation/closing after reservation is classified conservatively as unknown;
+backgrounding during an already-confirmed signer prompt may still complete the
+single confirmed attempt. A matching authenticated wallet preimage is an observed
+wallet assertion, not an automatic badge or independent settlement proof.
+
+`ZapRecoveryPage` performs installation-wide local journal lookup through an
+independent read-only reader, without requiring a signer, connected wallet,
+routing service or payment-runtime initialization. Results identify their exact
+reviewed hash and originally recorded wallet; edits, focus interruption and
+stale caller contexts cannot restore an earlier view. Clear view never clears
+reservations or continuity state. See [recovery read safety](zap-recovery-read-safety.md).
+Found and absent rows never authorize retries. Android SQLite,
+secure storage, Amber/Orbot lifecycle and hardware behavior must still pass
+physical-device acceptance before release. Local continuity anchors cannot detect
+rollback of both stores or an older valid same-anchor journal.
+
+See [field-hardening-patch-status.md](field-hardening-patch-status.md) for validation
+and remaining device/release gates. This is not an independent security audit.
+
+---
+
+## Historical slice notes (not current release claims)
+
+All sections below are retained implementation history. Statements that the
+receipt UI/coordinator are unwired or NWC payments are disabled are superseded
+by the current integration above; automatic totals/notifications stay disabled.
+
 # Zap safety: temporary fail-closed mitigation
 
 This is not the planned final zap verification implementation. The current

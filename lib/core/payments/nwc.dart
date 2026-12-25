@@ -56,8 +56,12 @@ class NwcConnection {
         'Connection string must contain one 64-character hex secret.',
       );
     }
+    final configuredRelays = parsed.queryParametersAll['relay'] ?? const [];
+    if (configuredRelays.length > _kMaxPaymentRelays) {
+      throw const FormatException('Use at most eight wallet relays.');
+    }
     final relays = <String>[];
-    for (final relay in parsed.queryParametersAll['relay'] ?? const []) {
+    for (final relay in configuredRelays) {
       final relayUri = Uri.tryParse(relay.trim());
       if (relayUri == null ||
           relayUri.scheme.toLowerCase() != 'wss' ||
@@ -74,7 +78,7 @@ class NwcConnection {
     }
     return NwcConnection(
       walletPubkey: wallet,
-      relays: relays,
+      relays: List<String>.unmodifiable(relays),
       secret: secrets.first,
     );
   }
@@ -174,8 +178,8 @@ Future<NwcResponse?> parseNwcResponse({
       errorCode: errorCode,
       errorMessage: errorMessage,
     );
-  } catch (e) {
-    debugLog('MolStr: could not parse NWC response: $e');
+  } catch (_) {
+    debugLog('MolStr: could not parse NWC response.');
     return null;
   }
 }
@@ -185,6 +189,7 @@ Future<NwcResponse?> parseNwcResponse({
 /// an encrypted wallet request.
 enum NwcInfoProbeStatus {
   found,
+  cancelled,
   connectionFailed,
   subscriptionClosed,
   timedOut,
@@ -199,12 +204,47 @@ class NwcInfoProbeResult {
 }
 
 /// Query the signed service-info event. This is not an encrypted get_info
-/// response and must not be presented as proof that the wallet works.
+/// response and must not be presented as proof that the wallet works. One
+/// overall deadline covers handshake and response on at most eight relays.
+/// Cancellation retires local reads only; it never revokes a wallet credential.
 Future<NwcInfoProbeResult> probeWalletInfo({
   required NwcConnection connection,
   Duration timeout = const Duration(seconds: 10),
+  NwcPublicationControl? publicationControl,
 }) async {
+  final control = publicationControl ?? NwcPublicationControl();
+  if (!control._claim() || control.isCancelled) {
+    return const NwcInfoProbeResult(NwcInfoProbeStatus.cancelled);
+  }
+  if (timeout <= Duration.zero ||
+      timeout > const Duration(seconds: 30) ||
+      connection.relays.isEmpty ||
+      connection.relays.length > _kMaxPaymentRelays) {
+    return const NwcInfoProbeResult(NwcInfoProbeStatus.invalidInfoEvent);
+  }
+  final relays = List<String>.unmodifiable(connection.relays.toSet());
+  final walletPubkey = connection.walletPubkey.toLowerCase();
+  final route = TorProxyService.activeInstalledService;
+  final generation = route?.routingGeneration;
+  bool routeCurrent() =>
+      identical(route, TorProxyService.activeInstalledService) &&
+      generation == route?.routingGeneration;
+  void routeChanged() {
+    if (!routeCurrent()) control.cancel();
+  }
+
+  route?.addRoutingListener(routeChanged);
+  var timedOut = false;
+  final deadline = Timer(timeout, () {
+    if (!control.isCancelled) {
+      timedOut = true;
+      control.cancel();
+    }
+  });
+  NwcInfoProbeResult stopped() => NwcInfoProbeResult(
+      timedOut ? NwcInfoProbeStatus.timedOut : NwcInfoProbeStatus.cancelled);
   Future<NwcInfoProbeResult> query(String relay) async {
+    RoutedWebSocket? socket;
     WebSocketChannel? channel;
     StreamSubscription<dynamic>? subscription;
     var connected = false;
@@ -216,8 +256,18 @@ Future<NwcInfoProbeResult> probeWalletInfo({
     }
 
     try {
-      channel = TorProxyService.connectInstalledWebSocket(Uri.parse(relay));
-      await channel.ready.timeout(timeout);
+      if (control.isCancelled || !routeCurrent()) return stopped();
+      socket = TorProxyService.connectInstalledCancellableWebSocket(
+          Uri.parse(relay));
+      channel = socket.channel;
+      final ready = await Future.any<bool>([
+        channel.ready.then((_) => true, onError: (Object _) => false),
+        control._cancelled.future.then((_) => false),
+      ]);
+      if (control.isCancelled || !routeCurrent()) return stopped();
+      if (!ready) {
+        return const NwcInfoProbeResult(NwcInfoProbeStatus.connectionFailed);
+      }
       connected = true;
       subscription = channel.stream.listen((raw) {
         if (raw is! String || !IngressLimits.acceptMessage(raw)) return;
@@ -234,7 +284,7 @@ Future<NwcInfoProbeResult> probeWalletInfo({
           final event = NostrEvent.fromJsonVerified(rawEvent);
           if (event == null ||
               event.kind != kNwcInfoKind ||
-              event.pubkey != connection.walletPubkey.toLowerCase()) {
+              event.pubkey != walletPubkey) {
             invalid = true;
             return;
           }
@@ -258,42 +308,53 @@ Future<NwcInfoProbeResult> probeWalletInfo({
         subId,
         {
           'kinds': [kNwcInfoKind],
-          'authors': [connection.walletPubkey],
+          'authors': [walletPubkey],
           'limit': 1,
         }
       ]));
-      return await done.future.timeout(timeout,
-          onTimeout: () =>
-              const NwcInfoProbeResult(NwcInfoProbeStatus.timedOut));
+      final result = await Future.any<NwcInfoProbeResult>([
+        done.future,
+        control._cancelled.future.then((_) => stopped()),
+      ]);
+      return control.isCancelled || !routeCurrent() ? stopped() : result;
     } catch (_) {
       return NwcInfoProbeResult(connected
           ? NwcInfoProbeStatus.timedOut
           : NwcInfoProbeStatus.connectionFailed);
     } finally {
-      await subscription?.cancel();
       if (channel != null) {
         try {
           channel.sink.add(jsonEncode(['CLOSE', subId]));
         } catch (_) {}
         unawaited(channel.sink.close().catchError((_) {}));
       }
+      socket?.abort();
+      await subscription?.cancel();
     }
   }
 
-  final results = await Future.wait(connection.relays.toSet().map(query));
-  for (final status in [
-    NwcInfoProbeStatus.found,
-    NwcInfoProbeStatus.invalidInfoEvent,
-    NwcInfoProbeStatus.noInfoEvent,
-    NwcInfoProbeStatus.subscriptionClosed,
-    NwcInfoProbeStatus.timedOut,
-    NwcInfoProbeStatus.connectionFailed
-  ]) {
-    for (final result in results) {
-      if (result.status == status) return result;
+  try {
+    final results = await Future.wait(relays.map(query));
+    // A slow peer must not erase info already observed on another relay.
+    // Explicit cancellation/context retirement still discards every result.
+    if ((!timedOut && control.isCancelled) || !routeCurrent()) return stopped();
+    for (final status in [
+      NwcInfoProbeStatus.found,
+      NwcInfoProbeStatus.invalidInfoEvent,
+      NwcInfoProbeStatus.noInfoEvent,
+      NwcInfoProbeStatus.subscriptionClosed,
+      NwcInfoProbeStatus.timedOut,
+      NwcInfoProbeStatus.connectionFailed
+    ]) {
+      for (final result in results) {
+        if (result.status == status) return result;
+      }
     }
+    return const NwcInfoProbeResult(NwcInfoProbeStatus.connectionFailed);
+  } finally {
+    deadline.cancel();
+    route?.removeRoutingListener(routeChanged);
   }
-  return const NwcInfoProbeResult(NwcInfoProbeStatus.connectionFailed);
 }
 
 Future<String?> fetchWalletInfo({
@@ -544,6 +605,11 @@ class NwcRelayRoute {
 class _NwcSocketConnection {
   _NwcSocketConnection(this.channel, this._abort);
 
+  factory _NwcSocketConnection.installed(Uri uri) {
+    final routed = TorProxyService.connectInstalledCancellableWebSocket(uri);
+    return _NwcSocketConnection(routed.channel, routed.abort);
+  }
+
   final WebSocketChannel channel;
   final void Function() _abort;
   bool upgraded = false;
@@ -624,6 +690,9 @@ Future<NwcResponse?> sendNwcRequest({
     throw const NwcRequestCancelledBeforePublication();
   }
   final uniqueRelays = connection.relays.toSet();
+  if (uniqueRelays.isEmpty || uniqueRelays.length > _kMaxPaymentRelays) {
+    throw ArgumentError('Use between one and eight wallet relays.');
+  }
   if (relayRoute != null) {
     if (!relayRoute._isCurrentlyValid() ||
         !uniqueRelays.every(relayRoute._isApprovedRelayUrl)) {
@@ -727,10 +796,7 @@ Future<NwcResponse?> sendNwcRequest({
         final uri = Uri.parse(relay);
         conn = relayRoute != null
             ? relayRoute._connect(uri)
-            : _NwcSocketConnection(
-                TorProxyService.connectInstalledWebSocket(uri),
-                () {},
-              );
+            : _NwcSocketConnection.installed(uri);
         activeConnections.add(conn);
         final readyFuture = conn.channel.ready.then<bool>(
           (_) => true,
@@ -945,6 +1011,7 @@ Future<NwcResponse?> walletGetInfo({
   required RelayService relayService,
   NwcEncryption encryption = NwcEncryption.nip44V2,
   NwcRelayRoute? relayRoute,
+  NwcPublicationControl? publicationControl,
 }) {
   return sendNwcRequest(
     connection: connection,
@@ -952,6 +1019,7 @@ Future<NwcResponse?> walletGetInfo({
     method: 'get_info',
     encryption: encryption,
     relayRoute: relayRoute,
+    publicationControl: publicationControl,
   );
 }
 
@@ -960,6 +1028,7 @@ Future<NwcResponse?> walletGetBalance({
   required RelayService relayService,
   NwcEncryption encryption = NwcEncryption.nip44V2,
   NwcRelayRoute? relayRoute,
+  NwcPublicationControl? publicationControl,
 }) {
   return sendNwcRequest(
     connection: connection,
@@ -967,5 +1036,6 @@ Future<NwcResponse?> walletGetBalance({
     method: 'get_balance',
     encryption: encryption,
     relayRoute: relayRoute,
+    publicationControl: publicationControl,
   );
 }

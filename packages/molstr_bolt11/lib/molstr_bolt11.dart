@@ -6,6 +6,7 @@ import 'package:ffi/ffi.dart';
 import 'src/bolt11_native.dart';
 
 export 'src/cargo_build_args.dart';
+export 'src/hybrid_backup.dart';
 
 /// Known-answer BOLT11 vectors used by [probeBolt11NativeRuntime] to confirm
 /// the bundled Rust `lightning-invoice` + `secp256k1` native asset is loaded

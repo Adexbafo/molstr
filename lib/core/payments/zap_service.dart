@@ -767,6 +767,9 @@ Future<ExternalWalletZapQuote> acquireExternalWalletZapQuote({
     ensureCurrent();
 
     final postSignSenderRaw = await readActiveSenderPubkey();
+    // The account read can itself yield through a route change or cancellation.
+    // Gate the callback stage before handing signed data to a provider.
+    ensureCurrent();
     final postSignSender = postSignSenderRaw?.trim().toLowerCase();
     if (postSignSender != initialSender ||
         zapRequest.pubkey.toLowerCase() != initialSender) {

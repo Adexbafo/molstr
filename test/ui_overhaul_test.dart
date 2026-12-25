@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:bip340/bip340.dart' as bip340;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:molstr/core/app_build_identity.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -27,6 +29,7 @@ import 'package:molstr/features/wallet/wallet_page.dart';
 import 'package:molstr/ui/shell/adaptive_shell.dart';
 import 'package:molstr/ui/theme/app_design_tokens.dart';
 import 'package:molstr/ui/theme/app_theme.dart';
+import 'package:molstr/ui/widgets/molstr_qr_box.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _MemorySecureStorage extends FlutterSecureStorage {
@@ -81,6 +84,13 @@ class _FakeRelayService extends RelayService {
 
   final List<NostrEvent> events;
   final FeedResult? feedResult;
+
+  @override
+  Future<RelayQueryResult> queryTrendingEvents(List<String> relays) =>
+      queryEvents({
+        'kinds': [1],
+        'limit': 24
+      }, relays);
 
   @override
   Future<RelayQueryResult> queryEvents(
@@ -245,7 +255,7 @@ void main() {
     );
 
     expect(find.byType(NavigationRail), findsOneWidget);
-    expect(find.text('Tor active'), findsOneWidget);
+    expect(find.text('Tor enabled'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -285,6 +295,72 @@ void main() {
     expect(find.text('Edit'), findsOneWidget);
     expect(find.text('Remove'), findsOneWidget);
     expect(find.text(sampleMonero), findsOneWidget);
+    expect(tester.widget<MolStrQrBox>(find.byType(MolStrQrBox)).data,
+        sampleMonero);
+    expect(
+        tester
+            .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Copy'))
+            .onPressed,
+        isNotNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'invalid saved Monero address remains editable but has no QR or enabled copy',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final kind0 = NostrEvent.sign(
+      privateKeyHex: priv,
+      kind: 0,
+      content: jsonEncode({'name': 'Alice', 'monero_address': '4${'A' * 94}'}),
+      createdAt: 1700000000,
+    );
+    final relayService = _FakeRelayService(preferences: prefs, events: [kind0]);
+    final idService = IdentityService(
+      storage: _MemorySecureStorage({
+        'molstr.active.pubkey': pubkey,
+        'molstr.nsec.$pubkey': priv,
+      }),
+    );
+
+    await _pumpAt(
+      tester,
+      const Size(320, 640),
+      textScale: 1.24,
+      Scaffold(
+        body: MoneroWalletSection(
+          identityService: idService,
+          relayService: relayService,
+          relays: const ['wss://relay.example'],
+        ),
+      ),
+    );
+
+    expect(find.text('Copy'), findsOneWidget);
+    expect(find.text('Edit'), findsOneWidget);
+    expect(find.text('Remove'), findsOneWidget);
+    expect(find.text('4${'A' * 94}'), findsOneWidget);
+    expect(find.textContaining('Saved address failed'), findsOneWidget);
+    expect(find.byType(MolStrQrBox), findsNothing);
+    expect(
+        tester
+            .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Copy'))
+            .onPressed,
+        isNull);
+    expect(
+        tester
+            .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Edit'))
+            .onPressed,
+        isNotNull);
+    expect(
+        tester
+            .widget<OutlinedButton>(
+                find.widgetWithText(OutlinedButton, 'Remove'))
+            .onPressed,
+        isNotNull);
+    // Reading/rendering must not rewrite the profile supplied by the relay.
+    expect(jsonDecode(kind0.content)['monero_address'], '4${'A' * 94}');
     expect(tester.takeException(), isNull);
   });
 
@@ -313,121 +389,141 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-      'SettingsPage expands multi-line descriptions without clipping and renders font scale options',
-      (tester) async {
-    PackageInfo.setMockInitialValues(
-        appName: 'MolStr',
-        packageName: 'com.example.molstr',
-        version: '4.2.3',
-        buildNumber: '45',
-        buildSignature: '');
-    SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
-    final relayService = _FakeRelayService(preferences: prefs);
-    final idService = _FixedIdentity(identity);
-    final torService = TorProxyService(preferences: prefs);
+  for (final platform in [TargetPlatform.android, TargetPlatform.linux]) {
+    testWidgets(
+        'SettingsPage $platform expands multi-line descriptions without clipping and renders font scale options',
+        (tester) async {
+      // Do not reuse an asset future tied to another test's fake-time zone.
+      rootBundle.clear();
+      PackageInfo.setMockInitialValues(
+          appName: 'MolStr',
+          packageName: 'com.example.molstr',
+          version: '4.2.3',
+          buildNumber: '45',
+          buildSignature: '');
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final relayService = _FakeRelayService(preferences: prefs);
+      final idService = _FixedIdentity(identity);
+      final torService = TorProxyService(preferences: prefs);
 
-    await _pumpAt(
-      tester,
-      const Size(320, 720),
-      textScale: 1.24,
-      preset: MolStrPreset.paper,
-      Scaffold(
-        body: SettingsPage(
-          preset: MolStrPreset.paper,
-          font: MolStrFont.atkinson,
-          fontScale: MolStrFontScale.large,
-          onPresetChanged: (_) async {},
-          onFontChanged: (_) async {},
-          onFontScaleChanged: (_) async {},
-          relays: const ['wss://relay.example'],
-          onAddRelay: (_) async {},
-          onRemoveRelay: (_) async {},
-          onResetRelays: () async {},
-          loadImages: false,
-          onLoadImagesChanged: (_) async {},
-          onOpenTools: () {},
-          onOpenDmRelays: () {},
-          identityService: idService,
-          relayService: relayService,
-          torProxyService: torService,
-          preferences: prefs,
-          selectedRelays: const ['wss://relay.example'],
+      await _pumpAt(
+        tester,
+        const Size(320, 720),
+        textScale: 1.24,
+        preset: MolStrPreset.paper,
+        Scaffold(
+          body: SettingsPage(
+            preset: MolStrPreset.paper,
+            font: MolStrFont.atkinson,
+            fontScale: MolStrFontScale.large,
+            onPresetChanged: (_) async {},
+            onFontChanged: (_) async {},
+            onFontScaleChanged: (_) async {},
+            relays: const ['wss://relay.example'],
+            onAddRelay: (_) async {},
+            onRemoveRelay: (_) async {},
+            onResetRelays: () async {},
+            loadImages: false,
+            onLoadImagesChanged: (_) async {},
+            onOpenTools: () {},
+            onOpenDmRelays: () {},
+            identityService: idService,
+            relayService: relayService,
+            torProxyService: torService,
+            preferences: prefs,
+            selectedRelays: const ['wss://relay.example'],
+          ),
         ),
-      ),
-    );
+      );
 
-    await tester.scrollUntilVisible(
-      find.text('Text size'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Text size'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('Text size'), findsOneWidget);
-    expect(find.text('Extra large'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('Appearance preview'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('Sample note · not published'), findsOneWidget);
-    expect(find.text('Paper · Atkinson Hyperlegible · Large'), findsOneWidget);
+      expect(find.text('Text size'), findsOneWidget);
+      expect(find.text('Extra large'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Appearance preview'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Sample note · not published'), findsOneWidget);
+      expect(
+          find.text('Paper · Atkinson Hyperlegible · Large'), findsOneWidget);
 
-    await tester.scrollUntilVisible(
-      find.text('Load remote images'),
-      250,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Load remote images'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
 
-    expect(
-      find.text(
-        'Avatars, banners and note images are fetched from the hosts '
-        'storing them. They will see your IP address.',
-      ),
-      findsOneWidget,
-    );
-    expect(tester.takeException(), isNull);
-    await tester.scrollUntilVisible(find.text('Licence'), 250,
-        scrollable: find.byType(Scrollable).first);
-    await tester.ensureVisible(find.text('Version'));
-    await tester.pumpAndSettle();
-    expect(find.text('4.2.3 (build 45)'), findsOneWidget);
-    expect(find.text('Contributors'), findsOneWidget);
-    expect(find.text('Source code'), findsOneWidget);
-    expect(find.text('Adexbafo\nMolStr Agent Mode'), findsOneWidget);
-    await tester.ensureVisible(find.text('Licence'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Licence'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('MolStr MIT licence'), findsOneWidget);
-    final licenceText =
-        tester.widget<SelectableText>(find.byType(SelectableText));
-    expect(licenceText.data, contains('THE SOFTWARE IS PROVIDED "AS IS"'));
-    expect(tester.takeException(), isNull);
-    await tester.tap(find.text('Close'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Private feedback'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Private feedback'));
-    await tester.pumpAndSettle();
-    final profile =
-        tester.widget<UserProfilePage>(find.byType(UserProfilePage));
-    expect(profile.pubkey, Nip19.hexFromNpub(molstrFeedbackNpub));
-    expect(find.text('Message'), findsOneWidget);
-    expect(find.byType(NoteComposerPage), findsNothing);
-    await tester.tap(find.text('Message'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    final chat = tester.widget<ChatPage>(find.byType(ChatPage));
-    expect(chat.partnerPubkey, Nip19.hexFromNpub(molstrFeedbackNpub));
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
-  });
+      expect(
+        find.text(
+          'Avatars, banners and note images are fetched from the hosts '
+          'storing them. They will see your IP address.',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.scrollUntilVisible(find.text('Licence'), 250,
+          scrollable: find.byType(Scrollable).first);
+      await tester.ensureVisible(find.text('Version'));
+      await tester.pumpAndSettle();
+      expect(
+          find.text(AppBuildIdentity.current().describeInstalledBuild(
+              version: '4.2.3',
+              buildNumber: '45',
+              installedAppName: 'MolStr',
+              packageMetadata: 'com.example.molstr')),
+          findsOneWidget);
+      if (platform == TargetPlatform.linux) {
+        expect(find.textContaining('share this user’s MolStr data and keyring'),
+            findsOneWidget);
+      }
+      expect(find.text('Contributors'), findsOneWidget);
+      expect(find.text('Source code'), findsOneWidget);
+      expect(find.text('Adexbafo\nMolStr Agent Mode'), findsOneWidget);
+      await tester.ensureVisible(find.text('Licence'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Licence'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // Allow the asset FutureBuilder's real IO to finish outside fake time.
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('MolStr MIT licence'), findsOneWidget);
+      final licenceText =
+          tester.widget<SelectableText>(find.byType(SelectableText));
+      expect(licenceText.data, contains('THE SOFTWARE IS PROVIDED "AS IS"'));
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Private feedback'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Private feedback'));
+      await tester.pumpAndSettle();
+      final profile =
+          tester.widget<UserProfilePage>(find.byType(UserProfilePage));
+      expect(profile.pubkey, Nip19.hexFromNpub(molstrFeedbackNpub));
+      expect(find.text('Message'), findsOneWidget);
+      expect(find.byType(NoteComposerPage), findsNothing);
+      await tester.tap(find.text('Message'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final chat = tester.widget<ChatPage>(find.byType(ChatPage));
+      expect(chat.partnerPubkey, Nip19.hexFromNpub(molstrFeedbackNpub));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    }, variant: TargetPlatformVariant.only(platform));
+  }
 
   testWidgets(
       'DiscoverPage constrains long hex tags inside trending chips without overflow',

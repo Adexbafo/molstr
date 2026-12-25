@@ -126,3 +126,12 @@ if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
   install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
     COMPONENT Runtime)
 endif()
+
+# Branding and an opt-in per-user launcher installer travel with the bundle.
+# Building never modifies the user's application menu automatically.
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../branding/play_store_icon_512.png"
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" RENAME "molstr.png" COMPONENT Runtime)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/com.rizful.molstr.desktop"
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
+install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/install-launcher.sh"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)

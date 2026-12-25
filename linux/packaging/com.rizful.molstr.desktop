@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=MolStr
+Comment=Privacy-focused Nostr client with user-controlled relays and optional Tor routing
+Exec=molstr
+Icon=com.rizful.molstr
+Terminal=false
+Categories=Network;InstantMessaging;
+Keywords=Nostr;Privacy;Tor;Relays;
+StartupNotify=true
+StartupWMClass=com.rizful.molstr

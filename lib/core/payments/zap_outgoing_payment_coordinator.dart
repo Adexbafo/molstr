@@ -36,8 +36,7 @@ const int _maxBlockedAuthors = 256;
 
 /// Terminal classification for one isolated outgoing NWC zap attempt.
 ///
-/// Dark/unwired production coordinator contract: this type is NOT wired to the
-/// app UI, never retries automatically, and never proves on-chain or channel
+/// Guarded production coordinator contract: this type never retries automatically, and never proves on-chain or channel
 /// settlement.
 enum OutgoingZapPaymentStatus {
   /// The supplied single-use [OutgoingZapAction] was already consumed or
@@ -46,7 +45,7 @@ enum OutgoingZapPaymentStatus {
 
   /// Stopped cleanly before entering [ZapNwcAttemptJournal.reserve] (or after
   /// [ZapNwcAttemptJournal.reserve] cleanly returned a non-committing status
-  /// such as busy/full/unavailable before any wallet relay socket was opened).
+  /// such as busy/full/invalid before any wallet relay socket was opened).
   /// Neither a journal reservation nor a wallet publication was performed by
   /// this invocation.
   stoppedBeforeReservation,
@@ -58,11 +57,12 @@ enum OutgoingZapPaymentStatus {
   duplicateBlocked,
 
   /// Either [ZapNwcAttemptJournal.reserve] committed (or was in flight when an
-  /// interruption/cancellation occurred), OR `sendNwcRequest` attempted
-  /// publication without returning a verified matching preimage before timeout,
+  /// interruption/cancellation occurred, or its acknowledgement was unavailable),
+  /// OR `sendNwcRequest` attempted publication without returning a verified
+  /// matching preimage before timeout,
   /// cancellation, disconnect, early-response abort, or context invalidation.
-  /// The wallet MAY have paid and the reservation remains permanent. Check
-  /// wallet history; NEVER retry automatically.
+  /// A payment or reservation MAY exist. Any recorded reservation remains
+  /// permanent. Check wallet history; NEVER retry automatically.
   unknownOutcome,
 
   /// Publication was attempted and an authenticated response from the expected
@@ -147,11 +147,14 @@ class OutgoingZapPaymentOutcome {
   /// [OutgoingZapPaymentStatus.stoppedBeforeReservation].
   final OutgoingZapStopReason? stopReason;
 
+  /// True only when commitment was positively acknowledged. False on an
+  /// unknown outcome does NOT prove that the worker did not commit.
   final bool reservationCommitted;
   final bool publicationAttempted;
 
   /// True when an earlier or current attempt may have paid or reserved this
-  /// invoice, forbidding automatic retry.
+  /// invoice (including an unavailable reservation acknowledgement), forbidding
+  /// automatic retry.
   bool get requiresWalletHistoryCheck =>
       status == OutgoingZapPaymentStatus.unknownOutcome ||
       status == OutgoingZapPaymentStatus.duplicateBlocked;
@@ -287,7 +290,7 @@ class _VerifiedWalletSnapshot {
   }
 }
 
-/// Dark/unwired production coordinator for outgoing kind-1 NWC zap payments.
+/// Guarded production coordinator for outgoing kind-1 NWC zap payments.
 ///
 /// Joins native runtime preflight checks (`probeBolt11NativeRuntime` and
 /// `probeZapSqliteRuntime`), canonical v3 journal continuity
@@ -299,9 +302,9 @@ class _VerifiedWalletSnapshot {
 /// single-attempt `attempts_v3.sqlite` reservation, and production
 /// [NwcRelayRoute] `pay_invoice` execution without automatic retry.
 ///
-/// Intentionally NOT wired into `ZapSheet`, `WalletPage`, or any UI surface:
-/// connected-wallet zaps remain disabled pending Android SQLite bundling and
-/// physical-device validation.
+/// Wired only through the explicit connected-wallet review sheet. Native
+/// runtime failures, unprovisioned/broken journals and context changes fail
+/// closed. Physical-device acceptance is still required before distribution.
 class OutgoingZapPaymentCoordinator {
   OutgoingZapPaymentCoordinator({
     required IdentityService identityService,
@@ -1022,6 +1025,17 @@ class _CoordinatorAttemptRun {
       );
     }
 
+    if (coordinator._identityService.isMutatingCredentials) {
+      return const OutgoingZapPaymentOutcome.stoppedBeforeReservation(
+          OutgoingZapStopReason.signerUnavailableOrChanged);
+    }
+    if (coordinator._nwcStore.isMutatingCredentials) {
+      return const OutgoingZapPaymentOutcome.stoppedBeforeReservation(
+          OutgoingZapStopReason.walletUnavailableOrChanged);
+    }
+    final initialIdentityMutation =
+        coordinator._identityService.mutationGeneration;
+    final initialWalletMutation = coordinator._nwcStore.mutationGeneration;
     final initialSignerRev = coordinator._signerRevision;
     final initialWalletRev = coordinator._walletRevision;
     final startMono = coordinator._monotonicClock();
@@ -1065,11 +1079,16 @@ class _CoordinatorAttemptRun {
         routingTripped = true;
         return false;
       }
-      if (coordinator._signerRevision != initialSignerRev) {
+      if ((coordinator._signerRevision != initialSignerRev ||
+          coordinator._identityService.mutationGeneration !=
+              initialIdentityMutation ||
+          coordinator._identityService.isMutatingCredentials)) {
         signerChangedObserved = true;
         return false;
       }
-      if (coordinator._walletRevision != initialWalletRev) {
+      if ((coordinator._walletRevision != initialWalletRev ||
+          coordinator._nwcStore.mutationGeneration != initialWalletMutation ||
+          coordinator._nwcStore.isMutatingCredentials)) {
         walletChangedObserved = true;
         return false;
       }
@@ -1094,11 +1113,17 @@ class _CoordinatorAttemptRun {
         return OutgoingZapStopReason.routingUnavailable;
       }
       if (signerChangedObserved ||
-          coordinator._signerRevision != initialSignerRev) {
+          (coordinator._signerRevision != initialSignerRev ||
+              coordinator._identityService.mutationGeneration !=
+                  initialIdentityMutation ||
+              coordinator._identityService.isMutatingCredentials)) {
         return OutgoingZapStopReason.signerUnavailableOrChanged;
       }
       if (walletChangedObserved ||
-          coordinator._walletRevision != initialWalletRev) {
+          (coordinator._walletRevision != initialWalletRev ||
+              coordinator._nwcStore.mutationGeneration !=
+                  initialWalletMutation ||
+              coordinator._nwcStore.isMutatingCredentials)) {
         return OutgoingZapStopReason.walletUnavailableOrChanged;
       }
       if (profileChangedObserved ||
@@ -1549,9 +1574,15 @@ class _CoordinatorAttemptRun {
         const OutgoingZapPaymentOutcome.stoppedBeforeReservation(
           OutgoingZapStopReason.journalFull,
         ),
-      ZapNwcJournalResult.created ||
-      ZapNwcJournalResult.invalid ||
+      // The worker may have committed even when its result cannot be observed.
+      // Never turn an unavailable acknowledgement into a clean pre-reserve stop.
       ZapNwcJournalResult.unavailable =>
+        const OutgoingZapPaymentOutcome.unknownOutcome(
+          reservationCommitted: false,
+          publicationAttempted: false,
+        ),
+      ZapNwcJournalResult.created ||
+      ZapNwcJournalResult.invalid =>
         const OutgoingZapPaymentOutcome.stoppedBeforeReservation(
           OutgoingZapStopReason.journalUnavailable,
         ),
