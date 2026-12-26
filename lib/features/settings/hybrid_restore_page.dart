@@ -1,13 +1,12 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:molstr_bolt11/molstr_bolt11.dart';
 
 import '../../core/nostr/identity_service.dart';
 import '../../core/nostr/nip19.dart';
+import 'backup_file_selection.dart';
 
 /// Recovers one local identity, not app data, signer authority or wallet history.
 class HybridRestorePage extends StatefulWidget {
@@ -50,7 +49,8 @@ class _HybridRestorePageState extends State<HybridRestorePage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     // Permit only the explicitly requested picker to leave the foreground.
-    // A picker result returned while still backgrounded is rejected.
+    // The selection helper bounds the OS handoff and requires foreground
+    // before returning any bytes. An ordinary departure still invalidates review.
     if (!_foreground && !_picking && _busy) _invalidate();
   }
 
@@ -76,29 +76,27 @@ class _HybridRestorePageState extends State<HybridRestorePage>
     super.dispose();
   }
 
-  Future<Uint8List?> _pick(int length, String title) async {
+  Future<Uint8List?> _pick(
+      int length, String title, bool Function() isContextCurrent) async {
     _picking = true;
     try {
-      final files = await FilePicker.pickFiles(dialogTitle: title);
-      if (files.length != 1 || files.single.path == null) return null;
-      final file = File(files.single.path!);
-      if (await file.length() != length) return null;
-      final handle = await file.open();
-      try {
-        final data = await handle.read(length + 1);
-        if (data.length == length) return data;
-        data.fillRange(0, data.length, 0);
-        return null;
-      } finally {
-        await handle.close();
-      }
+      return await pickBackupFile(
+          length: length, title: title, isContextCurrent: isContextCurrent);
     } finally {
       _picking = false;
     }
   }
 
   Future<void> _restore() async {
-    if (_busy || _saved || _blocked || !_acknowledged || !_foreground) return;
+    if (!mounted ||
+        _busy ||
+        _saved ||
+        _blocked ||
+        !_acknowledged ||
+        !_foreground ||
+        !(ModalRoute.of(context)?.isCurrent ?? true)) {
+      return;
+    }
     final service = widget.identityService;
     final identityGeneration = service.mutationGeneration;
     if (service.isMutatingCredentials) return;
@@ -128,32 +126,46 @@ class _HybridRestorePageState extends State<HybridRestorePage>
       return false;
     }
 
+    // Unlike reviewed(), this predicate does not infer foreground from a native
+    // result callback. The picker helper separately requires actual resumed state.
+    bool pickerContextCurrent() =>
+        mounted &&
+        generation == _generation &&
+        identical(service, widget.identityService) &&
+        age.elapsed < const Duration(minutes: 2) &&
+        !service.isMutatingCredentials &&
+        service.mutationGeneration == identityGeneration &&
+        (ModalRoute.of(context)?.isCurrent ?? true);
+
     Uint8List? envelope;
     Uint8List? recovery;
     Uint8List? secret;
+    var selectingRecovery = false;
     setState(() {
       _busy = true;
-      _status = '';
+      _status = 'Choose the encrypted .molbak file.';
     });
     try {
-      envelope =
-          await _pick(hybridBackupLength, 'Choose encrypted .molbak file');
+      envelope = await _pick(hybridBackupLength,
+          'Choose encrypted .molbak file', pickerContextCurrent);
       if (!reviewed()) {
         throw const LocalIdentityRestoreException('context-changed');
       }
       if (envelope == null) {
-        setState(() => _status =
-            'No valid backup file selected. No identity was imported.');
+        setState(() =>
+            _status = 'Backup selection cancelled. No identity was imported.');
         return;
       }
-      recovery = await _pick(
-          hybridRecoveryKeyLength, 'Choose separate SECRET .molkey file');
+      selectingRecovery = true;
+      setState(() => _status = 'Choose the separate SECRET .molkey file.');
+      recovery = await _pick(hybridRecoveryKeyLength,
+          'Choose separate SECRET .molkey file', pickerContextCurrent);
       if (!reviewed()) {
         throw const LocalIdentityRestoreException('context-changed');
       }
       if (recovery == null) {
         setState(() => _status =
-            'No valid recovery file selected. No identity was imported.');
+            'Recovery-key selection cancelled. No identity was imported.');
         return;
       }
       secret = restoreHybridBackup(envelope, recovery);
@@ -233,6 +245,16 @@ class _HybridRestorePageState extends State<HybridRestorePage>
               'Local identity restored. No app-data migration or wallet recovery was performed. '
               'Keep the original app and its payment records. Do not retry an uncertain payment.';
         });
+      }
+    } on BackupFileSelectionException catch (error) {
+      if (mounted && generation == _generation) {
+        setState(() => _status = error.failure ==
+                BackupFileSelectionFailure.interrupted
+            ? 'File selection interrupted. Return to MolStr and start again '
+                'explicitly. No identity was imported.'
+            : selectingRecovery
+                ? 'Invalid or unreadable .molkey file. No identity was imported.'
+                : 'Invalid or unreadable .molbak file. No identity was imported.');
       }
     } on LocalIdentityRestoreException catch (error) {
       if (mounted) {

@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -6,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:molstr_bolt11/molstr_bolt11.dart';
 
 import '../../core/nostr/identity_service.dart';
+import 'backup_file_selection.dart';
 import 'hybrid_restore_page.dart';
 
 /// Deliberately separate exports: no clipboard, share sheet, server or password.
@@ -51,7 +51,8 @@ class _HybridBackupPageState extends State<HybridBackupPage>
     if (!_fileDialog &&
         (state == AppLifecycleState.hidden ||
             state == AppLifecycleState.paused ||
-            state == AppLifecycleState.detached)) {
+            state == AppLifecycleState.detached) &&
+        (_backup != null || _busy)) {
       _clear('Backup cleared when the app left the foreground.');
     }
   }
@@ -210,52 +211,82 @@ class _HybridBackupPageState extends State<HybridBackupPage>
     }
   }
 
-  Future<Uint8List?> _pick(int length, String title) async {
-    final result = await FilePicker.pickFiles(dialogTitle: title);
-    if (result.length != 1) return null;
-    final picked = result.single;
-    if (picked.path == null) return null;
-    final file = File(picked.path!);
-    if (await file.length() != length) return null;
-    final handle = await file.open();
+  Future<Uint8List?> _pick(
+      int length, String title, bool Function() isContextCurrent) async {
+    _fileDialog = true;
     try {
-      // Fixed-size read even if a malicious file provider changes the size.
-      final bytes = await handle.read(length + 1);
-      if (bytes.length != length) {
-        bytes.fillRange(0, bytes.length, 0);
-        return null;
-      }
-      return bytes;
+      return await pickBackupFile(
+          length: length, title: title, isContextCurrent: isContextCurrent);
     } finally {
-      await handle.close();
+      _fileDialog = false;
     }
   }
 
   Future<void> _testRecovery() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    _fileDialog = true;
+    if (!mounted || _busy || !(ModalRoute.of(context)?.isCurrent ?? true)) {
+      return;
+    }
+    final generation = _generation;
+    final service = widget.identityService;
+    final identityGeneration = service.mutationGeneration;
+    bool current() =>
+        mounted &&
+        generation == _generation &&
+        identical(service, widget.identityService) &&
+        !service.isMutatingCredentials &&
+        service.mutationGeneration == identityGeneration &&
+        (ModalRoute.of(context)?.isCurrent ?? true);
+    setState(() {
+      _busy = true;
+      _status = 'Choose the encrypted .molbak file.';
+    });
+    Uint8List? envelope;
     Uint8List? recovery;
     Uint8List? secret;
+    var selectingRecovery = false;
     try {
-      final envelope =
-          await _pick(hybridBackupLength, 'Choose encrypted .molbak file');
-      if (envelope == null || !mounted) return;
-      recovery = await _pick(
-          hybridRecoveryKeyLength, 'Choose separate SECRET .molkey file');
-      if (recovery == null || !mounted) return;
+      envelope = await _pick(
+          hybridBackupLength, 'Choose encrypted .molbak file', current);
+      if (!current()) return;
+      if (envelope == null) {
+        setState(() => _status =
+            'Backup selection cancelled. No recovery test was completed.');
+        return;
+      }
+      selectingRecovery = true;
+      setState(() => _status = 'Choose the separate SECRET .molkey file.');
+      recovery = await _pick(hybridRecoveryKeyLength,
+          'Choose separate SECRET .molkey file', current);
+      if (!current()) return;
+      if (recovery == null) {
+        setState(() => _status =
+            'Recovery-key selection cancelled. No recovery test was completed.');
+        return;
+      }
       secret = restoreHybridBackup(envelope, recovery);
+      if (!current()) return;
       setState(() => _status = secret == null
           ? 'Recovery failed: wrong files, tampering, or native module unavailable.'
           : 'Recovery authenticated successfully. No key was displayed, imported or sent.');
+    } on BackupFileSelectionException catch (error) {
+      if (mounted && generation == _generation) {
+        if (error.failure == BackupFileSelectionFailure.interrupted) {
+          _clear('Recovery test interrupted. Return to MolStr and start again '
+              'explicitly. No recovery test was completed.');
+        } else {
+          setState(() => _status = selectingRecovery
+              ? 'Invalid or unreadable .molkey file. No recovery test was completed.'
+              : 'Invalid or unreadable .molbak file. No recovery test was completed.');
+        }
+      }
     } catch (_) {
-      if (mounted) {
+      if (current()) {
         setState(() => _status = 'Recovery test failed. No key was imported.');
       }
     } finally {
+      envelope?.fillRange(0, envelope.length, 0);
       recovery?.fillRange(0, recovery.length, 0);
       secret?.fillRange(0, secret.length, 0);
-      _fileDialog = false;
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -306,15 +337,21 @@ class _HybridBackupPageState extends State<HybridBackupPage>
               onPressed: _busy ? null : _testRecovery,
               child: const Text('Test recovery from exported files')),
           OutlinedButton(
-              onPressed: _busy ? null : () async {
-                _clear('In-app backup bytes cleared before opening restore.');
-                final restored = await Navigator.of(context).push<bool>(
-                  MaterialPageRoute<bool>(builder: (_) => HybridRestorePage(identityService: widget.identityService)),
-                );
-                if (restored == true && mounted) {
-                  _clear('Local identity restored. Reopen MolStr to load it in the app shell. No app-data migration was performed.');
-                }
-              },
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      _clear(
+                          'In-app backup bytes cleared before opening restore.');
+                      final restored = await Navigator.of(context).push<bool>(
+                        MaterialPageRoute<bool>(
+                            builder: (_) => HybridRestorePage(
+                                identityService: widget.identityService)),
+                      );
+                      if (restored == true && mounted) {
+                        _clear(
+                            'Local identity restored. Reopen MolStr to load it in the app shell. No app-data migration was performed.');
+                      }
+                    },
               child: const Text('Restore encrypted local identity')),
           if (_busy) const LinearProgressIndicator(),
           if (_status.isNotEmpty)
