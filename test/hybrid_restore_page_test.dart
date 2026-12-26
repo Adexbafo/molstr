@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -25,9 +26,11 @@ final class _Picked extends PlatformFile {
 class _Files extends FilePickerPlatform {
   final queue = <List<PlatformFile>>[];
   int calls = 0;
+  int multiCalls = 0;
+  Future<PlatformFile?> Function(int)? onPick;
   Future<void> Function(int)? duringPick;
   @override
-  Future<List<PlatformFile>> pickFiles(
+  Future<PlatformFile?> pickFile(
       {String? dialogTitle,
       String? initialDirectory,
       FileType type = FileType.any,
@@ -40,8 +43,28 @@ class _Files extends FilePickerPlatform {
       LinuxOptions linuxOptions = const LinuxOptions(),
       WebOptions webOptions = const WebOptions()}) async {
     calls++;
+    if (onPick != null) return onPick!(calls);
     await duringPick?.call(calls);
-    return queue.isEmpty ? [] : queue.removeAt(0);
+    return queue.isEmpty ? null : queue.removeAt(0).singleOrNull;
+  }
+
+  @override
+  Future<List<PlatformFile>> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async {
+    multiCalls++;
+    final result = await pickFile(dialogTitle: dialogTitle);
+    return result == null ? [] : [result];
   }
 }
 
@@ -96,7 +119,7 @@ void main() {
     for (var i = 0; i < 150; i++) {
       await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)));
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
       if (find.byType(AlertDialog).evaluate().isNotEmpty ||
           find.byType(LinearProgressIndicator).evaluate().isEmpty) {
         break;
@@ -140,6 +163,7 @@ void main() {
     expect(storage.writes, isEmpty);
     await finish(tester, 'Restore local identity');
     expect(storage.writes.length, 4);
+    expect(picker.multiCalls, 0);
     expect(storage.data['molstr.active.pubkey'], identity.pubkey);
     expect(find.textContaining('Local identity restored.'), findsOneWidget);
     expect(find.text('Done'), findsOneWidget);
@@ -244,6 +268,7 @@ void main() {
     expect(find.byType(AlertDialog), findsOneWidget);
     await finish(tester, 'Restore local identity');
     expect(storage.writes.length, 4);
+    expect(picker.multiCalls, 0);
   });
 
   testWidgets('picker result still backgrounded cannot authorize recovery',
@@ -305,5 +330,114 @@ void main() {
     expect(storage.writes, isEmpty);
     await finish(tester, 'Cancel');
     expect(tester.takeException(), isNull);
+  });
+  testWidgets('second picker cancellation reports no import distinctly',
+      (tester) async {
+    picker.queue[1] = [];
+    await mount(tester);
+    await choose(tester);
+    expect(
+        find.text(
+            'Recovery-key selection cancelled. No identity was imported.'),
+        findsOneWidget);
+    expect(storage.reads, isEmpty);
+    expect(storage.writes, isEmpty);
+    expect(picker.calls, 2);
+    expect(picker.multiCalls, 0);
+  });
+
+  testWidgets(
+      'invalid recovery file identifies its stage before storage access',
+      (tester) async {
+    recovery.writeAsBytesSync([1]);
+    await mount(tester);
+    await choose(tester);
+    expect(
+        find.text(
+            'Invalid or unreadable .molkey file. No identity was imported.'),
+        findsOneWidget);
+    expect(storage.reads, isEmpty);
+    expect(storage.writes, isEmpty);
+  });
+
+  testWidgets(
+      'delayed OS foreground return still requires explicit public review',
+      (tester) async {
+    final pending = Completer<PlatformFile?>();
+    picker.onPick = (call) async {
+      if (call == 1) return pending.future;
+      return _Picked(recovery.uri);
+    };
+    await mount(tester);
+    await tester.ensureVisible(find.byType(CheckboxListTile));
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pump();
+    await tester.ensureVisible(find.text('Choose backup files'));
+    await tester.tap(find.text('Choose backup files'));
+    background(tester);
+    pending.complete(_Picked(envelope.uri));
+    for (var i = 0; i < 5; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    expect(storage.reads, isEmpty);
+    expect(storage.writes, isEmpty);
+    expect(find.byType(AlertDialog), findsNothing);
+    foreground(tester);
+    for (var i = 0;
+        i < 150 && find.byType(AlertDialog).evaluate().isEmpty;
+        i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Restore this local identity?'), findsOneWidget);
+    expect(storage.writes, isEmpty); // Resuming is never approval to write.
+    expect(picker.multiCalls, 0);
+    await finish(tester, 'Cancel');
+    expect(storage.writes, isEmpty);
+  });
+
+  testWidgets('disposed restore cannot use a late picker result',
+      (tester) async {
+    final pending = Completer<PlatformFile?>();
+    picker.onPick = (_) => pending.future;
+    await mount(tester);
+    await tester.ensureVisible(find.byType(CheckboxListTile));
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pump();
+    await tester.ensureVisible(find.text('Choose backup files'));
+    await tester.tap(find.text('Choose backup files'));
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    pending.complete(_Picked(envelope.uri));
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    expect(tester.takeException(), isNull);
+    expect(storage.reads, isEmpty);
+    expect(storage.writes, isEmpty);
+    expect(picker.calls, 1);
+  });
+  testWidgets('queued choose button cannot run after restore disposal',
+      (tester) async {
+    await mount(tester);
+    await tester.ensureVisible(find.byType(CheckboxListTile));
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pump();
+    final queued = tester
+        .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Choose backup files'))
+        .onPressed!;
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    queued();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(picker.calls, 0);
+    expect(storage.reads, isEmpty);
+    expect(storage.writes, isEmpty);
   });
 }
