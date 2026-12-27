@@ -63,6 +63,7 @@ class SettingsPage extends StatefulWidget {
     required this.onOpenTools,
     required this.onOpenDmRelays,
     required this.identityService,
+    this.onIdentityRestored,
     required this.relayService,
     required this.torProxyService,
     required this.preferences,
@@ -85,6 +86,7 @@ class SettingsPage extends StatefulWidget {
   final VoidCallback? onOpenTools;
   final VoidCallback? onOpenDmRelays;
   final IdentityService identityService;
+  final Future<void> Function()? onIdentityRestored;
   final RelayService relayService;
   final TorProxyService torProxyService;
   final SharedPreferences preferences;
@@ -899,8 +901,10 @@ class _SettingsPageState extends State<SettingsPage> {
                     'Experimental offline local-key backup and recovery test'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                  builder: (_) =>
-                      HybridBackupPage(identityService: widget.identityService),
+                  builder: (_) => HybridBackupPage(
+                    identityService: widget.identityService,
+                    onIdentityRestored: widget.onIdentityRestored,
+                  ),
                 )),
               ),
               const Divider(height: 1),

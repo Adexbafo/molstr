@@ -10,8 +10,16 @@ import 'backup_file_selection.dart';
 
 /// Recovers one local identity, not app data, signer authority or wallet history.
 class HybridRestorePage extends StatefulWidget {
-  const HybridRestorePage({super.key, required this.identityService});
+  const HybridRestorePage({
+    super.key,
+    required this.identityService,
+    this.onIdentityRestored,
+  });
   final IdentityService identityService;
+
+  /// UI reload only, after the reviewed import has completed. Never authorizes
+  /// credential writes or repeats restoration if refreshing the shell fails.
+  final Future<void> Function()? onIdentityRestored;
 
   @override
   State<HybridRestorePage> createState() => _HybridRestorePageState();
@@ -87,6 +95,19 @@ class _HybridRestorePageState extends State<HybridRestorePage>
     }
   }
 
+  Future<void> _notifyIdentityRestored(
+      Future<void> Function() notify, int generation) async {
+    try {
+      await notify();
+    } catch (_) {
+      if (!mounted || generation != _generation || !_saved) return;
+      setState(() => _status =
+          'Local identity restored, but the app view could not be refreshed. '
+              'Do not restore again. Keep the original app and its payment records. '
+              'No app-data migration or wallet recovery was performed.');
+    }
+  }
+
   Future<void> _restore() async {
     if (!mounted ||
         _busy ||
@@ -98,6 +119,7 @@ class _HybridRestorePageState extends State<HybridRestorePage>
       return;
     }
     final service = widget.identityService;
+    final onIdentityRestored = widget.onIdentityRestored;
     final identityGeneration = service.mutationGeneration;
     if (service.isMutatingCredentials) return;
     final generation = ++_generation;
@@ -141,6 +163,7 @@ class _HybridRestorePageState extends State<HybridRestorePage>
     Uint8List? recovery;
     Uint8List? secret;
     var selectingRecovery = false;
+    var restored = false;
     setState(() {
       _busy = true;
       _status = 'Choose the encrypted .molbak file.';
@@ -238,6 +261,7 @@ class _HybridRestorePageState extends State<HybridRestorePage>
       }
       await service.restoreLocalIdentityReviewed(nsec,
           review: review, isContextCurrent: alive);
+      restored = true;
       if (mounted) {
         setState(() {
           _saved = true;
@@ -291,6 +315,18 @@ class _HybridRestorePageState extends State<HybridRestorePage>
       secret?.fillRange(0, secret.length, 0);
       _recovered = null;
       if (mounted) setState(() => _busy = false);
+    }
+    // Discard temporary recovery buffers before notifying the app shell. This
+    // is a one-shot read/refresh handoff, not another credential mutation. Do
+    // not depend on Done: normal Back after success must not leave a stale shell.
+    if (restored &&
+        mounted &&
+        _saved &&
+        _foreground &&
+        generation == _generation &&
+        identical(service, widget.identityService) &&
+        onIdentityRestored != null) {
+      unawaited(_notifyIdentityRestored(onIdentityRestored, generation));
     }
   }
 

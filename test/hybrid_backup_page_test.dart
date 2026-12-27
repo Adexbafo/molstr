@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:molstr/core/nostr/identity_service.dart';
 import 'package:molstr/features/settings/hybrid_backup_page.dart';
+import 'package:molstr/features/settings/hybrid_restore_page.dart';
 import 'package:molstr_bolt11/molstr_bolt11.dart';
 
 class _Identity extends IdentityService {
@@ -396,5 +397,41 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(picker.calls, 0);
     });
+  });
+
+  testWidgets('restore callback is forwarded without eager or duplicate events',
+      (tester) async {
+    final identity = _Identity();
+    var notifications = 0;
+    Future<void> notify() async {
+      notifications++;
+    }
+
+    await tester.pumpWidget(MaterialApp(
+        home: HybridBackupPage(
+      identityService: identity,
+      onIdentityRestored: notify,
+    )));
+    await tester.pumpAndSettle();
+    expect(notifications, 0);
+    expect(identity.reads, 0);
+    await tester.ensureVisible(find.text('Restore encrypted local identity'));
+    await tester.tap(find.text('Restore encrypted local identity'));
+    await tester.pumpAndSettle();
+    final child =
+        tester.widget<HybridRestorePage>(find.byType(HybridRestorePage));
+    expect(child.identityService, same(identity));
+    expect(child.onIdentityRestored, same(notify));
+    expect(notifications, 0);
+    // Simulate the child's completed-import event; triggering that event is
+    // separately exercised by hybrid_restore_page_test with synthetic files.
+    await child.onIdentityRestored!();
+    expect(notifications, 1);
+    Navigator.of(tester.element(find.byType(HybridRestorePage))).pop(true);
+    await tester.pumpAndSettle();
+    expect(notifications, 1); // Returning via Done must not notify again.
+    expect(find.textContaining('Reopen MolStr to load it'), findsNothing);
+    expect(find.textContaining('Do not restore again.'), findsOneWidget);
+    expect(identity.reads, 0);
   });
 }
