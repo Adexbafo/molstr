@@ -912,6 +912,7 @@ class _MolStrShellState extends State<MolStrShell> {
           onOpenTools: _openTools,
           onOpenDmRelays: _openDmRelays,
           identityService: _identityService,
+          onIdentityRestored: _accountsChanged,
           relayService: widget.relayService,
           torProxyService: widget.torProxyService,
           preferences: widget.preferences,

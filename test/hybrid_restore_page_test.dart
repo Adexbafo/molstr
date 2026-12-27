@@ -103,9 +103,13 @@ void main() {
     dir.deleteSync(recursive: true); // Synthetic fixture directory only.
   });
 
-  Future<void> mount(WidgetTester tester) async {
-    await tester.pumpWidget(
-        MaterialApp(home: HybridRestorePage(identityService: service)));
+  Future<void> mount(WidgetTester tester,
+      {Future<void> Function()? onIdentityRestored}) async {
+    await tester.pumpWidget(MaterialApp(
+        home: HybridRestorePage(
+      identityService: service,
+      onIdentityRestored: onIdentityRestored,
+    )));
     await tester.pumpAndSettle();
   }
 
@@ -439,5 +443,196 @@ void main() {
     expect(picker.calls, 0);
     expect(storage.reads, isEmpty);
     expect(storage.writes, isEmpty);
+  });
+
+  testWidgets('completed import notifies once before Done without extra writes',
+      (tester) async {
+    var notifications = 0;
+    List<String>? writesAtNotification;
+    await mount(tester, onIdentityRestored: () async {
+      notifications++;
+      writesAtNotification = List.of(storage.writes);
+    });
+    await choose(tester);
+    expect(notifications, 0);
+    expect(storage.writes, isEmpty);
+    await finish(tester, 'Restore local identity');
+    expect(notifications, 1);
+    expect(writesAtNotification?.length, 4);
+    expect(storage.writes.length, 4);
+    expect(find.text('Done'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(
+        tester
+            .widget<FilledButton>(
+                find.widgetWithText(FilledButton, 'Choose backup files'))
+            .onPressed,
+        isNull);
+    await tester.pump();
+    expect(notifications, 1);
+    expect(storage.writes.length, 4);
+    expect(picker.calls, 2);
+    expect(storage.deletes, isEmpty);
+  });
+
+  testWidgets('Back after saved import does not depend on Done or notify twice',
+      (tester) async {
+    var notifications = 0;
+    bool? routeResult;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) {
+      return TextButton(
+        onPressed: () async {
+          routeResult = await Navigator.of(context).push<bool>(
+            MaterialPageRoute<bool>(
+                builder: (_) => HybridRestorePage(
+                      identityService: service,
+                      onIdentityRestored: () async {
+                        notifications++;
+                      },
+                    )),
+          );
+        },
+        child: const Text('Open restore'),
+      );
+    })));
+    await tester.tap(find.text('Open restore'));
+    await tester.pumpAndSettle();
+    await choose(tester);
+    await finish(tester, 'Restore local identity');
+    expect(notifications, 1);
+    expect(storage.writes.length, 4);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Open restore'), findsOneWidget);
+    expect(routeResult, isNull);
+    expect(notifications, 1);
+    expect(storage.writes.length, 4);
+    expect((await service.currentIdentity())?.npub,
+        service.identityFromNsec(nsec).npub);
+  });
+
+  testWidgets(
+      'refresh failure preserves imported success and disables reimport',
+      (tester) async {
+    var notifications = 0;
+    await mount(tester, onIdentityRestored: () async {
+      notifications++;
+      throw StateError('synthetic shell refresh failure');
+    });
+    await choose(tester);
+    await finish(tester, 'Restore local identity');
+    expect(notifications, 1);
+    expect(storage.writes.length, 4);
+    expect(find.textContaining('Local identity restored, but'), findsOneWidget);
+    expect(
+        find.textContaining('app view could not be refreshed'), findsOneWidget);
+    expect(find.textContaining('Do not restore again.'), findsOneWidget);
+    expect(find.text('Done'), findsOneWidget);
+    expect(
+        tester
+            .widget<FilledButton>(
+                find.widgetWithText(FilledButton, 'Choose backup files'))
+            .onPressed,
+        isNull);
+    expect((await service.currentIdentity())?.npub,
+        service.identityFromNsec(nsec).npub);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('late refresh failure after disposal cannot update dead UI',
+      (tester) async {
+    final pending = Completer<void>();
+    var notifications = 0;
+    await mount(tester, onIdentityRestored: () {
+      notifications++;
+      return pending.future;
+    });
+    await choose(tester);
+    await finish(tester, 'Restore local identity');
+    expect(notifications, 1);
+    expect(find.text('Done'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    pending.completeError(StateError('synthetic disposed refresh failure'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(storage.writes.length, 4);
+    expect(storage.deletes, isEmpty);
+  });
+
+  testWidgets('cancelled public review never notifies shell', (tester) async {
+    var notifications = 0;
+    await mount(tester, onIdentityRestored: () async {
+      notifications++;
+    });
+    await choose(tester);
+    expect(notifications, 0);
+    await finish(tester, 'Cancel');
+    expect(notifications, 0);
+    expect(storage.writes, isEmpty);
+  });
+
+  testWidgets('cancelled picker never notifies shell', (tester) async {
+    picker.queue
+      ..clear()
+      ..add([]);
+    var notifications = 0;
+    await mount(tester, onIdentityRestored: () async {
+      notifications++;
+    });
+    await choose(tester);
+    expect(notifications, 0);
+    expect(storage.writes, isEmpty);
+    expect(storage.reads, isEmpty);
+  });
+
+  testWidgets('partial credential write never notifies shell', (tester) async {
+    storage.failWrite = 2;
+    var notifications = 0;
+    await mount(tester, onIdentityRestored: () async {
+      notifications++;
+    });
+    await choose(tester);
+    await finish(tester, 'Restore local identity');
+    expect(notifications, 0);
+    expect(storage.writes.length, 2);
+    expect(find.textContaining('Storage writes may have partially completed.'),
+        findsOneWidget);
+    expect(find.text('Done'), findsNothing);
+  });
+
+  testWidgets('invalidated review cannot notify through queued approval',
+      (tester) async {
+    var notifications = 0;
+    await mount(tester, onIdentityRestored: () async {
+      notifications++;
+    });
+    await choose(tester);
+    final queued = tester
+        .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Restore local identity'))
+        .onPressed!;
+    background(tester);
+    foreground(tester);
+    await tester.pump();
+    queued();
+    await tester.pump();
+    expect(notifications, 0);
+    expect(storage.writes, isEmpty);
+    await finish(tester, 'Cancel');
+  });
+
+  testWidgets('invalid recovery pair never notifies shell', (tester) async {
+    final other = createHybridBackup(secret)!;
+    recovery.writeAsBytesSync(other.recoveryKey);
+    other.dispose();
+    var notifications = 0;
+    await mount(tester, onIdentityRestored: () async {
+      notifications++;
+    });
+    await choose(tester);
+    expect(notifications, 0);
+    expect(storage.writes, isEmpty);
+    expect(find.byType(AlertDialog), findsNothing);
   });
 }

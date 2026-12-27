@@ -11,8 +11,13 @@ import 'hybrid_restore_page.dart';
 /// Deliberately separate exports: no clipboard, share sheet, server or password.
 /// Recovery is tested here without exposing/importing the decrypted private key.
 class HybridBackupPage extends StatefulWidget {
-  const HybridBackupPage({super.key, required this.identityService});
+  const HybridBackupPage({
+    super.key,
+    required this.identityService,
+    this.onIdentityRestored,
+  });
   final IdentityService identityService;
+  final Future<void> Function()? onIdentityRestored;
   @override
   State<HybridBackupPage> createState() => _HybridBackupPageState();
 }
@@ -345,11 +350,14 @@ class _HybridBackupPageState extends State<HybridBackupPage>
                       final restored = await Navigator.of(context).push<bool>(
                         MaterialPageRoute<bool>(
                             builder: (_) => HybridRestorePage(
-                                identityService: widget.identityService)),
+                                  identityService: widget.identityService,
+                                  onIdentityRestored: widget.onIdentityRestored,
+                                )),
                       );
                       if (restored == true && mounted) {
                         _clear(
-                            'Local identity restored. Reopen MolStr to load it in the app shell. No app-data migration was performed.');
+                            'Local identity restored. Check the active profile before continuing. '
+                            'No app-data migration was performed. Do not restore again.');
                       }
                     },
               child: const Text('Restore encrypted local identity')),
