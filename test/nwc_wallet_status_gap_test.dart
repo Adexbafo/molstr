@@ -1,4 +1,7 @@
-// Preparation only: these cases have NOT RUN. See RUN-PLAN.md.
+// Owner-reported host acceptance: 20/20 PASS; see
+// ../docs/configured-wallet-gap-acceptance-8e44c866.md for evidence and limits.
+// Comment-only header revision; executable test content is unchanged.
+// Executed-original and revised-file hashes are recorded in that document.
 // Synthetic callback/storage boundaries only; no transport/crypto exercise.
 import 'dart:async';
 

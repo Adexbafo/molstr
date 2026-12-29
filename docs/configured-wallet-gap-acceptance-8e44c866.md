@@ -13,15 +13,17 @@ The reviewer inspected the compact owner completion summary, not private raw log
 | Tested application source | `8e44c86645d0bc22fc51da48014dd4148405fe7c` |
 | Pinned base tree, before the test addition | `0d6ec078747063624d4fd8ffd7ecce54868ee5e2` |
 | Additional test path | `test/nwc_wallet_status_gap_test.dart` |
-| Reviewed test size | 462 lines; 20 exact case names |
-| Test SHA-256 | `5d82a1b86dd3387d6810966978ff9fb11dfb47808d12e86def7d6ab815956565` |
+| Executed-original test size | 462 lines; 20 exact case names |
+| Header-revised test size | 465 lines; same 20 exact case names |
+| Executed-original test SHA-256 | `5d82a1b86dd3387d6810966978ff9fb11dfb47808d12e86def7d6ab815956565` |
+| Header-revised test SHA-256 | `a2feb6f5677011fe22301bb380a5a78f5b1a0ff343181d181dfe53129a1aa42b` |
 | Successful host runner | `wallet-gap-group-continuation-v1` |
 | Successful continuation evidence basename | `MolStr-wallet-gap-group-continuation-p1m131x2` |
 | Released continuation ZIP SHA-256 | `b51d4ead40e96c0671a33dae6335d6f67a3470bd88847c84863a5dcff4331efd` |
 | Successful receipt | `PASS`, `Exact20Confirmed`, `complete=true`, exit `0`, confirmed `20` |
 | Application version/package | `0.1.1+101` / `com.rizful.molstr`, unchanged |
 
-The tested workspace contained the additional reviewed file; the base commit/tree does not imply that the test was already committed there. This checkpoint proposes only the unchanged test addition and this document. It does not integrate the host execution harness into application source.
+The tested workspace contained the additional reviewed file; the base commit/tree does not imply that the test was already committed there. The original PR checkpoint at `52a0b78c83d953dea2b5a5842ddc0622dddb7ca4` added the byte-identical executed-original test and this document. A subsequent documentation-only revision replaces only the first header comment with an accurate owner-reported status and this acceptance-record path, removing the obsolete `RUN-PLAN.md` reference. All bytes after the original first line remain unchanged, including every executable statement and assertion. The original 462-line fixture and its SHA-256 remain the execution evidence; the 465-line header-revised file has a distinct SHA-256 and has not been rerun. No new test execution or result is claimed by the comment-only revision. The host execution harness is not integrated into application source.
 
 Existing Android/Linux artifacts retain their original build provenance, including the retained fdf0299 exports. This test/document addition does not rebuild, relabel or install them. The prior host result remains documented in [configured-wallet-host-acceptance-317fbe5.md](configured-wallet-host-acceptance-317fbe5.md).
 
@@ -74,7 +76,7 @@ These limits are consistent with [restore-shell-handoff-acceptance-fdf0299.md](r
 
 | Slice | Bounded work | Exit / authority boundary |
 | --- | --- | --- |
-| Source checkpoint | Integrate only this record and the identical reviewed test; validate the two-path patch and review source status | No production delta; actual owner-repository apply/commit remains a separate selected action |
+| Source checkpoint | Original checkpoint integrated only this record and the identical executed-original test; the comment-only follow-up clarifies the header and provenance without changing executable test content | No production delta or fresh execution claim; follow-up application, new commit and push each require the selected owner approval |
 | Controlled non-spending integration | Reconcile existing external/NWC/receipt/coordinator/native evidence first; select only missing transport, cleanup, lifetime and native-runtime cases | Controlled fixtures only; no real credentials, journal mutation or live payment implied |
 | One selected candidate/platform checkpoint | Inspect exact artifacts/ABIs, run approved no-spend native/UI/signer-cancellation/context checks on disposable targets | Build/install/target selection separately approved; actual wallet reads and public receipt queries need explicit network scope |
 | Controlled payment acceptance | After prerequisite evidence and focused security review, propose one finite disposable-funds trial with wallet/recipient/amount/fee limits and reconciliation | External and connected paths recorded separately; no deliberate uncertain live outcomes or blind/alternate-wallet retries |
